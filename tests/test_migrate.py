@@ -208,7 +208,7 @@ def test_an_option_never_migrates(tmp_path: Path, option):
         config = re.sub(rf"(?m)^{name}_db .*$", f"{name}_db = '{(tmp_path / name).as_posix()}'", config)
     (tmp_path / "config.toml").write_text(config, "utf-8")
     subprocess.run(
-        [sys.executable, "-m", "photolib.migrate", option], capture_output=True,
+        [sys.executable, "-m", "photolib.migrate", option], capture_output=True, stdin=subprocess.DEVNULL,
         env={**os.environ, "PHOTOLIB_CONFIG": str(tmp_path / "config.toml")},
     )
     assert not any((tmp_path / name).exists() for name in names)
