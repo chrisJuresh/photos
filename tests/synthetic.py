@@ -130,14 +130,14 @@ BURST_PLAN = (
 )
 
 # Every seventh burst also carries a frame `capture_time` dated from mtime --
-# same body, chronologically inside the bracket. `photolib.membership` places no
+# same body, chronologically inside the bracket. `photolib.stacks` dates no
 # such frame, because a copy date is not when the photograph was taken, so it
 # reaches the grid as a stack of one and must not split the bracket around it. It
 # is also the sharpest frame in the burst, so a cover rule that read past a
 # stack's own members would draw it.
 GUESSED = ("Cam A", 1, "mtime", "guessed", 0.65, 0.99)
 
-# The 16 bins `archive/pipeline/features.py` cuts the 0-1 luma into.
+# The 16 bins `photolib/pipeline/features.py` cuts the 0-1 luma into.
 BINS = 16
 
 # Where the bracket's over-exposed frame sits in the plan, and which bursts had
@@ -185,8 +185,8 @@ def bursts(catalog_db: Path, state_db: Path, *, groups: int = 12) -> list[tuple]
     endpoint it is testing.
 
     The grouping is *stored*, as it is in the real catalog: each named set becomes
-    `stack_member` rows at `browse.STACK_SETTING`, keyed the way
-    `photolib.membership` writes them, and the mtime-dated frame gets none. So the
+    `stack` rows at every level, as
+    `photolib.stacks` writes them, and the mtime-dated frame gets none. So the
     grid here reads the same table it reads live, and a test that narrows the view
     is asking the question ticket 41 is about.
 

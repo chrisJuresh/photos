@@ -1547,7 +1547,7 @@ def paired(make_grid):
     `synthetic.corpus` writes no `photo_member` rows at all, which is the
     pre-007 shape and the reason every other reveal test here still reveals one
     file. This fixture is the case the pairing was built for, assembled the way
-    `archive.pipeline.group` assembles one: both members recorded, the
+    `photolib.pipeline.group` assembles one: both members recorded, the
     representative among them, and the JPEG picked as the representative — which
     is the direction 13,700 of the real corpus's 13,840 pairs fall.
     """
@@ -1889,7 +1889,7 @@ def test_the_rebuild_status_is_readable_before_anything_has_run(grid):
     status = get_json(grid.port, "/api/triage/rebuild")
 
     assert status["state"] == "idle"
-    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles"]
+    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks"]
 
 
 def test_a_server_on_temporary_databases_may_not_rebuild(grid):
@@ -1961,8 +1961,9 @@ def test_the_rebuild_reports_each_steps_output(make_grid):
     status = wait_for_rebuild(grid)
 
     assert [step["log"] for step in status["steps"]] == [
-        ["ran archive.pipeline.backup_state"],
-        ["ran archive.pipeline.group"],
+        ["ran photolib.pipeline.backup_state"],
+        ["ran photolib.pipeline.group"],
+        ["ran photolib.stacks"],
     ]
 
 

@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from archive.pipeline import backup_state
 from photolib import restore_state
+from photolib.pipeline import backup_state
 from photolib.restore_state import RestoreRefused, restore
 
 STAMP = datetime(2026, 8, 1, 22, 30, 15, tzinfo=timezone.utc)

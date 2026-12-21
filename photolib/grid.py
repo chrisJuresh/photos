@@ -504,7 +504,7 @@ def origin_source_path(conn: sqlite3.Connection, origin_id: int) -> tuple | None
 def serves_config(roots: Roots) -> bool:
     """Whether this server is serving the databases `config.toml` names.
 
-    The rebuild's two steps read `config.toml` for themselves — they are
+    The rebuild's steps read `config.toml` for themselves — they are
     command-line programs and always were — so a server started against another
     pair would rebuild a catalog it is not showing. That is not a hypothetical:
     `--catalog`/`--state` exist, and every test in `tests/test_grid.py` is a

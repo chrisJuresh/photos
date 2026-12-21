@@ -1,14 +1,7 @@
-"""The perceptual hashes, the ThumbHash encoder, and the 18 quality scalars.
+"""The perceptual hashes, the ThumbHash encoder and the quality scalars.
 
-The ThumbHash test runs the decoder the client actually ships, under node,
-rather than a Python re-implementation. `file.thumbhash` is NULL in every row
-before this step, so that function has never executed and "the tiles look
-plausible" would not be evidence that the two halves agree.
-
-It reads `ui/src/lib/thumbhash.js`, the source, and not `photolib/static/bundle.js`,
-the build output: the bundle is minified, so the harness could not find the
-function by name in it, and a stale bundle would make this test pass against
-code the browser is no longer running.
+The ThumbHash tests run the client's own decoder under node, from `ui/src/lib/thumbhash.js`
+rather than the bundle, which is minified and might be stale.
 """
 
 from __future__ import annotations
@@ -22,7 +15,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from archive.pipeline import features
+from photolib.pipeline import features
 
 APP_JS = Path(__file__).resolve().parent.parent / "ui" / "src" / "lib" / "thumbhash.js"
 HARNESS = Path(__file__).resolve().parent / "thumbhash_decode.js"
@@ -68,10 +61,7 @@ def test_hashes_are_stable_and_fit_a_signed_column():
 
 
 def test_a_rotation_is_uncorrelated_from_its_own_original():
-    """archive/PLAN.md measured mean Hamming 31.3/64 between a derivative and its 90
-    degree rotation -- indistinguishable from unrelated. A mis-rotated ARW can
-    never match its correctly rotated sibling, which is why the repair is not
-    cosmetic."""
+    """So a wrongly rotated derivative never matches its sibling."""
     array = noise(seed=11)
     rotated = np.asarray(Image.fromarray(array).transpose(Image.ROTATE_90))
     upright_big, upright_small = gray_arrays(array)
@@ -110,16 +100,11 @@ def decode_with_shipped_js(hash_bytes: bytes) -> tuple[int, int, np.ndarray]:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_shipped_decoder_reproduces_what_the_encoder_saw():
-    """Encode a known image, decode it with `thumbHashToDataURL` itself, and
-    compare. A wrong decoder gives a wrong-coloured blur, which is exactly the
-    failure nobody notices.
+    """A wrong decoder gives a wrong-coloured blur, which nobody notices.
 
-    Two things are asserted, because they fail in different ways. The average
-    colour is the DC path and is arithmetic, so it is held tight. Which quadrant
-    is which is the AC path, and a format that spends 5 bytes on a whole image
-    rings badly at the hard edges of a four-colour test card -- so that half is
-    asserted on the *dominant channel*, which is what a placeholder has to get
-    right, rather than on absolute values."""
+    The average colour is exact arithmetic and held tight. Which quadrant is which is only
+    asserted by nearest colour, because so short a hash rings at hard edges.
+    """
     source = quadrants(96, 64)
     thumb = Image.fromarray(source).convert("RGBA")
     thumb.thumbnail((100, 100), Image.LANCZOS)

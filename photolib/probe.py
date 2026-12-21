@@ -1,27 +1,8 @@
-"""Fills `file.width`/`height` from image HEADERS. Never a decode.
+"""Fills `file.width`/`height` from image headers, for triage's dimension screens.
 
-Triage screen 3 -- long edge <=64 / <=256 / <=512 / <=1024 / >1024 -- is the
-filter that actually settles the 54,899 `.png`, and dimensions are the one thing
-it needs that files outside MediaVault do not have: 641,764 of 787,798 `file`
-rows have never had their bytes read, so `width` is NULL for all of them.
-
-`archive/PLAN.md` puts this between screen 2 and screen 3 deliberately, and that
-position is the whole cost argument. Screens 0-2 need only path and extension
-and run on the full inventory with no reads at all; whatever they remove, this
-never opens. Run it *after* those decisions are saved, not before.
-
-**Header only.** `Image.open()` parses the container header and stops; `.size`
-is available without a pixel being decoded, and `load()` is never called. That
-is the difference between reading ~2 KB and reading a 25 MB raw file, and it is
-also why no decode timeout or memory cap is needed here -- `archive.pipeline.decode`
-exists for the case where pixels are actually produced.
-
-Two properties are recorded rather than assumed. The dimensions land with
-`file.dims_src = 'header'`, because a header reading of a JPEG carrying EXIF
-orientation 6 or 8 is transposed relative to the decoded raster and anything
-reading width and height separately has to know which it holds. And rows that
-were already measured by a decode are never overwritten: Phase 2a's numbers are
-better than these.
+`Image.open` reads the header and stops; no pixel is decoded. Readings land with
+`dims_src = 'header'`, which for a JPEG with EXIF orientation 5-8 is transposed relative to
+the picture, and never overwrite a measurement from a decode.
 """
 
 from __future__ import annotations
@@ -36,22 +17,12 @@ from pathlib import Path
 from photolib import db, migrate, triage
 from photolib.config import Config, load
 
-# Latency-bound, not bandwidth-bound: each probe reads a few kilobytes from the
-# head of a file on a USB HDD, which is the shape `thumbnails` measured at 41
-# reads/s serial against 86/s at 32 threads.
+# Latency-bound: a few kilobytes from the head of each file on a USB HDD.
 READ_WORKERS = 32
 PROGRESS_SECONDS = 30
 
-# Containers Pillow can measure from a header. Raw formats are excluded on
-# purpose: `.arw`, `.rw2` and friends need a real decoder, MediaVault has
-# already measured every one of them, and a failed open per raw file would be
-# thousands of pointless seeks.
-#
-# Extension-less files are also excluded, and that is the one judgement call
-# here: 200,546 `file` rows carry no extension, and probing them all is ~29 min
-# of USB-HDD head time to find the few that are images. They are overwhelmingly
-# `.git` objects and browser cache entries, which screen 1 removes without ever
-# needing a dimension. `--ext` overrides the list if a later screen disagrees.
+# What Pillow can measure from a header. Not raw formats, which need a real decoder, nor
+# extension-less files, which are nearly all `.git` objects and cache entries.
 HEADER_FORMATS = frozenset(
     {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico"}
 )
@@ -60,26 +31,11 @@ HEADER_FORMATS = frozenset(
 def _worklist_sql(
     verdict: triage.Verdict, formats: list[str], *, select: str, suffix: str = ""
 ) -> tuple[str, list]:
-    """The worklist query, as either its rows or a count over them.
+    """The worklist query, as either its rows or a count over them, with its parameters.
 
-    Driven from `file`, which is 787,798 rows and mostly already measured,
-    rather than from the 1,374,328-row path list: reaching the paths of a small
-    candidate set through `origin_sha` costs the candidates, and grouping the
-    whole path list first cost 17 s.
-
-    The extension is filtered on `origin.ext`, not `file.ext`. One content hash
-    can have paths with different extensions -- the empty file has dozens -- and
-    picking `min(path)` off a `file.ext` match hands the prober a name it cannot
-    open.
-
-    Returns the SQL and its parameters together, because they cannot be assembled
-    independently here. `candidate` is a parameterised CTE sitting *between* the
-    verdict's directory CTE and the `kept` expression in the WHERE, so the bind
-    order is dir, formats, case, formats -- not `verdict.params` as one unit.
-    Binding it as one unit fed the first extension to the directory CTE, which
-    then matched nothing and quietly kept every path a `dir_segment` rule had
-    excluded. That is invisible without a directory rule in the set, which is
-    why it survived step 10: the prefilter is nine `ext` rules.
+    `candidate` sits between the verdict's directory CTE and the `kept` expression, so the
+    bind order is dir, formats, case, formats. Filtered on `origin.ext` because one content
+    hash can have paths with different extensions and the prober needs one it can open.
     """
     placeholders = ", ".join("?" * len(formats))
     sql = verdict.query(
@@ -106,10 +62,7 @@ def worklist(
 ) -> list[tuple]:
     """`(sha256, path)` for every kept file with no dimensions and a readable header.
 
-    One path per file -- the bytes are identical, so the first name is as good
-    as any and probing a duplicate twice would be work with no output. Restricted
-    to what the current rule set keeps, which is the point of running this after
-    screens 0-2 rather than before them.
+    One path per file, and only what the current rule set keeps.
     """
     rules = triage.load_rules(conn) if rules is None else rules
     verdict = triage.verdict_expression(rules)
@@ -130,23 +83,8 @@ def pending(
 ) -> dict:
     """How much work the probe has, without doing any of it.
 
-    This is what the triage UI's probe button reports, and it is deliberately
-    the *only* thing an HTTP request does about the probe. Hard rule 4 keeps
-    media work out of a request, and here that is not ceremony:
-
-      * `probe.store` writes `file.width`/`height` into the **catalog**, while
-        the triage write surface is handed a connection with no `ATTACH` of the
-        catalog precisely so "triage writes metadata only" is a fact about the
-        connection rather than a convention somebody maintains;
-      * the reads land on `G:`, the USB HDD whose contention `archive/PLAN.md` measures
-        in whole megabytes per second, at whatever moment a request arrives;
-      * and on this corpus it would buy nothing -- the worklist is 25 files,
-        all of them unreadable cache blobs, so the probe stores zero rows.
-
-    So this counts, in pure SQL, and the caller runs `python -m photolib.probe`
-    if the count ever justifies it. `formats` rides along because it is the
-    honest explanation for why screen 3's `unknown` band does not shrink to
-    zero: everything outside this list stays unmeasured however long you wait.
+    What the triage UI's probe button reports: the probe itself reads `G:` and writes the
+    catalog, so a request only counts and names the command.
     """
     rules = triage.load_rules(conn) if rules is None else rules
     verdict = triage.verdict_expression(rules)
@@ -161,21 +99,14 @@ def pending(
 
 
 def measure(path: Path) -> tuple[int, int] | None:
-    """`(width, height)` from the header, or None if it could not be read.
-
-    `Image.open` is lazy: it reads the header, populates `size`, and leaves the
-    pixels alone. The context manager closes the handle without ever calling
-    `load()`.
-    """
+    """`(width, height)` from the header, or None if it could not be read."""
     from PIL import Image
 
     try:
         with Image.open(path) as image:
             width, height = image.size
     except (OSError, ValueError, Image.DecompressionBombError):
-        # A truncated, absent or unrecognised file is a fact about the corpus,
-        # not a failure of the run. It stays dimensionless and screen 3 shows
-        # it under 'unknown'.
+        # It stays dimensionless, and screen 3 shows it under 'unknown'.
         return None
     if width <= 0 or height <= 0:
         return None
@@ -188,12 +119,7 @@ def probe(
     workers: int = READ_WORKERS,
     progress=None,
 ) -> tuple[list[tuple], dict]:
-    """Measure every item. Returns the rows to write and a tally.
-
-    Reads only. Nothing here opens a file for writing, and the results go back
-    to the caller rather than to the database, so the write is one transaction
-    the caller can see.
-    """
+    """Measure every item. Returns the rows to write and a tally; writes nothing."""
     say = progress or (lambda _message: None)
     results: list[tuple] = []
     unreadable = 0
@@ -222,11 +148,9 @@ def probe(
 
 
 def store(conn: sqlite3.Connection, rows: list[tuple]) -> int:
-    """Write the readings. `dims_src` records that these came from a header.
+    """Write the readings.
 
-    Guarded on `width IS NULL` in the UPDATE itself, not just in the worklist:
-    a decode that landed between the two would otherwise be overwritten by the
-    weaker measurement.
+    Guarded on `width IS NULL` here too, in case a decode landed since the worklist.
     """
     conn.execute("BEGIN")
     conn.executemany(
@@ -278,7 +202,7 @@ def run(
             )
         written = store(conn, rows)
         print(f"stored    {written:,} rows, dims_src = 'header'")
-        print("          rebuild the survey: python -m archive.pipeline.triage_survey")
+        print("          rebuild the survey: python -m photolib.pipeline.triage_survey")
         return 0
     finally:
         conn.close()

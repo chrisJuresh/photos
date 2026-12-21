@@ -1,10 +1,7 @@
 """Opens catalog.sqlite3 with state.sqlite3 ATTACHed as `state`.
 
-Two files, one connection. The catalog is regenerable and written only by the
-pipeline; state holds human decisions and is written only by the app. ATTACH is
-what lets a query read both without either process waiting on the other's write
-lock. Paths come from config.toml via `photolib.config`; the parameters exist so
-tests can point at a temporary pair, and hold no drive letter.
+The catalog is regenerable and written by the pipeline; state holds human decisions and is
+written by the app. Two files, so neither waits on the other's write lock.
 """
 
 from __future__ import annotations

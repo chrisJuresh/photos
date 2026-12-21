@@ -1,14 +1,8 @@
 """Applies the numbered .sql files in migrations/ to the catalog+state pair.
 
-One transaction per migration. Every migration stamps `schema_version` in BOTH
-files, because the two databases are one logical schema joined by ATTACH -- a
-version reading 2 in one file and 1 in the other is a split schema, and this
-refuses to run until that is repaired rather than migrating onto it.
-
-It also refuses while any other writer holds the lock (invariant 6: exclusive
-maintenance does not run alongside a writer), and refuses a database recording a
-version ahead of the files present, which means older code against a newer
-database.
+One transaction per migration, each stamping `schema_version` in both files. Refuses if the
+two versions differ, if another writer holds the lock, or if the databases are ahead of
+the migration files.
 """
 
 from __future__ import annotations
