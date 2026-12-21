@@ -18,8 +18,7 @@
 /**
  * The name of what a tile stands for.
  *
- * `k` is the stack's stored name — the earliest member's sha256, decided by
- * `photolib.membership` — and it is the one handle on a stack that a change of
+ * `k` is the stack's stored name and it is the one handle on a stack that a change of
  * view cannot move: the cover is resolved per query and the ids are reassigned
  * by every rebuild. It is absent while stacking is off, where a tile stands for
  * itself and its own hash is its name, so one rule covers both settings of the
@@ -37,7 +36,12 @@ export function nameOf(item) {
  * `App.svelte`'s `activate` opens the overlay from.
  */
 export function stackOf(item) {
-  return { key: nameOf(item), ids: (item.m ?? [item]).map((frame) => frame.id) };
+  const frames = item.m ?? [item];
+  return {
+    key: nameOf(item),
+    ids: frames.map((frame) => frame.id),
+    shas: frames.map((frame) => frame.s),
+  };
 }
 
 /**
@@ -64,13 +68,13 @@ export function stackOf(item) {
  * selected stack is most of them.
  */
 export function refresh(selected, stacks) {
-  const fresh = new Map(stacks.map((stack) => [stack.key, stack.ids]));
+  const fresh = new Map(stacks.map((stack) => [stack.key, stack]));
   let moved = false;
   const next = selected.map((entry) => {
-    const ids = fresh.get(entry.key);
-    if (ids === undefined || sameFrames(entry.ids, ids)) return entry;
+    const now = fresh.get(entry.key);
+    if (now === undefined || sameFrames(entry.ids, now.ids)) return entry;
     moved = true;
-    return { key: entry.key, ids };
+    return now;
   });
   return moved ? next : selected;
 }

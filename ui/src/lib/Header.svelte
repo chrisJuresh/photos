@@ -37,6 +37,9 @@
     onselecting = () => {},
     onshare = () => {},
     ondeselect = () => {},
+    // Puts everything selected in one stack; null when there is nothing to put together.
+    onstackthese = null,
+    fixing = false,
     ontriage = () => {},
   } = $props();
 
@@ -152,24 +155,9 @@
 {/snippet}
 
 <div class="topbar" bind:this={row}>
-  <!-- Answers rather than controls, on ground of their own in the margin beside the bar.
-       The count is of photographs whether or not they are stacked. -->
+  <!-- An answer rather than a control, on ground of its own in the margin beside the bar.
+       It counts photographs whether or not they are stacked. -->
   <div class="panes">
-    {#if selectedTally.stacks && !day}
-      <div class="glass selected" use:refract>
-        <span class="nums">
-          <strong>{count(selectedTally.stacks)}</strong>
-          <span class="muted">{selectedTally.stacks === 1 ? "stack" : "stacks"}</span>
-          <strong>{count(selectedTally.photos)}</strong>
-          <span class="muted">{selectedTally.photos === 1 ? "photo" : "photos"}</span>
-        </span>
-        <button class="menu small" onclick={() => onshare()} title="Copy the selected ids">
-          Share
-        </button>
-        <button class="menu small" onclick={() => ondeselect()}>Clear</button>
-      </div>
-    {/if}
-
     <div class="glass tally" use:refract>
       <strong>{photos === null ? "…" : count(photos)}</strong>
       <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
@@ -301,6 +289,27 @@
   </div>
 </div>
 
+<!-- What can be done with the selection, where an open photograph keeps its actions. -->
+{#if selectedTally.stacks && !day}
+  <div class="glass selected" use:refract>
+    <span class="nums">
+      <strong>{count(selectedTally.stacks)}</strong>
+      <span class="muted">{selectedTally.stacks === 1 ? "stack" : "stacks"}</span>
+      <strong>{count(selectedTally.photos)}</strong>
+      <span class="muted">{selectedTally.photos === 1 ? "photo" : "photos"}</span>
+    </span>
+    {#if onstackthese}
+      <button class="menu go" disabled={fixing} onclick={() => onstackthese()}>
+        Stack these
+      </button>
+    {/if}
+    <button class="menu" onclick={() => onshare()} title="Copy the selected ids">
+      Share
+    </button>
+    <button class="menu" onclick={() => ondeselect()}>Clear</button>
+  </div>
+{/if}
+
 <style>
   /* The wrapper is exactly the bar's box, so it swallows no click meant for a tile: the
      count and the panels hang out of it. The two side margins are equal, so the bar is
@@ -335,8 +344,7 @@
     min-height: 56px;
   }
 
-  /* Out of the flow, so they cannot push the bar off centre. Right to left: the count
-     keeps its place and the selection grows away from it. */
+  /* Out of the flow, so it cannot push the bar off centre. */
   .panes {
     position: absolute;
     right: calc(100% + var(--s-2));
@@ -358,7 +366,6 @@
       position: static;
       order: 2;
       justify-content: center;
-      margin: 0;
       height: 34px;
     }
   }
@@ -380,11 +387,19 @@
   }
 
   .selected {
-    gap: var(--s-2);
-    padding: 0 var(--s-2) 0 var(--s-4);
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    translate: -50% 0;
+    z-index: 30;
+    gap: 6px;
+    height: 44px;
+    padding: 0 7px 0 var(--s-4);
+    border-radius: var(--r-pill);
   }
 
   .selected .nums {
+    margin-right: var(--s-2);
     display: flex;
     align-items: baseline;
     gap: 5px;
@@ -402,13 +417,6 @@
     font-size: var(--fs-400);
     font-weight: 600;
     letter-spacing: -0.01em;
-  }
-
-  .small {
-    min-height: var(--ctl-sm);
-    font-size: var(--fs-200);
-    font-weight: 400;
-    color: var(--glass-text);
   }
 
   /* No shadow until a photograph has scrolled under the bar: over the bare page it reads
@@ -542,6 +550,13 @@
   .menu.on:hover:not(:disabled) {
     background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
     border-color: color-mix(in srgb, var(--glass-text) 36%, transparent);
+  }
+
+  .selected .go,
+  .selected .go:hover:not(:disabled) {
+    color: var(--accent-ink);
+    background: var(--accent);
+    border-color: transparent;
   }
 
   .round {

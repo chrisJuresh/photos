@@ -212,6 +212,17 @@
     return instance?.walkTo(at);
   }
 
+  /** The view again as the server now answers it, without moving. */
+  export function refresh() {
+    return instance?.refresh();
+  }
+
+  /** One item, and its element if it is on screen.
+   * @param {number} at */
+  export function tileAt(at) {
+    return instance?.at(at);
+  }
+
   /** @param {number} at */
   export function focusTile(at) {
     instance?.focus(at);

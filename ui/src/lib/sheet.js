@@ -132,6 +132,7 @@ export function createSheet(canvas, sentinel, options) {
   // position are all kept, so coming back is coming back to the same place.
   let active = true;
   let savedY = 0;
+  let stale = false; // corrected while another sheet had the window
 
   // ------------------------------------------------------------- layout
 
@@ -414,6 +415,17 @@ export function createSheet(canvas, sentinel, options) {
     return reading;
   }
 
+  // How many rows the view has and, stacked, the photographs behind them. Triage's page
+  // carries neither: see `setTotal`.
+  function size(body) {
+    if (typeof body.stacks === "number") {
+      total = body.stacks;
+      tiles = typeof body.total === "number" ? body.total : null;
+    } else if (typeof body.total === "number") {
+      total = body.total;
+    }
+  }
+
   async function readPages() {
     const mine = generation;
     onState({ loading: true, count: items.length, exhausted, total, tiles });
@@ -426,19 +438,7 @@ export function createSheet(canvas, sentinel, options) {
         for (const photo of body.photos) items.push(photo);
         cursor = body.next;
         exhausted = cursor === null; // an explicit end, not len < limit
-        // `/api/photos` carries it; `/api/triage/page` does not, because there it
-        // costs 220 ms and the same number arrives free with the counts — see
-        // `setTotal`. So this is "if this endpoint knows", not "if it is set".
-        // A stacked page's rows are covers, so `stacks` is the one that sizes
-        // this sheet and `total` becomes the tiles behind it. The key is
-        // absent with stacking off, which is what keeps the unstacked path the
-        // path it has always been.
-        if (typeof body.stacks === "number") {
-          total = body.stacks;
-          tiles = typeof body.total === "number" ? body.total : null;
-        } else if (typeof body.total === "number") {
-          total = body.total;
-        }
+        size(body);
         pack(exhausted);
         render();
         onState({ loading: true, count: items.length, exhausted, total, tiles });
@@ -470,25 +470,75 @@ export function createSheet(canvas, sentinel, options) {
     });
   }
 
-  // Repack everything, keeping the reader where they were: the first row in view
-  // stays at the height in the window it was at.
-  function repack() {
-    const span = visibleRows(rows, origin(), origin());
-    const anchor = span ? rows[span[0]].from : 0;
-    const offset = span ? rows[span[0]].top - origin() : 0;
+  // Pack everything again, keeping the reader where they were: a tile that was in view
+  // stays at the height in the window it was at. `relist` may change the items first, and
+  // then the tile that moved least in the order is the one held still.
+  function repack(relist) {
+    const span = visibleRows(rows, origin(), origin() + window.innerHeight);
+    const seen = [];
+    if (span) {
+      for (const row of rows.slice(span[0], span[1] + 1)) {
+        for (let i = row.from; i < row.to; i++) {
+          seen.push({ id: items[i].id, at: i, offset: row.top - origin() });
+        }
+      }
+    }
     for (const [index, el] of Array.from(mounted)) release(index, el);
     rows.length = 0;
     pending.length = 0;
     packed = 0;
     nextTop = spacing.lead;
+    let anchor = seen[0];
+    if (relist) {
+      relist();
+      const now = new Map(items.flatMap((item, at) => (item.m ?? [item]).map((one) => [one.id, at])));
+      const moved = seen
+        .filter((one) => now.has(one.id))
+        .map((one) => ({ ...one, at: now.get(one.id), by: Math.abs(now.get(one.id) - one.at) }));
+      anchor = moved.reduce((a, b) => (b.by < a.by ? b : a), moved[0]);
+    }
     pack(exhausted);
-    const target = rows.find((row) => row.to > anchor);
+    const target = anchor && rows.find((row) => row.to > anchor.at);
     // At the top of the page there is nothing to hold still, and the lead changes.
     if (target && window.scrollY > 0) {
-      window.scrollTo(0, target.top + canvas.offsetTop - offset);
+      window.scrollTo(0, target.top + canvas.offsetTop - anchor.offset);
     }
     render();
     if (needsMore()) loadNext();
+  }
+
+  // Read again as many pages as are held and swap them in at once, so a correction shows
+  // up without the sheet emptying under the reader.
+  async function reread() {
+    const mine = ++generation;
+    inflight = true;
+    onState({ loading: true });
+    const held = items.length;
+    const fresh = [];
+    let next = null;
+    try {
+      do {
+        const body = await options.fetchPage(next);
+        if (mine !== generation) return;
+        fresh.push(...body.photos);
+        next = body.next;
+        size(body);
+      } while (next !== null && fresh.length < held);
+      inflight = false;
+      cursor = next;
+      exhausted = next === null;
+      repack(() => {
+        items.length = 0;
+        for (const item of fresh) items.push(item);
+      });
+    } catch (err) {
+      if (mine === generation) onState({ error: String(err) });
+    } finally {
+      if (mine === generation) {
+        inflight = false;
+        onState({ loading: false, count: items.length, exhausted, total, tiles });
+      }
+    }
   }
 
   const room = () => canvas.clientWidth - spacing.trail;
@@ -726,7 +776,19 @@ export function createSheet(canvas, sentinel, options) {
       window.scrollTo(0, savedY);
       reflow();
       render();
-      if (needsMore()) loadNext();
+      if (stale) this.refresh();
+      else if (needsMore()) loadNext();
+    },
+    /** Show the same view again as the server now answers it, without moving. */
+    refresh() {
+      stale = !active;
+      if (stale) return Promise.resolve();
+      reading = reread();
+      return reading;
+    },
+    /** One item and its element, which is null when it is not on screen. */
+    at(index) {
+      return { item: items[index], tile: mounted.get(index) ?? null };
     },
     /** The index of the tile that draws a photograph, or stands for it, reading pages
      * until it turns up; -1 if it is not in this view. */
@@ -780,12 +842,6 @@ export function createSheet(canvas, sentinel, options) {
     // gesture knows two tiles and this is what lies between them.
     itemsBetween(a, b) {
       return items.slice(Math.min(a, b), Math.max(a, b) + 1);
-    },
-    // Re-bind one already-mounted item, for an override toggle that changed it.
-    refresh(item) {
-      for (const [index, el] of mounted) {
-        if (items[index] === item && options.fill) options.fill(el, item);
-      }
     },
     destroy() {
       generation++;

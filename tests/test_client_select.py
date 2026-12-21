@@ -35,8 +35,13 @@ def test_a_tile_carries_the_whole_stack():
     """`m` is the page's own answer to what a stack holds, so a cover selects
     every member. The key is the stack's name and not the cover's id: the cover is
     resolved per query, so a pick keyed on one could not survive a filter."""
-    item = {"id": 1240, "s": "cc", "k": "aa", "m": [{"id": 1240}, {"id": 1241}, {"id": 1242}]}
-    assert call(SELECT, "stackOf", item) == {"key": "aa", "ids": [1240, 1241, 1242]}
+    frames = [{"id": 1240, "s": "cc"}, {"id": 1241, "s": "aa"}, {"id": 1242, "s": "dd"}]
+    item = {"id": 1240, "s": "cc", "k": "aa", "m": frames}
+    assert call(SELECT, "stackOf", item) == {
+        "key": "aa",
+        "ids": [1240, 1241, 1242],
+        "shas": ["cc", "aa", "dd"],
+    }
 
 
 @needs_node
@@ -46,6 +51,7 @@ def test_a_tile_with_no_members_stands_for_itself():
     assert call(SELECT, "stackOf", {"id": 77, "s": "bb", "k": "bb"}) == {
         "key": "bb",
         "ids": [77],
+        "shas": ["bb"],
     }
 
 
@@ -56,7 +62,11 @@ def test_a_tile_with_no_name_is_named_by_its_own_hash():
     share a handle. One rule for both settings of a switch the page does not
     mention, exactly as `m` is read."""
     assert call(SELECT, "nameOf", {"id": 77, "s": "bb"}) == "bb"
-    assert call(SELECT, "stackOf", {"id": 77, "s": "bb"}) == {"key": "bb", "ids": [77]}
+    assert call(SELECT, "stackOf", {"id": 77, "s": "bb"}) == {
+        "key": "bb",
+        "ids": [77],
+        "shas": ["bb"],
+    }
     assert call(SELECT, "nameOf", {"id": 77, "s": "bb", "k": "aa"}) == "aa"
 
 

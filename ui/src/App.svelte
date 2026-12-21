@@ -33,6 +33,7 @@
   import Table from "./lib/Table.svelte";
   import Tree from "./lib/Tree.svelte";
   import Tuner from "./lib/Tuner.svelte";
+  import * as fixes from "./lib/fixes.js";
   import { step } from "./lib/walk.js";
 
   // `/tune` is the grid with the material's controls bolted on: the same header
@@ -601,13 +602,19 @@
   }
 
   // The tile's own id is its cover's, so `cover` says which frame was being looked at.
+  // `tile` is null for one that is off screen, and then nothing has anywhere to fly from.
   function open(item, tile, at) {
     opened = {
+      name: item.k ?? null,
       frames: framesOf(item),
       cover: item.id,
-      origin: photoRect(tile),
-      prints: printRects(tile),
+      origin: tile && photoRect(tile),
+      prints: tile ? printRects(tile) : new Map(),
       at,
+      // sha256s taken out while it has been open, so a reset can bring them back.
+      taken: [],
+      // Whether this is the same stack redrawn, which has already arrived.
+      still: false,
     };
   }
 
@@ -706,6 +713,60 @@
   // Explorer to the tile they left rather than to the one they started at.
   function revealFrame(frame) {
     guard(() => api.revealPhoto(frame.id));
+  }
+
+  // --- correcting a stack ---------------------------------------------------
+
+  let fixing = $state(false);
+
+  // Send one correction and show its result where the reader is. False if it failed.
+  async function correct(fix) {
+    if (fixing) return false;
+    fixing = true;
+    try {
+      const done = await guard(async () => {
+        await api.fixStack(fix);
+        return true;
+      });
+      if (!done) return false;
+      if (day) sheetView?.refresh(); // hidden, so it waits until it is shown
+      await front?.refresh();
+      return true;
+    } finally {
+      fixing = false;
+    }
+  }
+
+  // The same, from the open stack, which stays open on what is left of it.
+  async function correctOpened(action, frame) {
+    const { frames, cover, taken } = opened;
+    const fix =
+      action === "cover"
+        ? fixes.cover(frames, frame)
+        : action === "remove"
+          ? fixes.remove(frame)
+          : fixes.reset(frames, taken);
+    if (!(await correct(fix)) || !opened) return;
+    const left = action === "remove" ? frames.filter((one) => one.id !== frame.id) : frames;
+    const keep = action === "cover" ? frame : (left.find((one) => one.id === cover) ?? left[0]);
+    const at = (await front?.indexOf(keep.id)) ?? -1;
+    if (!opened) return;
+    if (at < 0) {
+      opened = null;
+      return;
+    }
+    const { item, tile } = front.tileAt(at);
+    open(item, tile, at);
+    opened.still = true;
+    opened.taken = action === "remove" ? [...taken, frame.s] : action === "reset" ? [] : taken;
+  }
+
+  async function stackSelected() {
+    const [first] = selected[0].ids;
+    if (!(await correct(fixes.join(selected)))) return;
+    deselectAll();
+    const at = (await sheetView?.indexOf(first)) ?? -1;
+    if (at >= 0) sheetView.flash(at);
   }
 
   function openMenu(item, tile, at, x, y) {
@@ -839,6 +900,8 @@
     onclear={() => (filters = {})}
     onselecting={(next) => (selecting = next)}
     onshare={share}
+    onstackthese={stacking.on && selected.length > 1 ? stackSelected : null}
+    {fixing}
     ondeselect={deselectAll}
     ontriage={() => (mode = "triage")}
   />
@@ -1013,6 +1076,10 @@
     cover={opened.cover}
     origin={opened.origin}
     prints={opened.prints}
+    name={opened.name}
+    still={opened.still}
+    {fixing}
+    onfix={correctOpened}
     caption={loadCaption}
     onsameday={day ? null : (id) => openDay(id, opened.at)}
     back={canStepBack}

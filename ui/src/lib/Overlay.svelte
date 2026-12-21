@@ -8,6 +8,7 @@
   import { onMount } from "svelte";
   import { count } from "./api.js";
   import { dayLabel } from "./day.js";
+  import { takenOut } from "./fixes.js";
   import { refract } from "./glass.js";
   import { GAP, aspect } from "./layout.js";
 
@@ -22,6 +23,13 @@
     caption = async () => null,
     // Go to that day, or null where there is nowhere to go.
     onsameday = null,
+    // The stack's name, or null where photographs are not being stacked.
+    name = null,
+    // Corrects the stack: `cover` or `remove` with a frame, or `reset`.
+    onfix = () => {},
+    fixing = false,
+    // The same stack redrawn after a correction, so nothing flies in again.
+    still = false,
     back = false,
     forward = false,
     onstep = () => {},
@@ -288,6 +296,7 @@
   class="glass pane"
   class:resting
   class:leaving
+  class:still
   bind:this={pane}
   bind:clientWidth={width}
   bind:clientHeight={height}
@@ -298,19 +307,23 @@
 >
   <div class="frames" style:inset="{TOP}px {SIDE}px {BOTTOM}px">
     {#each frames as frame, index (frame.id)}
-      <button
+      <div
         class="frame"
         class:cover={index === coverAt}
-        type="button"
-        title="Show in folder"
         style:left="{boxes[index].x}px"
         style:top="{boxes[index].y}px"
         style:width="{boxes[index].w}px"
         style:height="{boxes[index].h}px"
         class:flies={index === coverAt || prints.has(frame.id)}
         style:--flight={flight(frame, boxes[index])}
-        onclick={() => reveal(frame)}
       >
+        <button
+          class="picture"
+          type="button"
+          title="Show in folder"
+          aria-label="Show in folder"
+          onclick={() => reveal(frame)}
+        >
         <!-- The thumbnail the grid is already showing, so what flies is a picture and not
              an empty box waiting for the larger one. -->
         {#if index === coverAt || prints.has(frame.id)}
@@ -323,10 +336,36 @@
           decoding="async"
           onload={() => (loaded = new Set(loaded).add(frame.id))}
         />
-        {#if frames.length > 1 && boxes[index].w > 150}
-          <span class="hint">Show in folder</span>
+        </button>
+        {#if frames.length > 1 && name}
+          <div class="tools" class:small={boxes[index].w < 236}>
+            {#if index === coverAt}
+              <span class="is">Cover</span>
+            {:else}
+              <button
+                type="button"
+                title="Make cover"
+                aria-label="Make cover"
+                disabled={fixing}
+                onclick={() => onfix("cover", frame)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z" /></svg>
+                <span>Make cover</span>
+              </button>
+            {/if}
+            <button
+              type="button"
+              title="Take out of stack"
+              aria-label="Take out of stack"
+              disabled={fixing}
+              onclick={() => onfix("remove", frame)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
+              <span>Take out of stack</span>
+            </button>
+          </div>
         {/if}
-      </button>
+      </div>
     {/each}
   </div>
 
@@ -340,6 +379,11 @@
     <button type="button" onclick={() => reveal(frames[Math.max(0, coverAt)])}>
       Show in folder
     </button>
+    {#if name && (frames.length > 1 || takenOut(name))}
+      <button class="reset" type="button" disabled={fixing} onclick={() => onfix("reset")}>
+        {frames.length > 1 ? "Reset stack" : "Put back in stack"}
+      </button>
+    {/if}
   </div>
 
   <!-- The lanes take the press a disabled arrow would let through to the pane, which
@@ -405,12 +449,20 @@
 
   .frame {
     position: absolute;
-    padding: 0;
-    border: none;
-    background: none;
     border-radius: var(--r-1);
     overflow: hidden;
-    cursor: pointer;
+  }
+
+  .picture,
+  .picture:hover:not(:disabled) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    border-radius: inherit;
+    background: none;
   }
 
   /* Out of the tile behind the pane and into place, the cover over the rest. */
@@ -433,6 +485,11 @@
      has nearly landed rather than dissolving out from under it. `--leave` is
      `LEAVE_MS`, so the animation and the timer that ends the overlay cannot
      disagree about how long the exit is. */
+  .pane.still,
+  .still .frame.flies {
+    animation: none;
+  }
+
   .pane.leaving {
     animation: fade var(--leave) cubic-bezier(0.7, 0, 0.9, 0.35) both;
   }
@@ -481,9 +538,9 @@
     }
   }
 
-  .frame:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  .picture:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
   }
 
   /* Absolute, because the cover carries two of these: the thumbnail it flies
@@ -513,29 +570,81 @@
     opacity: 1;
   }
 
-  .hint {
+  /* What can be done with one frame of a stack, over its foot while it is pointed at. */
+  .tools {
     position: absolute;
-    left: 50%;
-    bottom: 10px;
-    translate: -50% 4px;
-    padding: 0 10px;
-    border-radius: var(--r-pill);
-    font-size: var(--fs-200);
-    line-height: 24px;
-    white-space: nowrap;
-    color: #fff;
-    background: rgba(12, 12, 16, 0.66);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    padding: 28px 8px 10px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.45));
     opacity: 0;
-    transition:
-      opacity 140ms var(--ease),
-      translate 140ms var(--ease);
+    transition: opacity 140ms var(--ease);
     pointer-events: none;
   }
 
-  .frame:hover .hint,
-  .frame:focus-visible .hint {
+  .frame:hover .tools,
+  .frame:focus-within .tools {
     opacity: 1;
-    translate: -50% 0;
+  }
+
+  .tools button,
+  .tools .is {
+    min-height: 26px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: var(--r-pill);
+    font-size: var(--fs-200);
+    line-height: 26px;
+    color: #fff;
+    background: rgba(12, 12, 16, 0.66);
+  }
+
+  .tools button {
+    pointer-events: auto;
+  }
+
+  .tools .is {
+    background: none;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  }
+
+  .tools button:hover:not(:disabled) {
+    color: var(--accent-ink);
+    background: var(--accent);
+  }
+
+  .tools svg {
+    display: none;
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* A frame too narrow for the words gets the marks. */
+  .tools.small {
+    gap: 4px;
+    padding: 20px 4px 5px;
+  }
+
+  .tools.small button {
+    width: 26px;
+    padding: 0;
+  }
+
+  .tools.small svg {
+    display: block;
+  }
+
+  .tools.small span {
+    display: none;
   }
 
   .actions {
@@ -571,6 +680,13 @@
     background: color-mix(in srgb, var(--glass-ink) 12%, var(--glass-ctl));
   }
 
+  .actions .reset {
+    background: none;
+    border-color: transparent;
+    font-weight: 400;
+    color: color-mix(in srgb, var(--glass-text) 66%, transparent);
+  }
+
   .actions .n {
     min-width: 2ch;
     color: color-mix(in srgb, var(--glass-text) 60%, transparent);
@@ -591,6 +707,20 @@
     font-size: var(--fs-200);
     line-height: 20px;
     text-align: center;
+  }
+
+  .actions.narrow .reset {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    min-height: 20px;
+    padding: 0 4px;
+    font-size: var(--fs-200);
+  }
+
+  .actions.narrow:has(.reset) .when {
+    left: 4px;
+    text-align: left;
   }
 
   /* Centred in the margin `SIDE` opens down each edge — which is the margin the

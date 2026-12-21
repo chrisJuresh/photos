@@ -103,6 +103,9 @@ export const api = {
   moveRule: (id, at) => post("/api/triage/rules/move", { id, at }),
   override: (sha256, decision) => post("/api/triage/override", { sha256, decision }),
 
+  /** Correct a stack; the bodies are built in `fixes.js`. */
+  fixStack: (fix) => post("/api/stack", fix),
+
   // --- the two surfaces that leave the process
   revealPhoto: (id) => post("/api/reveal", { id }),
   revealOrigin: (origin) => post("/api/reveal", { origin }),
