@@ -4848,8 +4848,8 @@ function hd(e, t) {
   Xe(t, !0);
   let r = /* @__PURE__ */ X(null), a = /* @__PURE__ */ X("");
   const s = "photos.import.seen";
-  let l = /* @__PURE__ */ X(Ue(Number(localStorage.getItem(s))));
-  const i = /* @__PURE__ */ Y(() => n(r)?.batch ?? null), c = /* @__PURE__ */ Y(() => !n(i) || n(i).phase === "done" && n(l) === n(i).id ? "start" : n(i).phase);
+  let l = /* @__PURE__ */ X(Ue(localStorage.getItem(s)));
+  const i = /* @__PURE__ */ Y(() => n(r)?.batch ?? null), c = /* @__PURE__ */ Y(() => !n(i) || n(i).phase === "done" && n(l) === n(i).created_at ? "start" : n(i).phase);
   async function o() {
     try {
       b(r, await Ut.status(), !0), b(a, "");
@@ -4873,7 +4873,7 @@ function hd(e, t) {
     return g(), () => clearTimeout(y);
   });
   function f() {
-    b(l, n(i).id, !0), localStorage.setItem(s, String(n(l)));
+    b(l, n(i).created_at, !0), localStorage.setItem(s, n(l));
   }
   var _ = Tn(), h = Fe(_);
   {

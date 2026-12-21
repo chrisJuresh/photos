@@ -11,12 +11,13 @@
 
   let status = $state(null);
   let failed = $state("");
-  // The finished import whose summary has been read, so the next visit begins at the start.
+  // When the import whose summary has been read began, so the next visit starts afresh.
+  // Not its id: a rebuilt catalog counts from 1 again, and would hide a summary unread.
   const SEEN = "photos.import.seen";
-  let seen = $state(Number(localStorage.getItem(SEEN)));
+  let seen = $state(localStorage.getItem(SEEN));
 
   const batch = $derived(status?.batch ?? null);
-  const phase = $derived(!batch || (batch.phase === "done" && seen === batch.id) ? "start" : batch.phase);
+  const phase = $derived(!batch || (batch.phase === "done" && seen === batch.created_at) ? "start" : batch.phase);
 
   async function refresh() {
     try {
@@ -51,8 +52,8 @@
   });
 
   function dismiss() {
-    seen = batch.id;
-    localStorage.setItem(SEEN, String(seen));
+    seen = batch.created_at;
+    localStorage.setItem(SEEN, seen);
   }
 </script>
 
