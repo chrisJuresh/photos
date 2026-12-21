@@ -8,7 +8,7 @@
 </script>
 
 <div class="topbar" class:wide>
-  <div class="glass bar" use:refract bind:clientHeight={height}>
+  <div class="glass lifts bar" use:refract bind:clientHeight={height}>
     <button class="menu" onclick={() => location.assign("/")}>
       <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
       Library

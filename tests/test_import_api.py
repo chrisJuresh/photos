@@ -287,7 +287,10 @@ def test_the_real_importer_runs_under_the_server_and_ends_with_it(config, tmp_pa
     assert conn.execute("SELECT status FROM import_item").fetchall() == [("unreadable",)]
     conn.close()
 
-    server = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    server = subprocess.Popen(
+        [sys.executable, "-c", "input()"], stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
     holder = threading.Thread(target=importer._stop_with, args=(server.pid,), daemon=True)
     ended = threading.Event()
     monkeypatch.setattr(importer.os, "_exit", lambda code: ended.set())

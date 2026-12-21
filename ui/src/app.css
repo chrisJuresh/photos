@@ -108,8 +108,8 @@
      usually stands, because a floor that only fits the default is a floor that
      gives way to a sort: every sort label was drawn into the pill in turn and
      "Worst quality" is the longest of the ten, at 493 on its own and 541 beside
-     the widest stack count the badge can hold. 660 is that, Add photos, and a pill's worth
-     over, which is there for a machine whose system font measures a little
+     the widest stack count the badge can hold. 660 is that, Add photos, and a pill's
+     worth over, which is there for a machine whose system font measures a little
      wider than the one this was read on.
 
      It cannot be every composition: a bar carrying six filter chips is wider
@@ -442,6 +442,33 @@ code,
   padding: var(--glass-glare-w, 1.1px);
   background: var(--glass-glare, none);
   filter: blur(var(--glass-glare-blur, 1.1px));
+}
+
+/* No shadow until a photograph has scrolled under the pane: over the bare page it reads as
+   a lid. Scroll-driven, so nothing runs on the main thread. */
+.lifts {
+  --glass-lift: 0;
+  animation-name: lift;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: scroll(root block);
+  animation-range: var(--page-top) calc(var(--page-top) + var(--header-h));
+}
+
+@keyframes lift {
+  from {
+    --glass-lift: 0;
+  }
+  to {
+    --glass-lift: 1;
+  }
+}
+
+/* Without scroll timelines the shadow is always there rather than never. */
+@supports not (animation-timeline: scroll()) {
+  .lifts {
+    --glass-lift: 1;
+  }
 }
 
 /* ------------------------------------------------------------------- pills */

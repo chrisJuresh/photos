@@ -420,7 +420,7 @@ import { heading, imports, things } from "./api.js";
     position: absolute;
     margin: 0;
     padding: 5px;
-    border: 1.5px dashed var(--line-strong);
+    border: 1.5px dashed var(--dim);
     border-radius: 6px;
   }
 

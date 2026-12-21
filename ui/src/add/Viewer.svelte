@@ -152,9 +152,10 @@
     border-radius: 3px;
   }
 
+  /* Still clear enough to change your mind about. */
   figure.out img {
-    opacity: 0.35;
-    filter: grayscale(1);
+    opacity: 0.55;
+    filter: grayscale(0.8);
   }
 
   figcaption {

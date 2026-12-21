@@ -30,6 +30,7 @@
     width: min(460px, calc(100% - 40px));
     padding: var(--s-6);
     border: 0;
+    overflow-wrap: anywhere;
   }
 
   dialog::backdrop {
