@@ -12,6 +12,7 @@
     POST /api/triage/*                                    the only writes there are
     GET  /api/triage/rebuild                              how the last one went
     POST /api/triage/rebuild                              enqueue one
+    GET  /add, /api/import*, POST /api/import/*           adding photos, `import_api`
 
 Everything except `/api/triage/*` is read-only, and those writes reach
 `state.sqlite3` through a connection that cannot see the catalog — see
@@ -74,7 +75,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
-from photolib import browse, db, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
+from photolib import browse, db, import_api, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
 from photolib.config import load, substrate_path, thumb_path
 
 DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review API
@@ -107,6 +108,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_ROUTES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/tune": ("index.html", "text/html; charset=utf-8"),
+    "/add": ("index.html", "text/html; charset=utf-8"),
     "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
     "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
     "/glass": ("glass.html", "text/html; charset=utf-8"),
@@ -553,6 +555,9 @@ class GridServer(ThreadingHTTPServer):
             permitted=lambda: serves_config(self.roots),
             after=self.invalidate,
         )
+        self.imports = import_api.ImportJob(
+            permitted=lambda: serves_config(self.roots), after=self.invalidate
+        )
         self._local = threading.local()
         self._facets: dict | None = None
         self._totals: dict[browse.Query, int] = {}
@@ -773,6 +778,8 @@ class GridHandler(BaseHTTPRequestHandler):
             self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256)
         elif path == REBUILD_ROUTE:
             self._json(200, self.server.rebuild.status())
+        elif path.startswith("/api/import"):
+            self._import_read(path)
         elif path in triage_api.READ_ROUTES:
             self._triage_read(path, query)
         elif path in ("/api/reveal", STACK_ROUTE) or path in triage_api.WRITE_ROUTES:
@@ -794,6 +801,8 @@ class GridHandler(BaseHTTPRequestHandler):
             self._fix_stack()
         elif path == REBUILD_ROUTE:
             self._rebuild()
+        elif path.startswith("/api/import/"):
+            self._import_write(path)
         elif path in triage_api.WRITE_ROUTES:
             self._triage_write(path)
         else:
@@ -950,6 +959,30 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         self._json(status, body)
 
+    def _import_read(self, path: str) -> None:
+        conn = self.server.connection()
+        try:
+            if wanted := import_api.PICTURE.match(path):
+                found = import_api.picture(conn, self.server.roots, *wanted.groups())
+                self._tile(found, wanted.group(2)) if found else self._fail(404)
+                return
+            payload = import_api.read(path, self.server)
+        except import_api.Refused as exc:
+            self._json(exc.status, {"error": str(exc)})
+            return
+        self._json(200, payload) if payload is not None else self._fail(404)
+
+    def _import_write(self, path: str) -> None:
+        payload = self._json_body(import_api.MAX_BODY)
+        if payload is None:
+            return
+        try:
+            answer = import_api.write(path, self.server, payload)
+        except import_api.Refused as exc:
+            self._json(exc.status, {"error": str(exc)})
+            return
+        self._json(200, answer) if answer is not None else self._fail(404)
+
     def _fix_stack(self) -> None:
         """One correction to the stacks: metadata in `state.sqlite3`, never a file."""
         payload = self._json_body(MAX_STACK_BODY)
@@ -976,6 +1009,10 @@ class GridHandler(BaseHTTPRequestHandler):
         started by a cross-origin page would be an odd attack and a real one.
         """
         if self._json_body(MAX_REBUILD_BODY) is None:
+            return
+        if self.server.imports.action:
+            refusal = {"state": "failed", "error": "photos are being added"}
+            self._json(409, {**self.server.rebuild.status(), **refusal})
             return
         status, payload = self.server.rebuild.start()
         self._json(status, payload)

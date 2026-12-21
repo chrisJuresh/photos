@@ -12,8 +12,8 @@ from conftest import file_version, table_names
 
 from photolib import db, migrate
 
-LATEST = 15
-STATE_TABLES = {"schema_version", "triage_rule", "triage_override", "stack_fix", "stack_cover"}
+LATEST = 16
+STATE_TABLES = {"schema_version", "triage_rule", "triage_override", "stack_fix", "stack_cover", "import_choice"}
 
 
 def test_applies_from_empty(pair):
@@ -37,6 +37,9 @@ def test_applies_from_empty(pair):
         "triage_path",
         "promotion",
         "photo_member",
+        "import_batch",
+        "import_item",
+        "import_file",
         "pair_key",
         "near_dup",
         "near_band",
@@ -69,6 +72,7 @@ def test_creates_every_index(conn):
         "promotion_status",
         "photo_member_photo",
         "pair_key_sha",
+        "import_item_sha",
         "near_dup_group",
     }
 

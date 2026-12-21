@@ -5,12 +5,16 @@ Nothing here creates directories or touches the filesystem beyond reading that f
 
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass, fields
 from functools import cache
 from pathlib import Path
 
-CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.toml"
+# PHOTOLIB_CONFIG points a server, and the jobs it starts, at another library.
+CONFIG_PATH = Path(
+    os.environ.get("PHOTOLIB_CONFIG") or Path(__file__).resolve().parent.parent / "config.toml"
+)
 
 
 @dataclass(frozen=True)
@@ -78,3 +82,8 @@ def thumb_path(thumb_root: Path, sha256: str) -> Path:
 def substrate_path(substrate_root: Path, sha256: str) -> Path:
     r"""`<substrate_root>\<aa>\<sha256>.webp`: the 1536px tier a stack's overlay draws."""
     return substrate_root / sha256[:2] / f"{sha256}.webp"
+
+
+def import_root(catalog_db: Path) -> Path:
+    """Previews of files that are not in the library yet. Emptied when an import closes."""
+    return catalog_db.parent / "import"

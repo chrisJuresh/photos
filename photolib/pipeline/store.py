@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 CHUNK = 8 << 20
@@ -17,11 +18,13 @@ class ChecksumMismatch(RuntimeError):
     """The bytes read were not the bytes expected. Nothing was placed."""
 
 
-def sha256_of(path: Path) -> str:
+def sha256_of(path: Path, seen: Callable[[int], None] = lambda size: None) -> str:
+    """The checksum of a file. `seen` hears the size of each chunk as it is read."""
     digest = hashlib.sha256()
     with open(path, "rb", buffering=0) as handle:
         while chunk := handle.read(CHUNK):
             digest.update(chunk)
+            seen(len(chunk))
     return digest.hexdigest()
 
 

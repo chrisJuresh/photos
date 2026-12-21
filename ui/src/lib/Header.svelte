@@ -328,6 +328,8 @@
         {theme === "dark" ? "☀" : "☾"}
       </button>
 
+      <button class="menu" onclick={() => location.assign("/add")}>Add photos</button>
+
       <button class="menu" onclick={() => ontriage()} title="Leave the grid and go to triage">
         Triage
       </button>

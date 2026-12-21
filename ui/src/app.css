@@ -108,7 +108,7 @@
      usually stands, because a floor that only fits the default is a floor that
      gives way to a sort: every sort label was drawn into the pill in turn and
      "Worst quality" is the longest of the ten, at 493 on its own and 541 beside
-     the widest stack count the badge can hold. 560 is that with a pill's worth
+     the widest stack count the badge can hold. 660 is that, Add photos, and a pill's worth
      over, which is there for a machine whose system font measures a little
      wider than the one this was read on.
 
@@ -119,7 +119,7 @@
      compositions the bar was not shaped around rather than for the ordinary
      page — which also makes a floor that turns out to be a few pixels short a
      bar that wraps somewhere, rather than the overlap this number replaced. */
-  --bar-min: 560px;
+  --bar-min: 660px;
   /* The gap between the header's bottom edge and the first row of tiles. The
      same 14 as the inset below, so what the grid keeps under the header is what
      it keeps from every other edge of the window. */

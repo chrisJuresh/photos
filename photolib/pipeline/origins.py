@@ -54,6 +54,23 @@ def records(conn: sqlite3.Connection) -> Iterator[dict]:
         raise RuntimeError(f"origin row {pending[1]!r} has no file row; the catalog is inconsistent")
 
 
+def append(conn: sqlite3.Connection, path: Path, shas: list[str]) -> None:
+    """Add a line for each of `shas`. For an import, where `export` would reread it all."""
+    lines = []
+    for sha256 in shas:
+        row = conn.execute(
+            "SELECT sha256, ext, size, taken_at, taken_src FROM file WHERE sha256 = ?", (sha256,)
+        ).fetchone()
+        paths = conn.execute("SELECT path FROM origin WHERE sha256 = ? ORDER BY path", (sha256,))
+        record = dict(zip(("sha256", "ext", "size", "taken_at", "taken_src"), row))
+        record["paths"] = [found for (found,) in paths]
+        lines.append(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("".join(lines))
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
 def _known(path: Path) -> dict[str, str]:
     """Per `sha256`, a digest of every path the file on disk already lists for it."""
     paths: dict[str, set[str]] = {}

@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from photolib.config import Config, thumb_path
+from photolib.config import Config, substrate_path, thumb_path
 from photolib.pipeline import decode, features
 from photolib.pipeline.exif import Reading
 from photolib.pipeline.store import deriv_path, place
@@ -354,11 +354,12 @@ def save(
 ) -> None:
     """Place both derivatives, then update the existing `file` row.
 
-    The substrate goes to `deriv_root` and the tile to `thumb_root`; `photolib.substrates`
-    is what copies substrates on to `substrate_root`. Files first and row second, so a
-    kill between them leaves `quality` NULL and the file is simply redone.
+    The substrate goes to `deriv_root`, beside the vault, and to `substrate_root`, where
+    the website and `photolib.stacks` read it. Files first and row second, so a kill
+    between them leaves `quality` NULL and the file is simply redone.
     """
     place(deriv_path(config.deriv_root, sha256), result["substrate"])
+    place(substrate_path(config.substrate_root, sha256), result["substrate"])
     place(thumb_path(config.thumb_root, sha256), result["tile"])
 
     native_w, native_h = result["native_w"], result["native_h"]

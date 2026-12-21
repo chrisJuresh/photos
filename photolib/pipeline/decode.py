@@ -14,6 +14,7 @@ from __future__ import annotations
 import ctypes
 import importlib
 import multiprocessing as mp
+import multiprocessing.connection
 import os
 import queue
 import sys
@@ -93,6 +94,12 @@ def memory_cap(limit_bytes: int) -> bool:
 # --- the worker --------------------------------------------------------------
 
 
+def _die_with_parent() -> None:
+    """A killed parent cannot stop its workers, and they would wait on the queue for ever."""
+    mp.connection.wait([mp.parent_process().sentinel])
+    os._exit(1)
+
+
 def _serve(
     target: str,
     in_q: mp.Queue,
@@ -103,6 +110,7 @@ def _serve(
     max_output_bytes: int,
 ) -> None:
     """One worker: import the target once, then take tasks until told to stop."""
+    threading.Thread(target=_die_with_parent, daemon=True).start()
     capped = memory_cap(memory_bytes)
     from PIL import Image
 
