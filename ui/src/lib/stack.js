@@ -5,9 +5,9 @@
 const KEY = "photos.stack";
 
 export const LOOKS = [
-  { value: "pile", label: "Pile" },
-  { value: "fan", label: "Fan" },
-  { value: "sheaf", label: "Sheaf" },
+  { value: "solitaire", label: "Solitaire" },
+  { value: "framed", label: "Framed" },
+  { value: "deck", label: "Deck" },
 ];
 
 // `level` is null until one is chosen, meaning whichever the server defaults to.

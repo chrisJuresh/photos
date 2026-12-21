@@ -14,7 +14,7 @@
     fetchPage,
     total = null,
     triage = false,
-    // How stacks are drawn, one of `SPACING`'s names; "plain" draws none.
+    // How stacks are drawn, one of `DECKS`' names; "plain" draws none.
     look = "plain",
     // Whether this sheet has the window. An inactive one is hidden and keeps its place.
     active = true,
@@ -279,6 +279,6 @@
   });
 </script>
 
-<main class="canvas" class:selecting hidden={!active} bind:this={canvas}>
+<main class="canvas" class:selecting class:framed={look === "framed"} hidden={!active} bind:this={canvas}>
   <div class="sentinel" bind:this={sentinel}></div>
 </main>

@@ -27,13 +27,13 @@
 //     `drainPlaceholders`
 
 import {
-  PRINTS,
-  SPACING,
+  DECKS,
   TARGET_H,
   packRows,
+  cards,
   peeks,
-  prints,
   rowBoxes,
+  spacing,
   tilesIn,
   visibleRows,
 } from "./layout.js";
@@ -72,6 +72,9 @@ const PEEK_REST_MS = 110;
 
 const FLASH_MS = 2200;
 
+// Cards an element is made with: as many as the deepest deck draws.
+const MOST = Math.max(...Object.values(DECKS).map((deck) => deck.steps.length));
+
 // A tile's inner elements, by the tile element that owns them.
 const parts = new WeakMap();
 
@@ -80,25 +83,14 @@ export function photoRect(tile) {
   return parts.get(tile).photo.getBoundingClientRect();
 }
 
-/** Where each print behind a cover is drawn right now, by frame id: `{left, top, width,
- * height, turn}`, the box before its turn in degrees. The overlay flies them out too. */
+/** Where each print behind a cover is drawn right now, by frame id. The overlay flies
+ * them out too. */
 export function printRects(tile) {
-  const { photo, cards } = parts.get(tile);
-  const box = photo.getBoundingClientRect();
+  const { cards } = parts.get(tile);
   const out = new Map();
   for (const card of cards) {
     if (card.hidden) continue;
-    const m = new DOMMatrixReadOnly(getComputedStyle(card).transform);
-    const scale = Math.hypot(m.a, m.b);
-    const width = box.width * scale;
-    const height = box.height * scale;
-    out.set(Number(card.dataset.id), {
-      left: box.left + (box.width - width) / 2 + m.e,
-      top: box.top + (box.height - height) / 2 + m.f,
-      width,
-      height,
-      turn: (Math.atan2(m.b, m.a) * 180) / Math.PI,
-    });
+    out.set(Number(card.dataset.id), card.getBoundingClientRect());
   }
   return out;
 }
@@ -112,8 +104,8 @@ export function createSheet(canvas, sentinel, options) {
 
   let packed = 0; // items consumed into rows
   let look = options.look ?? "plain";
-  let spacing = SPACING[look];
-  let nextTop = spacing.lead; // y of the next row to commit
+  let spaced = spacing(look);
+  let nextTop = spaced.lead; // y of the next row to commit
   let cursor = null; // the envelope's `next`, passed straight back
   let total = null; // rows the whole query has, or null while unknown
   // The tiles those rows stand for, or null when a row is already a tile —
@@ -144,8 +136,8 @@ export function createSheet(canvas, sentinel, options) {
     if (width <= 0) return;
     packed = packRows(items, packed, width, atEnd, (from, to, height) => {
       rows.push({ top: nextTop, height, from, to });
-      nextTop += height + spacing.row;
-    }, spacing.gap);
+      nextTop += height + spaced.row;
+    });
     stretch();
   }
 
@@ -165,8 +157,8 @@ export function createSheet(canvas, sentinel, options) {
     if (total === null || exhausted || width <= 0 || packed >= total) return 0;
     const perRow = rows.length ? packed / rows.length : Math.max(1, width / TARGET_H);
     const rowHeight = rows.length
-      ? (nextTop - spacing.lead) / rows.length
-      : TARGET_H + spacing.row;
+      ? (nextTop - spaced.lead) / rows.length
+      : TARGET_H + spaced.row;
     const wanted = Math.round(((total - packed) / perRow) * rowHeight);
     return Math.max(0, Math.min(wanted, MAX_CANVAS_PX - nextTop));
   }
@@ -236,7 +228,7 @@ export function createSheet(canvas, sentinel, options) {
   // needs them and recycled with it after that.
   function dress(el) {
     const bits = parts.get(el);
-    for (let i = 0; i < PRINTS; i++) {
+    for (let i = 0; i < MOST; i++) {
       const card = document.createElement("div");
       card.className = "print";
       const img = document.createElement("img");
@@ -253,14 +245,14 @@ export function createSheet(canvas, sentinel, options) {
     bits.photo.appendChild(bits.tally);
   }
 
-  // Set out the pile for this item. Only the shape: the pictures wait for `askPeeks`,
+  // Stand the cards behind this item. Only the shape: the pictures wait for `askPeeks`,
   // and a print is invisible until its picture is in.
-  function bindPile(el, item, w, h) {
+  function bindCards(el, item, w, h) {
     const bits = parts.get(el);
-    const frames = look === "plain" ? [] : peeks(item);
+    const frames = look === "plain" ? [] : peeks(item, DECKS[look].steps.length);
     el.classList.toggle("stacked", frames.length > 0);
     if (frames.length && !bits.cards.length) dress(el);
-    const spec = frames.length ? prints(look, frames.length, w, h, item.id) : [];
+    const spec = frames.length ? cards(look, frames.length, w, h) : [];
     bits.cards.forEach((card, i) => {
       card.classList.remove("in");
       card.hidden = i >= frames.length;
@@ -273,8 +265,7 @@ export function createSheet(canvas, sentinel, options) {
     if (bits.tally) bits.tally.textContent = frames.length ? String(item.n) : "";
   }
 
-  const place = ({ x, y, r, s }) =>
-    `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${r.toFixed(3)}deg) scale(${s.toFixed(4)})`;
+  const place = ({ y, s }) => `translateY(${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
 
   // Ask for the pictures behind the covers near the window.
   let peekTimer = 0;
@@ -315,7 +306,7 @@ export function createSheet(canvas, sentinel, options) {
       el = acquire();
       el.dataset.index = String(index);
       const img = parts.get(el).img;
-      bindPile(el, item, w, h);
+      bindCards(el, item, w, h);
       // Before the src, because the hint is read when the request is created and
       // ignored afterwards — which also means it only ever decides the order
       // *within* a freshly built window: a reset, a screen change, a first paint,
@@ -361,7 +352,7 @@ export function createSheet(canvas, sentinel, options) {
   }
 
   function placeRow(row, urgent) {
-    for (const box of rowBoxes(row, items, width, spacing.gap)) {
+    for (const box of rowBoxes(row, items, width)) {
       mount(box.index, box.x, row.top, box.w, row.height, urgent);
     }
   }
@@ -487,7 +478,7 @@ export function createSheet(canvas, sentinel, options) {
     rows.length = 0;
     pending.length = 0;
     packed = 0;
-    nextTop = spacing.lead;
+    nextTop = spaced.lead;
     let anchor = seen[0];
     if (relist) {
       relist();
@@ -541,11 +532,10 @@ export function createSheet(canvas, sentinel, options) {
     }
   }
 
-  const room = () => canvas.clientWidth - spacing.trail;
 
   function reflow() {
     if (!active) return;
-    const measured = room();
+    const measured = canvas.clientWidth;
     if (measured === width || measured <= 0) return;
     width = measured;
     repack();
@@ -609,7 +599,7 @@ export function createSheet(canvas, sentinel, options) {
       bottom: Math.max(drag.ay, y),
     };
     drawBand(rect);
-    options.sweepMove(tilesIn(rows, items, width, rect, spacing.gap).map((index) => items[index]));
+    options.sweepMove(tilesIn(rows, items, width, rect).map((index) => items[index]));
   }
 
   function onPointerDown(event) {
@@ -623,7 +613,7 @@ export function createSheet(canvas, sentinel, options) {
     // press on empty canvas below the rows is one answer rather than a missing
     // element handled somewhere else.
     const spot = { left: x, top: y, right: x, bottom: y };
-    const under = tilesIn(rows, items, width, spot, spacing.gap);
+    const under = tilesIn(rows, items, width, spot);
     drag = {
       ax: x,
       ay: y,
@@ -714,7 +704,7 @@ export function createSheet(canvas, sentinel, options) {
   );
   intersect.observe(sentinel);
 
-  width = room();
+  width = canvas.clientWidth;
   loadNext();
 
   return {
@@ -728,7 +718,7 @@ export function createSheet(canvas, sentinel, options) {
       rows.length = 0;
       pending.length = 0;
       packed = 0;
-      nextTop = spacing.lead;
+      nextTop = spaced.lead;
       cursor = null;
       // A new predicate is a new answer and therefore a new size. Keeping the
       // old one would reserve the previous screen's height for this one.
@@ -761,8 +751,8 @@ export function createSheet(canvas, sentinel, options) {
     setLook(next) {
       if (next === look) return;
       look = next;
-      spacing = SPACING[next];
-      width = room();
+      spaced = spacing(next);
+      width = canvas.clientWidth;
       repack();
     },
     /** Hand the window to another sheet, or take it back exactly where it was left. */
