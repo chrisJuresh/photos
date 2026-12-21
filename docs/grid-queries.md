@@ -16,22 +16,16 @@ screens. Timings are from the real catalog of about 24,500 tiles.
 
 ## Stacks
 
-- Membership is read from `stack_member`, never computed per query. A filter can shrink a
-  stack and cannot split it.
-- That table holds several assignments. `browse.STACK_SETTING` is the six-column key the
-  grid reads by default; `strictness=` and `linkage=` pick another, and are refused unless
-  `photolib.membership` has written it. Joining on fewer than six columns mixes assignments.
-- A tile with no row, such as one dated only by the filesystem, is a stack of one. Before
-  the pass has run, that is every tile.
-- A stacked view is assigned once (0.4-0.7 s), memoised per view and sort
-  (`GridServer.assignment`), and a page is a slice of it. Both numbers in the count pane come
-  from that pass.
-- **The cover is resolved per query**, because which members are present depends on the
-  filters: the members with the most people in them, then of those the sharpest frame of the
-  middle-exposure third. A frame with no quality reading is only drawn if nothing else can
-  be. Ranking is most of a stacked page's cost, and it scales with the frames on the page.
-- The website never opens `labels.sqlite3`, so people marked as strangers still count
-  towards a cover. `photolib.membership` does subtract them when it splits stacks.
+- Membership is read from `stack`, never computed per query. A filter can shrink a stack and
+  cannot split it. The table holds one grouping per level (`tight`, `balanced`, `loose`), and
+  `level=` picks one.
+- `state.stack_fix` and `state.stack_cover` are the owner's corrections. They are applied when
+  the assignment is read, so they beat every re-run of `photolib.stacks`.
+- A tile with no row is a stack of one. Before the pass has run, that is every tile.
+- A stacked view is assigned once, memoised per view and sort (`GridServer.assignment`), and a
+  page is a slice of it. Both numbers in the count pane come from that pass.
+- The cover is the owner's choice if it is in the view, and otherwise the member with the
+  highest score. It is picked per view because which members are present depends on the filters.
 
 ## Triage
 

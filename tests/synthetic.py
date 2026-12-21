@@ -130,7 +130,7 @@ BURST_PLAN = (
 )
 
 # Every seventh burst also carries a frame `capture_time` dated from mtime --
-# same body, chronologically inside the bracket. `photolib.membership` places no
+# same body, chronologically inside the bracket. `photolib.stacks` dates no
 # such frame, because a copy date is not when the photograph was taken, so it
 # reaches the grid as a stack of one and must not split the bracket around it. It
 # is also the sharpest frame in the burst, so a cover rule that read past a
@@ -185,8 +185,8 @@ def bursts(catalog_db: Path, state_db: Path, *, groups: int = 12) -> list[tuple]
     endpoint it is testing.
 
     The grouping is *stored*, as it is in the real catalog: each named set becomes
-    `stack_member` rows at `browse.STACK_SETTING`, keyed the way
-    `photolib.membership` writes them, and the mtime-dated frame gets none. So the
+    `stack` rows at every level, as
+    `photolib.stacks` writes them, and the mtime-dated frame gets none. So the
     grid here reads the same table it reads live, and a test that narrows the view
     is asking the question ticket 41 is about.
 
@@ -244,43 +244,26 @@ def bursts(catalog_db: Path, state_db: Path, *, groups: int = 12) -> list[tuple]
 
 
 def place(conn: sqlite3.Connection, rows) -> None:
-    """Store the grouping `rows` names, the way `photolib.membership` stores it.
+    """Store the grouping `rows` names, as `photolib.stacks` would. The mtime-dated
+    frame is left out, so it reaches the grid as a stack of one.
 
-    A frame the plan dated from the filesystem is left out entirely: membership never
-    places one, and the grid draws such a tile as a stack of one on the strength of
-    its absence.
+    Scores make the well-exposed frame the cover, then the sharper; a frame whose
+    quality pass failed scores worst.
     """
     stacks: dict[str, list[tuple]] = {}
-    for _, sha, _, sort_key, taken_src, stack, *_rest in rows:
+    for _, sha, _, sort_key, taken_src, stack, _size, luminance, sharpness in rows:
         if taken_src.startswith("exif:"):
-            stacks.setdefault(stack, []).append((sort_key, sha))
-    store_membership(
-        conn, [[sha for _, sha in sorted(members)] for members in stacks.values()]
-    )
+            score = -100.0 if luminance is None else sharpness / 10 - abs(luminance - 0.5)
+            stacks.setdefault(stack, []).append((sort_key, sha, score))
+    store_stacks(conn, [[(sha, score) for _, sha, score in sorted(m)] for m in stacks.values()])
 
 
-def store_membership(conn: sqlite3.Connection, stacks, **knobs) -> None:
-    """Write `stack_member` rows for each stack, earliest member first.
-
-    The one place a test corpus says what the grid reads: the setting is
-    `browse.STACK_SETTING`, which `photolib.membership` is asserted to agree with, and
-    a stack is named by its earliest member's sha256 — read off the sequence rather
-    than invented, exactly as the pass reads it off the run.
-
-    `knobs` overrides part of that setting, so a corpus can hold a second population
-    the way the real table does — two assignments of the same frames, each readable
-    as its own setting's.
-    """
-    setting = {**browse.STACK_SETTING, **knobs}
-    columns = ", ".join(setting)
+def store_stacks(conn: sqlite3.Connection, stacks, levels=tuple(browse.LEVELS)) -> None:
+    """Write `stack` rows for lists of `(sha256, score)`, each named by its first."""
     conn.executemany(
-        f"INSERT INTO stack_member ({columns}, sha256, stack)"
-        f" VALUES ({', '.join('?' * (len(setting) + 2))})",
-        [
-            (*setting.values(), sha, members[0])
-            for members in stacks
-            for sha in members
-        ],
+        "INSERT INTO stack (level, sha256, stack, score) VALUES (?, ?, ?, ?)",
+        [(level, sha, members[0][0], score)
+         for level in levels for members in stacks for sha, score in members],
     )
 
 

@@ -1,0 +1,251 @@
+"""Grouping, covers, corrections. Vectors and pictures here are drawn, never real."""
+
+from __future__ import annotations
+
+import sqlite3
+
+import numpy as np
+import pytest
+
+from photolib import browse, db, looks, stack_fixes, stacks
+
+RNG = np.random.default_rng(7)
+
+
+def unit(vector) -> np.ndarray:
+    return (np.asarray(vector) / np.linalg.norm(vector)).astype("<f4")
+
+
+def scene(seed: int) -> np.ndarray:
+    return unit(np.random.default_rng(seed).normal(size=384))
+
+
+def near(vector: np.ndarray, amount: float) -> np.ndarray:
+    return unit(vector + amount * unit(RNG.normal(size=384)))
+
+
+def photo(name: str, second: float | None, vector, *, palette=0, phash=None, **look) -> tuple:
+    """One row as `stacks._PHOTOS` returns it. `second` None is a file-dated copy."""
+    colour = np.zeros(256, "<f2")
+    colour[palette] = 1
+    measures = {
+        "focus": 0.0, "brightness": 0.46, "contrast": 0.2, "blown": 0.0, "crushed": 0.0,
+        "vivid": 0.1, "faces": 0, "frontal": 0.0, "face_focus": None, **look,
+    }
+    if second is None:
+        when, source = "2030-01-01T00:00:00", "mtime"
+    else:
+        when = f"2024-06-01T{int(second // 3600):02d}:{int(second % 3600 // 60):02d}:{int(second % 60):02d}"
+        source = "exif:DateTimeOriginal"
+    return (name, when, source, phash, vector.tobytes(), colour.tobytes(),
+            np.zeros(192, "<f2").tobytes(), *measures.values())
+
+
+def drawn(photos, level="balanced") -> set[frozenset[str]]:
+    found: dict[str, set[str]] = {}
+    for sha256, stack, _ in stacks.assign(photos)[level]:
+        found.setdefault(stack, set()).add(sha256)
+    return {frozenset(members) for members in found.values()}
+
+
+def test_the_levels_the_grid_offers_are_the_ones_the_pass_writes():
+    assert list(browse.LEVELS) == list(stacks.LEVELS)
+    assert browse.DEFAULT_LEVEL in stacks.LEVELS
+
+
+def test_a_burst_is_one_stack_and_a_different_scene_is_another():
+    a, b = scene(1), scene(2)
+    photos = [photo("a1", 0, near(a, 0.2)), photo("a2", 1, near(a, 0.2)), photo("a3", 3, near(a, 0.2)),
+              photo("b1", 5, near(b, 0.2), palette=9), photo("b2", 6, near(b, 0.2), palette=9)]
+    assert drawn(photos) == {frozenset({"a1", "a2", "a3"}), frozenset({"b1", "b2"})}
+
+
+def test_the_same_place_hours_later_is_a_new_stack():
+    a = scene(1)
+    photos = [photo("am", 0, near(a, 0.2)), photo("pm", 4 * 3600, near(a, 0.2))]
+    assert drawn(photos) == {frozenset({"am"}), frozenset({"pm"})}
+
+
+def test_small_steps_do_not_chain_across_an_afternoon():
+    """Each frame resembles the next and the ends share nothing."""
+    ends = scene(1), scene(2)
+    photos = [
+        photo(f"p{i:02d}", i * 40, unit(ends[0] * (1 - i / 24) + ends[1] * (i / 24)), palette=i // 6)
+        for i in range(25)
+    ]
+    for stack in drawn(photos):
+        assert not {"p00", "p24"} <= stack
+
+
+def test_each_looser_level_only_ever_merges():
+    base = [scene(seed) for seed in range(6)]
+    photos = [photo(f"p{i:02d}", i * 7, near(base[i // 8], 0.9), palette=i // 8) for i in range(48)]
+    levels = [drawn(photos, level) for level in ("tight", "balanced", "loose")]
+    for finer, coarser in zip(levels, levels[1:]):
+        assert all(any(small <= big for big in coarser) for small in finer)
+
+
+def test_a_resent_copy_joins_its_original_at_any_date():
+    a = scene(1)
+    photos = [photo("shot", 0, a, phash=0b1011), photo("copy", None, near(a, 0.05), phash=0b1010),
+              photo("other", None, scene(3), phash=0b1011)]
+    assert drawn(photos) == {frozenset({"shot", "copy"}), frozenset({"other"})}
+
+
+def test_flat_frames_are_not_copies_of_each_other():
+    a = scene(1)
+    photos = [photo("black1", 0, a, phash=0, contrast=0.01),
+              photo("black2", 9000, a, phash=0, contrast=0.01)]
+    assert len(drawn(photos)) == 2
+
+
+def test_a_negative_perceptual_hash_is_read_as_its_bits():
+    """SQLite stores the 64-bit hash signed."""
+    a = scene(1)
+    photos = [photo("shot", 0, a, phash=-1), photo("copy", None, near(a, 0.05), phash=-2)]
+    assert drawn(photos) == {frozenset({"shot", "copy"})}
+
+
+@pytest.mark.parametrize("better, worse", [
+    ({}, {"brightness": 0.85, "blown": 0.3}),
+    ({}, {"brightness": 0.1, "crushed": 0.4}),
+    ({"focus": 1.0}, {"focus": -1.0}),
+    ({"faces": 4, "frontal": 0.8}, {"faces": 2, "frontal": 0.8}),
+    ({"faces": 2, "frontal": 0.9}, {"faces": 2, "frontal": 0.1}),
+    ({"faces": 1, "frontal": 0.8, "face_focus": 1.0}, {"faces": 1, "frontal": 0.8, "face_focus": -1.5}),
+])
+def test_the_nicer_photograph_makes_the_better_cover(better, worse):
+    a = scene(1)
+    scores = {row[0]: row[2] for row in stacks.assign(
+        [photo("better", 0, a, **better), photo("worse", 1, a, **worse)])["balanced"]}
+    assert scores["better"] > scores["worse"]
+
+
+# -- describing a photograph ----------------------------------------------
+
+
+def picture(blur: int = 0) -> np.ndarray:
+    import cv2
+
+    rgb = np.random.default_rng(3).integers(0, 255, (60, 90, 3), np.uint8)
+    rgb = cv2.resize(rgb, (900, 600), interpolation=cv2.INTER_NEAREST)
+    return cv2.GaussianBlur(rgb, (blur, blur), 0) if blur else rgb
+
+
+def test_blur_lowers_focus_and_a_darker_exposure_does_not():
+    sharp = looks.describe(picture())["focus"]
+    assert looks.describe(picture(blur=31))["focus"] < sharp - 1
+    assert abs(looks.describe((picture() * 0.6).astype(np.uint8))["focus"] - sharp) < 0.3
+
+
+def test_a_face_turned_away_is_less_frontal_and_a_tiny_one_is_ignored():
+    square = [300, 100, 200, 250, 350, 200, 450, 200, 400, 250, 0, 0, 0, 0]
+    turned = [300, 100, 200, 250, 350, 200, 450, 200, 445, 250, 0, 0, 0, 0]
+    tiny = [10, 10, 15, 20, 12, 15, 20, 15, 16, 18, 0, 0, 0, 0]
+    assert looks.describe(picture(), [square])["frontal"] > looks.describe(picture(), [turned])["frontal"]
+    assert looks.describe(picture(), [square, tiny])["faces"] == 1
+    assert looks.describe(picture(), [tiny])["face_focus"] is None
+
+
+def add(conn: sqlite3.Connection, sha256: str, kind: str = "image") -> None:
+    conn.execute("INSERT INTO file (sha256, size, ext, kind, state, feature_ver, taken_src)"
+                 " VALUES (?, 1, '.jpg', ?, 'published', '{}', 'exif:DateTimeOriginal')", (sha256, kind))
+    conn.execute("INSERT INTO photo (rep_sha256, sort_key) VALUES (?, '2024-06-01T10:00:00')", (sha256,))
+
+
+def test_only_new_photographs_are_described_and_a_missing_preview_is_named(conn, tmp_path):
+    from PIL import Image
+
+    from photolib.config import substrate_path
+
+    names = [f"{i:064x}" for i in range(1, 5)]
+    for name in names[:3]:
+        add(conn, name)
+    add(conn, names[3], "video")
+    for name in names[:2]:
+        path = substrate_path(tmp_path, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(picture()).save(path)
+    seen = []
+
+    def encoder():
+        def encode(batch):
+            seen.append(len(batch))
+            return np.stack([scene(1)] * len(batch))
+        return encode
+
+    fill = lambda: looks.fill(conn, tmp_path, encoder=encoder, detector=lambda: lambda rgb: [])
+    assert fill() == {"described": 2, "unreadable": [names[2]]}
+    assert fill() == {"described": 0, "unreadable": [names[2]]}
+    assert seen == [2]
+    photos = conn.execute(stacks._PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)).fetchall()
+    stacks.store(conn, stacks.assign(photos))
+    assert conn.execute("SELECT count(DISTINCT stack) FROM stack WHERE level = 'balanced'").fetchone() == (1,)
+
+
+# -- the owner's corrections ----------------------------------------------
+
+
+@pytest.fixture
+def corrected(conn, migrated):
+    """Four photographs in one stack, and the state-only connection fixes go through."""
+    names = [f"{i:064x}" for i in range(1, 5)]
+    for name in names:
+        add(conn, name)
+    conn.executemany("INSERT INTO stack VALUES (?, ?, ?, ?)",
+                     [(level, name, names[0], i) for level in stacks.LEVELS for i, name in enumerate(names)])
+    state = sqlite3.connect(migrated[1], isolation_level=None)
+
+    def view(level="balanced"):
+        from photolib import grid
+
+        query = browse.parse({"stack": ["on"], "level": [level]}, kinds=("image",))
+        sha = dict(conn.execute("SELECT id, rep_sha256 FROM photo"))
+        return {frozenset(sha[i] for i in s.members): sha[s.cover] for s in grid.build_assignment(conn, query)}
+
+    yield names, lambda **payload: stack_fixes.apply(state, payload), view
+    state.close()
+
+
+def test_the_best_scoring_photograph_is_the_cover_until_another_is_chosen(corrected):
+    names, fix, view = corrected
+    assert view() == {frozenset(names): names[3]}
+    fix(action="cover", photos=[names[1]], over=names)
+    assert view() == {frozenset(names): names[1]}
+    fix(action="cover", photos=[names[2]], over=names)
+    assert view() == {frozenset(names): names[2]}
+
+
+def test_a_photograph_leaves_its_stack_at_every_level_even_the_one_it_names(corrected):
+    names, fix, view = corrected
+    fix(action="remove", photos=[names[0]])
+    for level in stacks.LEVELS:
+        assert set(view(level)) == {frozenset({names[0]}), frozenset(names[1:])}
+    fix(action="reset", photos=[names[0]])
+    assert set(view()) == {frozenset(names)}
+
+
+def test_joining_puts_photographs_in_the_stack_named_and_survives_a_re_run(corrected, conn):
+    names, fix, view = corrected
+    alone = "a" * 64
+    add(conn, alone)
+    fix(action="join", photos=[alone], stack=names[0])
+    assert set(view()) == {frozenset([*names, alone])}
+    stacks.store(conn, {level: [(n, n, 0.0) for n in [*names, alone]] for level in stacks.LEVELS})
+    assert frozenset({names[0], alone}) in set(view())
+
+
+@pytest.mark.parametrize("payload, field", [
+    ({"action": "delete", "photos": ["a" * 64]}, "action"),
+    ({"action": "remove", "photos": []}, "photos"),
+    ({"action": "remove", "photos": ["../x"]}, "photos"),
+    ({"action": "remove", "photos": "a" * 64}, "photos"),
+    ({"action": "cover", "photos": ["a" * 64, "b" * 64]}, "photos"),
+    ({"action": "join", "photos": ["a" * 64]}, "stack"),
+    ({"action": "join", "photos": ["a" * 64], "stack": "x"}, "stack"),
+])
+def test_a_malformed_correction_is_refused_by_name(corrected, payload, field):
+    _, fix, _ = corrected
+    with pytest.raises(stack_fixes.BadFix) as raised:
+        fix(**payload)
+    assert raised.value.field == field

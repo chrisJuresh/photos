@@ -130,23 +130,16 @@ def catalog(tmp_path_factory) -> sqlite3.Connection:
 ALL_KINDS = ("image", "raw_image", "video")
 
 
-def view(*, offered=None, **params) -> browse.Query:
+def view(**params) -> browse.Query:
     """A `browse.Query` from the query-string form the client would send.
 
     `kind` is passed through as-is rather than through `parse_kinds`, so a test
     can select `image` without raw coming with it. The expansion has its own
     test.
-
-    `offered` stands in for what `browse.settings` would have returned — the
-    assignments the corpus holds, which is what a request naming one is checked
-    against. It defaults to the `bursts` fixture's second population, so a test can
-    ask to be shown it; a test about the refusal passes `()`.
     """
     values = {key: value if isinstance(value, list) else [value] for key, value in params.items()}
     kinds = tuple(values.pop("kind", ())) or ALL_KINDS
-    return browse.parse(
-        values, kinds=kinds, settings=(STRICTER,) if offered is None else tuple(offered)
-    )
+    return browse.parse(values, kinds=kinds)
 
 
 def ids(conn, query: browse.Query, limit: int = 100) -> list[int]:
@@ -469,7 +462,7 @@ def test_no_filter_value_reaches_the_sql_text(catalog):
 
 # A second hand-written corpus, because stacking is about which frames are the
 # same photograph and the eight tiles above are eight different ones. Sixteen
-# frames over 400 seconds of one afternoon, with the grouping `photolib.membership`
+# frames over 400 seconds of one afternoon, with the grouping `photolib.stacks`
 # would have written for them stored beside them: a four-frame bracket with a
 # second body shooting through it, two frames a second apart that are *not* one
 # stack, and every way a tile can reach the grid with no membership at all.
@@ -507,7 +500,7 @@ BURSTS = [
     (116, "Cam D", 301, EXIF, ".jpg"),
 ]
 
-# The stacks `photolib.membership` placed these frames in, which the fixture
+# The stacks `photolib.stacks` placed these frames in, which the fixture
 # stores and the grid reads. 105, 113 and 114 are deliberately absent: a tile the
 # filesystem dated gets no row, and reaches the grid as a stack of one on the
 # strength of that absence.
@@ -527,13 +520,7 @@ UNPLACED = (105, 113, 114)
 # apiece for the tiles no assignment holds.
 STACKS = len(PLACED) + len(UNPLACED)
 
-# A second assignment of the same frames, stored the way a second
-# `python -m photolib.membership --strictness 40` would store it: a stricter
-# threshold on the Match keeps less together, so the bracket comes apart and the
-# two frames the camera recorded no name for stop being one stack. The corpus holds
-# both populations at once because the real table does — moving a knob adds one
-# rather than overwriting one.
-STRICTER = {"strictness": 40, "linkage": browse.DEFAULT_LINKAGE}
+# What the `tight` level holds: the same frames, kept less together.
 STRICTER_PLACED = {
     "bracket, unpicked": (101, 103),
     "bracket, the rest": (106, 107),
@@ -570,17 +557,14 @@ def bursts(tmp_path_factory) -> sqlite3.Connection:
         conn.execute("INSERT INTO photo (id, rep_sha256, sort_key) VALUES (?, ?, ?)",
                      (photo_id, sha, taken_at or "-"))
         conn.execute("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)", (sha, photo_id))
-    # The assignment, written the way `photolib.membership` writes it — the members
-    # are in capture order above, so the first of each is the stack's name.
-    synthetic.store_membership(
-        conn, [[sha_for(member) for member in members] for members in PLACED.values()]
+    # `tight` holds a second, stricter grouping, so a level is seen to be a choice.
+    synthetic.store_stacks(
+        conn, [[(sha_for(m), 0.0) for m in members] for members in PLACED.values()],
+        levels=("balanced", "loose"),
     )
-    # And a second pass's, at a strictness of its own. Both are in the table because
-    # a knob adds a population rather than replacing one.
-    synthetic.store_membership(
-        conn,
-        [[sha_for(member) for member in members] for members in STRICTER_PLACED.values()],
-        **STRICTER,
+    synthetic.store_stacks(
+        conn, [[(sha_for(m), 0.0) for m in members] for members in STRICTER_PLACED.values()],
+        levels=("tight",),
     )
     conn.execute("COMMIT")
     conn.close()
@@ -594,7 +578,7 @@ def grouped(conn, query: browse.Query) -> list[list[int]]:
     """The stacks, as lists of ids, each in the query's own order."""
     sql, params = browse.assignment_sql(query)
     stacks: dict[str, list[int]] = {}
-    for photo_id, _key, stack in conn.execute(sql, params):
+    for photo_id, _key, stack, _chosen, _score in conn.execute(sql, params):
         stacks.setdefault(stack, []).append(photo_id)
     return list(stacks.values())
 
@@ -712,181 +696,6 @@ def test_a_view_holding_nothing_has_no_stacks(bursts):
     assert grouped(bursts, view(stack="on", ext=".nothing")) == []
 
 
-def test_only_the_assignment_the_grid_names_is_read(bursts, monkeypatch):
-    """The strictness, the linkage and the window are part of the key, so a second
-    population in the table is a second population and never a merge. Asked at a
-    setting nothing was written under, every tile comes back as its own stack --
-    the fixture's rows are still there and are not this setting's.
-    """
-    monkeypatch.setattr(
-        browse,
-        "STACK_SETTING",
-        {**browse.STACK_SETTING, "strictness": 25, "linkage": "neighbour", "ceiling": 900},
-    )
-    stacks = grouped(bursts, view(stack="on"))
-    assert len(stacks) == len(BURSTS)
-    assert all(len(stack) == 1 for stack in stacks)
-
-
-def test_stacking_is_a_mode_and_not_a_measurement(bursts):
-    """There is no window to send: two requests either stack or do not, so a memo
-    keyed on the query has two keys and not eleven -- and dropping the mode makes
-    them one, which is what the tile count wants."""
-    assert view(stack="on") != view()
-    assert view(stack="on").stack is True
-    assert view().stack is False
-    assert view(stack="on").unstacked() == view()
-    unstacked = view()
-    assert unstacked.unstacked() is unstacked
-
-
-# ------------------------------------------------------- the reader's two knobs
-
-
-def test_the_panel_is_offered_the_assignments_that_exist(bursts):
-    """Not the cartesian product of the key. The corpus holds two populations, so
-    two are offered, in one order however the table is read."""
-    assert browse.settings(bursts) == (
-        {"strictness": browse.DEFAULT_STRICTNESS, "linkage": browse.DEFAULT_LINKAGE},
-        STRICTER,
-    )
-
-
-def test_the_setting_the_default_moved_away_from_stays_selectable(bursts):
-    """Moving the grid's default adds a population and never replaces one, so the
-    grouping the reader has been looking at is still there to flip back to. This is
-    what makes trying the new one cost nothing: the panel offers both, and undoing
-    it is a click rather than a pass."""
-    previous = {"strictness": 20, "linkage": "majority"}
-    current = {
-        "strictness": browse.DEFAULT_STRICTNESS,
-        "linkage": browse.DEFAULT_LINKAGE,
-    }
-    offered = (previous, current)
-
-    assert previous != current  # the default did move, or this test proves nothing
-    assert browse.parse_setting(
-        {"strictness": ["20"], "linkage": ["majority"]}, offered
-    ) == (20, "majority")
-    assert browse.parse_setting({}, offered) == (
-        browse.DEFAULT_STRICTNESS,
-        browse.DEFAULT_LINKAGE,
-    )
-
-
-def test_the_settings_are_found_by_key_and_never_by_scanning_the_table(bursts):
-    """It runs once per process and is in front of the first page, so what it must
-    not do is read the assignment to find out which assignments exist. The key's
-    leading columns are the three that are not knobs, so this is a search over the
-    index rather than a pass over every row of every population -- measured at
-    0.1 ms over 72,000 rows in three populations."""
-    seen: list[tuple] = []
-
-    class Recording:
-        def execute(self, sql, params):
-            seen.append((sql, params))
-            return bursts.execute(sql, params)
-
-    browse.settings(Recording())
-    sql, params = seen[0]
-    plan = " ".join(row[-1] for row in bursts.execute(f"EXPLAIN QUERY PLAN {sql}", params))
-    assert "SEARCH stack_member USING PRIMARY KEY" in plan, plan
-    assert "SCAN" not in plan, plan
-
-
-def test_a_population_of_another_method_is_not_offered_as_a_strictness(bursts, monkeypatch):
-    """The three columns that are not knobs scope the list: rows left behind by an
-    older match method are that method's answer, and offering their strictness would
-    invite a reader to compare it with this one's."""
-    monkeypatch.setattr(browse, "STACK_SETTING", {**browse.STACK_SETTING, "version": "2"})
-    assert browse.settings(bursts) == ()
-
-
-def test_the_grid_groups_at_the_setting_the_reader_asked_for(bursts):
-    """The knob is a choice of which stored assignment to read, so the same frames
-    come back grouped the way that pass grouped them -- the stricter one takes the
-    bracket apart, which is the reader's own complaint about a stack holding
-    something that does not belong."""
-    assert stack_sets(bursts, view(stack="on", strictness="40")) == {
-        frozenset(members) for members in STRICTER_PLACED.values()
-    } | {frozenset({alone}) for alone in UNPLACED}
-
-
-def test_a_knob_moves_and_the_tiles_in_view_do_not(bursts):
-    """A setting decides how the tiles are grouped and never which ones are there,
-    which is why one tile count serves every setting of one view."""
-    for query in (view(stack="on"), view(stack="on", strictness="40")):
-        assert counted(bursts, query) == len(BURSTS)
-    assert view(stack="on", strictness="40").unstacked() == view()
-
-
-def test_an_assignment_nobody_wrote_is_refused_rather_than_drawn(bursts):
-    """The hole a LEFT JOIN would leave. A setting with no rows reads as every tile
-    in a stack of its own, which is a plausible page and not an error, so a reader
-    could not tell it from a library that brackets nothing -- and the answer is to
-    refuse the request by name, since the panel never offered it."""
-    with pytest.raises(browse.BadFilter) as raised:
-        view(stack="on", strictness="40", offered=())
-    assert raised.value.field == "strictness"
-
-    # A rule that is not the default, whichever the default currently is: naming
-    # the default is the one request `parse_setting` accepts unoffered.
-    unwritten = next(
-        name for name in browse.LINKAGE_LABELS if name != browse.DEFAULT_LINKAGE
-    )
-    with pytest.raises(browse.BadFilter) as raised:
-        view(stack="on", linkage=unwritten)
-    assert raised.value.field == "linkage"
-
-
-def test_a_pair_is_checked_and_not_each_half_of_it(bursts):
-    """Two settings existing does not make their four combinations exist. Both of
-    these values are offered and this pairing of them is not."""
-    offered = ({"strictness": 20, "linkage": "majority"}, {"strictness": 40, "linkage": "complete"})
-    with pytest.raises(browse.BadFilter) as raised:
-        view(stack="on", strictness="40", linkage="majority", offered=offered)
-    assert raised.value.field == "linkage"
-
-
-def test_the_default_setting_is_asked_for_without_being_offered(bursts):
-    """A clean checkout has run no pass, and the grid still has to serve a page:
-    the default is the setting the code is pointed at, and an empty table read as
-    stacks of one is `docs/grid-queries.md`'s documented no-op. Any other value is
-    a claim about a population and is checked."""
-    query = view(stack="on", offered=())
-    assert (query.strictness, query.linkage) == (
-        browse.DEFAULT_STRICTNESS,
-        browse.DEFAULT_LINKAGE,
-    )
-
-
-@pytest.mark.parametrize(
-    "value", ["", "-1", "20.5", "twenty", " 20", "0x14", "²", "٤", "9" * 10]
-)
-def test_a_malformed_strictness_is_refused_by_name(value):
-    with pytest.raises(browse.BadFilter) as raised:
-        view(stack="on", strictness=value)
-    assert raised.value.field == "strictness"
-
-
-@pytest.mark.parametrize("value", ["", "chain", "Majority", "single", "most"])
-def test_a_linkage_outside_the_vocabulary_is_refused_by_name(value):
-    """The three rules `migrations/011_stack_member.sql` allows, and nothing else --
-    checked before the population is, so an unknown rule is never looked up."""
-    with pytest.raises(browse.BadFilter) as raised:
-        view(stack="on", linkage=value)
-    assert raised.value.field == "linkage"
-
-
-def test_two_knobs_are_two_settings_and_never_a_repeated_one(bursts):
-    """A repeated parameter widens a filter, because a filter is a set of values.
-    A setting is one assignment, so two of them is not a request the grid can
-    answer -- it is refused rather than read as the last one."""
-    with pytest.raises(browse.BadFilter) as raised:
-        view(stack="on", strictness=["20", "40"])
-    assert raised.value.field == "strictness"
-
-
 def test_stacking_does_not_change_which_tiles_are_in_view(bursts):
     """The grouping is over the filtered set and never narrows it."""
     for query in (view(), view(stack="on")):
@@ -905,162 +714,21 @@ def test_a_malformed_stack_value_is_refused_by_name(value):
     assert raised.value.field == "stack"
 
 
-def test_no_part_of_the_setting_reaches_the_sql_text(bursts):
-    """The five values that name the assignment are bound like every other value, so
-    the grouping SQL is one string and the setting is five parameters in front of the
-    filter's own -- in the order the join names the columns in, which is why the join
-    is generated from the same mapping."""
-    sql, params = browse.assignment_sql(view(stack="on", ext=".jpg"))
-    assert "stack_member" in sql
-    assert sql.count("?") == len(params)
-    for column, value in browse.STACK_SETTING.items():
-        assert f"sm.{column} = ?" in sql
-        assert str(value) not in sql.split("WHERE")[0]
-    assert params[:len(browse.STACK_SETTING)] == list(browse.STACK_SETTING.values())
-    assert params[-1] == ".jpg"
+def test_a_level_chooses_which_grouping_is_drawn(bursts):
+    assert stack_sets(bursts, view(stack="on")) == stack_sets(
+        bursts, view(stack="on", level="balanced")
+    )
+    tight = stack_sets(bursts, view(stack="on", level="tight"))
+    assert {stack for stack in tight if len(stack) > 1} == {
+        frozenset(members) for members in STRICTER_PLACED.values() if len(members) > 1
+    }
 
 
-# -- the cover -----------------------------------------------------------
-
-# The cover rule reads three numbers per frame and nothing else, so it is tested
-# on the numbers rather than through a corpus. Ids are the frame's position in
-# the page's own order, because that is the only other thing the rule uses.
-
-
-def frames(*readings) -> list[tuple]:
-    """`(id, luminance, sharpness, people)` per frame, in the page's order.
-
-    The people count defaults to nobody, which is what makes every assertion
-    written before ADR 0004's clause an assertion about the rule under it: the
-    count is constant over the stack, so nothing is filtered out and the exposure
-    rule decides alone. `peopled` below is where the new clause is exercised.
-    """
-    return [
-        (index + 1, *(reading if len(reading) == 3 else (*reading, 0)))
-        for index, reading in enumerate(readings)
-    ]
-
-
-def peopled(*readings) -> list[tuple]:
-    """`(people, luminance, sharpness)` per frame, people first for readability."""
-    return frames(*[(lum, sharp, count) for count, lum, sharp in readings])
-
-
-def test_a_bracket_draws_the_sharpest_frame_of_its_middle_exposure():
-    """The rule the whole feature is for. The bracket's sharpest frame is its
-    brightest one, so plain sharpest, brightest and first-in-order each name a
-    different frame -- and the one that was aimed is the middle exposure."""
-    bracket = frames((0.20, 0.40), (0.50, 0.70), (0.80, 0.95))
-    assert browse.cover(bracket) == 2
-    # ...and it is the middle exposure that decides it, not the position: the
-    # same sharpnesses in a differently exposed order move the cover.
-    assert browse.cover(frames((0.50, 0.40), (0.80, 0.70), (0.20, 0.95))) == 1
-
-
-def test_a_burst_that_holds_one_exposure_draws_its_sharpest():
-    """A constant-exposure burst has one band, so the rule reduces to plain
-    sharpest. Anything that sliced the middle third by rank alone would draw an
-    arbitrary frame here, which is the case this degrades correctly for."""
-    assert browse.cover(frames((0.5, 0.30), (0.5, 0.90), (0.5, 0.60))) == 2
-    assert browse.cover(
-        frames((0.5, 0.10), (0.5, 0.20), (0.5, 0.90), (0.5, 0.30), (0.5, 0.40))
-    ) == 3
-
-
-@pytest.mark.parametrize("size, expected", [(3, 2), (6, 4), (9, 6), (12, 8)])
-def test_the_band_is_the_middle_third_rounded_up(size, expected):
-    """Sharpness rising with exposure makes the cover the top of the band, so
-    the frame that comes back names where the band ends: a third of 9 is frames
-    4-6 of the ranked order, and a third of 12 is frames 5-8."""
-    rising = frames(*[(index / size, index / size) for index in range(size)])
-    assert browse.cover(rising) == expected
-
-
-def test_a_stack_of_two_and_a_stack_of_one_need_no_case_of_their_own():
-    """Both fall out of the same arithmetic. A third of two rounds up to one,
-    which is the darker of them; a third of one is itself."""
-    assert browse.cover(frames((0.20, 0.40), (0.80, 0.95))) == 1
-    assert browse.cover(frames((0.80, 0.95), (0.20, 0.40))) == 2
-    assert browse.cover(frames((0.5, 0.30))) == 1
-
-
-def test_a_frame_with_a_missing_reading_cannot_win():
-    """A failed quality pass leaves `{"error": ...}` and no scalars, so both
-    readings come back NULL. Such a frame is drawn only when it is the whole
-    stack -- never in preference to one that can actually be ranked, however it
-    is placed and whatever the other frames read."""
-    assert browse.cover(frames((0.50, None), (0.20, 0.40), (0.80, 0.95))) == 2
-    assert browse.cover(frames((None, 9.9), (0.20, 0.40), (0.80, 0.95))) == 2
-    assert browse.cover(frames((None, None), (0.50, 0.70))) == 2
-
-
-def test_a_stack_no_frame_of_which_can_be_ranked_draws_its_first():
-    """Something has to be drawn, and with no reading to choose on the honest
-    answer is the frame the page's own order reached first."""
-    assert browse.cover(frames((None, None), (None, None))) == 1
-    assert browse.cover(frames((None, 0.9), (0.5, None))) == 1
-
-
-def test_the_frame_that_shows_who_is_in_the_stack_is_the_cover():
-    """ADR 0004's clause, and the point of the cover rather than a nicety: a stack
-    is admissible precisely because one of its members contains everybody in it,
-    so that member is the one worth drawing. It wins over the exposure rule and
-    not after it -- the frame with the most people here is the darkest and the
-    softest, and the rule below would have drawn either of the others."""
-    assert browse.cover(peopled((0, 0.50, 0.90), (0, 0.80, 0.95), (4, 0.20, 0.40))) == 3
-
-
-def test_among_the_frames_tied_on_people_the_exposure_rule_decides():
-    """Additive, which is what makes every assertion above still true: a bracket's
-    frames hold the same people, so the count is constant, nothing is filtered out
-    and the sharpest frame of the middle-exposure third is drawn as before."""
-    bracket = peopled((2, 0.20, 0.40), (2, 0.50, 0.70), (2, 0.80, 0.95))
-    assert browse.cover(bracket) == 2
-    # And the tie is only ever broken among the frames at the top: the sharpest
-    # frame of the middle exposure loses to a darker frame holding one more person.
-    assert browse.cover(peopled((2, 0.20, 0.40), (2, 0.50, 0.70), (3, 0.80, 0.95))) == 3
-
-
-def test_a_frame_with_no_people_row_counts_as_nobody_and_can_still_win():
-    """A people pass that has not reached a frame reads as nobody there, and a
-    stack no frame of which has a count behaves exactly as it did before: everybody
-    is tied, so the exposure rule decides the whole of it."""
-    assert browse.cover(peopled((0, 0.20, 0.40), (0, 0.50, 0.70), (0, 0.80, 0.95))) == 2
-    assert browse.cover(peopled((0, 0.50, 0.70), (1, 0.20, 0.40))) == 2
-
-
-def test_the_people_clause_still_falls_back_to_the_first_frame_drawn():
-    """The two readings the exposure rule cannot use are unchanged by it -- and the
-    frame it falls back to is the first of the frames tied at the top, not the first
-    of the stack, because the others are not candidates at all."""
-    assert browse.cover(peopled((0, None, None), (1, None, None), (1, None, 0.9))) == 2
-
-
-def test_a_tie_in_sharpness_goes_to_the_first_in_the_pages_order():
-    """Two frames of one exposure that read identically sharp are, as far as
-    this can tell, the same photograph. The page's order settles it, so the
-    answer is stable rather than whichever the sort happened to hand over."""
-    assert browse.cover(frames((0.5, 0.70), (0.5, 0.70), (0.5, 0.70))) == 1
-    assert browse.cover(frames((0.5, 0.10), (0.5, 0.70), (0.5, 0.70))) == 2
-
-
-def test_the_mean_luminance_is_the_histograms_centre_of_mass():
-    """16 bins over the 0-1 luma, each holding a fraction of the frame. A frame
-    that is half black and half white reads mid grey, which is what a centre of
-    mass says and what a modal or a median bin would not."""
-    black = [1.0] + [0.0] * 15
-    white = [0.0] * 15 + [1.0]
-    assert browse.mean_luminance(json.dumps(black)) == pytest.approx(0.03125)
-    assert browse.mean_luminance(json.dumps(white)) == pytest.approx(0.96875)
-    assert browse.mean_luminance(
-        json.dumps([0.5] + [0.0] * 14 + [0.5])
-    ) == pytest.approx(0.5)
-
-
-def test_a_frame_with_no_histogram_has_no_mean_luminance():
-    """`json_extract` returns NULL for a quality pass that never ran and for one
-    that failed, and neither is an exposure of 0."""
-    assert browse.mean_luminance(None) is None
+@pytest.mark.parametrize("value", ["", "Tight", "20", "tightest"])
+def test_an_unknown_level_is_refused_by_name(value):
+    with pytest.raises(browse.BadFilter) as raised:
+        view(stack="on", level=value)
+    assert raised.value.field == "level"
 
 
 def test_the_sort_key_is_never_null(catalog):
