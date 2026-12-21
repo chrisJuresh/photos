@@ -130,7 +130,7 @@ BURST_PLAN = (
 )
 
 # Every seventh burst also carries a frame `capture_time` dated from mtime --
-# same body, chronologically inside the bracket. `photolib.membership` places no
+# same body, chronologically inside the bracket. `photolib.stacks` dates no
 # such frame, because a copy date is not when the photograph was taken, so it
 # reaches the grid as a stack of one and must not split the bracket around it. It
 # is also the sharpest frame in the burst, so a cover rule that read past a
@@ -185,8 +185,8 @@ def bursts(catalog_db: Path, state_db: Path, *, groups: int = 12) -> list[tuple]
     endpoint it is testing.
 
     The grouping is *stored*, as it is in the real catalog: each named set becomes
-    `stack_member` rows at `browse.STACK_SETTING`, keyed the way
-    `photolib.membership` writes them, and the mtime-dated frame gets none. So the
+    `stack` rows at every level, as
+    `photolib.stacks` writes them, and the mtime-dated frame gets none. So the
     grid here reads the same table it reads live, and a test that narrows the view
     is asking the question ticket 41 is about.
 

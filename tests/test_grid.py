@@ -1858,7 +1858,7 @@ def test_the_rebuild_status_is_readable_before_anything_has_run(grid):
     status = get_json(grid.port, "/api/triage/rebuild")
 
     assert status["state"] == "idle"
-    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles"]
+    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks"]
 
 
 def test_a_server_on_temporary_databases_may_not_rebuild(grid):
@@ -1932,6 +1932,7 @@ def test_the_rebuild_reports_each_steps_output(make_grid):
     assert [step["log"] for step in status["steps"]] == [
         ["ran photolib.pipeline.backup_state"],
         ["ran photolib.pipeline.group"],
+        ["ran photolib.stacks"],
     ]
 
 

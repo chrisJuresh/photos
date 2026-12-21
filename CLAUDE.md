@@ -18,15 +18,15 @@ read or to write.
 - `photolib/pipeline/`: files into tiles. Hashing, EXIF, decoding, derivatives, RAW+JPEG
   grouping, the triage survey, state snapshots. Its `__init__` lists the modules. The website
   runs these as subprocesses and does not import them.
-- `photolib/{fingerprints,candidates,matches,people,membership}.py`: the passes that decide
-  which photographs form a stack.
+- `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
+  `looks` measures. `stack_fixes` holds the owner's corrections, which always win.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
 `catalog.sqlite3` can be regenerated. `state.sqlite3` holds the triage decisions and cannot.
-`labels.sqlite3`, beside the catalog, holds the owner's answers about people; `membership`
-reads it, and nothing in the repository writes it any more. Copy a live database with SQLite's
+`labels.sqlite3`, beside the catalog, holds the owner's answers about which photographs belong
+together. The weights in `stacks.py` were fitted to them and nothing reads them now. Copy a live database with SQLite's
 backup API or `VACUUM INTO`, never `cp`, which misses the WAL.
 
 ## Commands
@@ -35,14 +35,14 @@ backup API or `VACUUM INTO`, never `cp`, which misses the WAL.
 python -m photolib.grid --open          # the website, http://127.0.0.1:8770
 python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
+python -m photolib.stacks               # describe new photographs and regroup the stacks
 python -m photolib.restore_state --list # roll triage back to a snapshot
 python -m photolib.immich --dry-run     # what is owed to Immich
 ```
 
-Stacking passes, in order: `photolib.fingerprints`, `.candidates`, `.matches`, `.people`,
-`.membership`. All are resumable and refuse to run while something is writing the catalog.
-`photolib.substrates` copies 1536px derivatives from `G:` to the NVMe, and the passes read them
-there. These commands act on the real vault, so run one only when asked to.
+`photolib.stacks` resumes where it stopped, and only new photographs take any time.
+`photolib.substrates` copies 1536px derivatives from `G:` to the NVMe, where it reads them. These
+commands act on the real vault, so run one only when asked to.
 
 ## Tests
 

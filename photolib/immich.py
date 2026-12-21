@@ -12,7 +12,7 @@ What is uploaded is every member of every tile: `photo_member`, which is the
 triage-kept set and nothing else. A RAW and its JPEG are one tile here and two
 files there, so both go up and are made one Immich *stack* with the
 representative as its primary, which is the nearest thing Immich has to a tile.
-The grid's own stacks (`stack_member`) are not mirrored — that is a later ticket.
+The grid's own stacks (`stack`) are not mirrored.
 Each file goes up under its original name, read from `origin`, because a vault
 object is named by its sha256 and a sha256 is no name to browse by.
 
