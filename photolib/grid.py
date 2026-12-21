@@ -85,8 +85,9 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
-from photolib import browse, days, db, rebuild as rebuild_module, reveal as reveal_module, triage_api
+from photolib import browse, db, rebuild as rebuild_module, reveal as reveal_module, triage_api
 from photolib.config import load, substrate_path, thumb_path
+from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
 DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review API
 
@@ -1201,8 +1202,8 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         if key == "id":
             # The same files under their day folder, in one window, if linked.
-            ledger = roots.catalog_db.parent / days.LEDGER
-            if links := days.day_links(targets, roots.days_root, ledger):
+            ledger = roots.catalog_db.parent / DAYS_LEDGER
+            if links := day_links(targets, roots.days_root, ledger):
                 self.server.select(links)
                 self._respond(204)
                 return
