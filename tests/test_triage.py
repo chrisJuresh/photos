@@ -20,8 +20,8 @@ import time
 
 import pytest
 
-from archive.pipeline import triage_survey
 from photolib import db, probe, triage, triage_screens
+from photolib.pipeline import triage_survey
 
 # (path, ext, size, sha seed, kind, width, height, camera)
 CORPUS = (
@@ -166,14 +166,6 @@ def test_a_dims_rule_orders_against_the_others(survey):
     assert summary["per_rule"][0]["paths"] == 1
 
 
-def test_the_prefilters_stored_predicates_still_compile(conn):
-    """Migration-free compatibility: Phase 1's nine rows are valid triage rules."""
-    from archive.pipeline import prefilter
-
-    prefilter.install(conn)
-    assert [r.decision for r in triage.load_rules(conn)] == ["exclude"] * 9
-
-
 # --- ordering -----------------------------------------------------------------------
 
 
@@ -207,11 +199,7 @@ def test_ordering_across_the_two_predicate_kinds(survey):
 
 
 def test_exclude_a_tree_then_re_include_a_subtree(survey):
-    """The `archive/PLAN.md` sentence this whole model exists for.
-
-    "exclude everything under node_modules, except this one folder" -- which is
-    only expressible because the include sits *above* the exclude.
-    """
+    """The include sits above the exclude, so one folder survives."""
     save(
         survey,
         rule("dir_under", "=", r"G:\photos\backup\rcr\node_modules\keep", "include"),
@@ -573,17 +561,8 @@ def test_a_page_row_carries_its_override(survey):
 
 
 def test_the_probe_worklist_is_only_what_the_rules_still_keep(survey):
-    """A directory rule has to restrict the worklist, and once did not.
-
-    `Verdict.query` emits the directory CTE first, but `probe` puts its own
-    parameterised `candidate` CTE between that and the `kept` expression -- so
-    binding `verdict.params` as one unit fed the first *extension* to the
-    directory CTE. It then matched no directories, and the worklist quietly
-    contained every path a `dir_segment` rule had excluded.
-
-    Invisible with a bucket-only rule set, which is why it survived: the
-    categorical prefilter is nine `ext` rules. `archive/PLAN.md` runs this after screen
-    1, whose whole output is directory rules.
+    """A directory rule restricts the worklist, which depends on the order the parameters bind
+    in: `probe` puts a CTE of its own between the verdict's two groups.
     """
     assert {path for _sha, path in probe.worklist(survey)} == {
         r"G:\photos\backup\rcr\node_modules\x\logo.png",

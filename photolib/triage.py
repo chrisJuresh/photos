@@ -1,31 +1,15 @@
 """The triage rule engine: ordered rules, first match wins, overrides beat all.
 
-The model `archive/PLAN.md` specifies, and nothing more. A rule is one structured
-predicate -- a `(column, operator, value)` tuple -- plus a decision. Rules
-evaluate top-down and the first match wins, which is what lets a rule set say
-"exclude everything under `node_modules`, except this one folder": put the
-include first. A `triage_override` row keyed on `sha256` beats every rule.
+A rule is one `(column, operator, value)` predicate plus a decision. Rules evaluate
+top-down, so an exception goes above the rule it is an exception to. A `triage_override`
+row keyed on `sha256` beats every rule.
 
-Three properties are load-bearing.
-
-**Predicates are never SQL from the client.** The column and the operator are
-whitelists, the value always leaves as a bound parameter, and the SQL text is
-generated from the *shape* of the validated rule. There is no `eval`, no format
-string carrying a value, and -- deliberately -- no `LIKE`, whose pattern
-language would put an escapable mini-syntax back into the value.
-
-**Ordering costs nothing to evaluate.** Rules over bucket columns compile to one
-`CASE`, whose branches SQL evaluates top-down and stops at the first true one.
-Rules over directories compile to a `UNION ALL` of index seeks reduced by
-`min(position)`. The overall winner is the smaller of those two positions, so
-"first match wins" is a `min` and not a second pass.
-
-**A rule reads exactly one column.** Composition is what the ordered list is
-for. Two conditions are two rules, and the plan's screens never need more.
-
-Every count runs against `triage_bucket` (see `triage_survey`), which is the
-only reason a recompute keeps up with typing: the corpus is 1,374,328 paths but
-only ~440,000 distinct predicate tuples.
+- Predicates are never SQL from the client: column and operator are whitelists and the
+  value is always a bound parameter.
+- Rules over bucket columns compile to one `CASE`; rules over directories to a `UNION ALL`
+  of index seeks reduced by `min(position)`. The smaller position wins.
+- Counts run against `triage_bucket` (see `photolib.pipeline.triage_survey`), not over
+  1.4 million paths.
 """
 
 from __future__ import annotations
@@ -64,12 +48,7 @@ OPERATORS = {
     "dims": ("=",),
 }
 
-# Screen 4 selects an exact `(width, height)` cluster, which is the one thing in
-# the plan's screens that two columns decide together -- and "a rule reads
-# exactly one column" is a property worth keeping rather than weakening for it.
-# So `dims` is one column as far as the rule set is concerned, carrying one
-# value, and only its compiled form touches two. The value's shape is checked
-# here rather than trusted: it still leaves as two bound integers.
+# Screen 4's exact `(width, height)`: one value to a rule, two bound integers in SQL.
 DIMS = re.compile(r"^([0-9]{1,6})x([0-9]{1,6})$")
 
 # A rule set is human input and the UI authors it. An `in` list is bounded so a
@@ -84,17 +63,11 @@ class PredicateError(ValueError):
 
 @dataclass(frozen=True)
 class Compiled:
-    """One validated predicate, as the two things the query builder needs.
+    """One validated predicate, as the query builder needs it.
 
-    `kind` is `bucket` -- `sql` is a boolean expression over `triage_bucket`
-    columns -- or `dir`, where `sql` is a SELECT yielding one `dir_id` column.
-
-    A bucket expression carries its own `{a}.` qualifiers and is finished with
-    `bound(alias)`. The caller used to paste `f"{alias}.{compiled.sql}"`, which
-    silently assumed every predicate begins with exactly one column name --
-    true until `dims`, whose expression reads two. Qualifying inside the
-    compiler keeps `origin.ext` and `origin.size` from ever resolving in place
-    of the bucket's, which in a join is a wrong answer rather than an error.
+    `kind` is `bucket`, where `sql` is a boolean over `triage_bucket` columns, or `dir`, where
+    it is a SELECT yielding `dir_id`. A bucket expression carries `{a}.` qualifiers and is
+    finished with `bound(alias)`, so `ext` and `size` cannot resolve to `origin`'s in a join.
     """
 
     kind: str
@@ -124,10 +97,7 @@ class Rule:
 def dir_stem(value: str) -> str:
     """The form a directory is compared in: lowercased, no trailing separator.
 
-    Shared rather than inlined into `dir_under`, because the directory tree
-    browses the same subtrees this predicate excludes. If the two normalised
-    differently, the tree could show you one set of files and the exclude button
-    under it take another.
+    Shared with the directory tree, so it shows the same files its exclude button takes.
     """
     stem = value.rstrip("\\/").lower()
     if not stem:
@@ -136,12 +106,10 @@ def dir_stem(value: str) -> str:
 
 
 def subtree_range(stem: str) -> tuple[str, str, str]:
-    """`(stem, low, high)`: the directory itself, then everything below it.
+    r"""`(stem, low, high)`: the directory itself, then everything below it.
 
-    '\\' is 0x5C and ']' is 0x5D, so [stem+'\\', stem+']') is exactly the set of
-    directories strictly below `stem` under SQLite's BINARY collation. The
-    directory itself is not in that range, which is why it is a separate
-    equality and why this returns three values rather than two.
+    ']' is the character after '\', so [stem+'\', stem+']') is exactly what lies strictly
+    below `stem` under BINARY collation. `stem` itself needs a separate equality.
     """
     return stem, stem + "\\", stem + "]"
 
@@ -229,12 +197,7 @@ def compile_predicate(text: str) -> Compiled:
         )
 
     if column in INTERNED:
-        # An uncorrelated subquery, so SQLite resolves the text to an id once
-        # per statement and the per-row work is an integer comparison. A value
-        # the corpus has never seen resolves to no row and the predicate simply
-        # matches nothing, which is the right answer and not an error. Only the
-        # outer column is qualified: the one inside the subquery belongs to the
-        # interning table.
+        # Uncorrelated, so the text is resolved to an id once per statement.
         table = INTERNED[column]
         if op == "in":
             placeholders = ", ".join("?" * len(value))
@@ -269,13 +232,7 @@ def describe(text: str) -> str:
 
 
 def load_rules(conn: sqlite3.Connection) -> list[Rule]:
-    """Every stored rule, in evaluation order, with a dense position.
-
-    Order is `(seq, id)`, not `seq` alone: nothing stops two rules sharing a
-    `seq`, and an order that depends on which row SQLite happens to return
-    first is not an order. `position` is what everything downstream uses, so
-    inserting a rule renumbers positions without renumbering rows.
-    """
+    """Every stored rule in evaluation order, `(seq, id)`, with a dense `position`."""
     rows = conn.execute(
         "SELECT id, seq, predicate, decision, note FROM state.triage_rule ORDER BY seq, id"
     ).fetchall()
@@ -295,11 +252,8 @@ def load_rules(conn: sqlite3.Connection) -> list[Rule]:
 class DirRelation:
     """The directory rules of one rule set, as a joinable relation or as nothing.
 
-    `cte` is None when the set holds no directory rule at all, and that case is
-    not cosmetic. An empty CTE joined to `triage_bucket` is estimated as
-    trivially small, so SQLite builds no automatic index for it and re-scans it
-    once per bucket row: two such joins turned a 30 ms scan into 1,446 ms. When
-    there is nothing to join, the join is not emitted.
+    `cte` is None when there are none, and then the join must not be emitted: SQLite builds no
+    index for an empty CTE and re-scans it once per bucket (30 ms became 1,446 ms).
     """
 
     cte: str | None
@@ -324,20 +278,9 @@ class DirRelation:
 def _dir_cte(rules: list[Rule], alias: str, restrict: str | None = None) -> DirRelation:
     """`alias`(dir_id, pos): the lowest-positioned directory rule per directory.
 
-    Each branch is an index seek, so this costs what the rules actually match
-    rather than what the vocabulary holds -- 3.6 ms for twelve segment rules
-    against 548 ms for the same twelve as LIKE patterns.
-
-    `restrict` is the name of a relation with a `dir_id` column, and it bounds
-    every branch to that set. It is an exact equivalence rather than a shortcut:
-    this relation is only ever reached by a LEFT JOIN on `dir_id`, so a row for a
-    directory the caller cannot join to could not have changed an answer. It
-    exists because "what the rules actually match" stopped being small -- the
-    live rule set's 187 segment rules cover 312,891 of the 315,680 directories,
-    so building the whole relation costs ~997 ms whatever is asked of it, and the
-    directory tree asks about one subtree at a time. Restricted to a subtree the
-    same relation costs 13 ms. Never client input: callers pass a CTE name they
-    wrote themselves.
+    `restrict` names a relation with a `dir_id` column that bounds every branch. It cannot
+    change an answer, because this is only reached by a LEFT JOIN on `dir_id`, and it takes a
+    small subtree from ~1 s to ~13 ms. Never client input.
     """
     where = f" WHERE dir_id IN (SELECT dir_id FROM {restrict})" if restrict else ""
     branches, params = [], []
@@ -367,11 +310,7 @@ def _with(*relations: DirRelation) -> str:
 def _bucket_case(rules: list[Rule], alias: str = "k") -> tuple[str, list]:
     """The bucket rules as one CASE yielding the winning position.
 
-    CASE stops at its first true branch, so emitting the branches in position
-    order makes the expression itself the first-match-wins rule -- no second
-    pass, no min over a list. Qualification is `Compiled.bound`'s job: `origin`
-    also has `ext` and `size`, and an unqualified column in a join is a silent
-    wrong answer.
+    CASE stops at its first true branch, so position order is first-match-wins.
     """
     branches, params = [], []
     for rule in rules:
@@ -405,10 +344,8 @@ def _kept(winner: str, rules: list[Rule]) -> str:
 def _kept_expression(dirs: DirRelation, rules: list[Rule], alias: str = "k") -> tuple[str, list]:
     """`(kept expression, params)` for a query that scores rows one at a time.
 
-    Returned together because a rule set with no `exclude` in it collapses to
-    the constant 1 -- and then the bucket CASE is gone from the SQL, so its
-    bound values must be gone from the parameter list too. Returning the two
-    separately is how that goes wrong.
+    Returned together because a rule set with no `exclude` collapses to the constant 1, and
+    then its bound values have to go too.
     """
     case_sql, case_params = _bucket_case(rules, alias)
     if not any(rule.decision == "exclude" for rule in rules):
@@ -418,26 +355,9 @@ def _kept_expression(dirs: DirRelation, rules: list[Rule], alias: str = "k") -> 
 
 # --- the count ------------------------------------------------------------------
 
-# One statement over `triage_bucket`, scoring the saved set and the candidate in
-# the same pass, and grouped by *which rule won* rather than by kept/excluded.
-#
-# Grouping on the winning position rather than summing a decision is the whole
-# performance story, measured on the real 448,512-bucket surface:
-#
-#   bare scan, two sums                                        30 ms
-#   the same plus a 9-branch CASE, one sum                     90 ms
-#   ... and eight sums over that CASE                         658 ms
-#   ... expanded into the kept/excluded/candidate form      1,193 ms
-#   grouped by (winning position, candidate hit)              222 ms
-#
-# SQLite does not common-subexpression a computed column across aggregates, so
-# every one of the eight sums re-ran the whole CASE. Grouping evaluates it once
-# and yields at most `len(rules) + 1` rows -- and those rows are also exactly
-# the per-rule breakdown the rule sidebar and screen 0 need, so the eight
-# numbers and the table above them come out of one query rather than two.
-#
-# Turning positions into kept/excluded then happens in Python, against the same
-# rule list that generated the SQL.
+# Scores the saved set and the candidate in one pass, grouped by which rule won. Summing
+# decisions instead re-runs the whole CASE per aggregate (1,193 ms against 222 ms);
+# positions become kept/excluded in Python.
 _TALLY_CTE = """tally AS (
    SELECT {winner} AS w,
           ({cand_bucket} OR {cand_dir}) AS hit,
@@ -463,15 +383,8 @@ GROUP BY 1, 2
 def _override_correction(conn: sqlite3.Connection, rules: list[Rule]) -> dict[str, int]:
     """How the overrides move paths and bytes away from the rules' verdict.
 
-    An override is a decision about *bytes*, so it carries every path of that
-    content with it. Returned as a delta on the kept side; the excluded side is
-    its negation, because every path is in exactly one bucket and therefore on
-    exactly one side.
-
-    `CROSS JOIN` is load-bearing: it is SQLite's only way to pin join order, and
-    without it the planner drives from `origin` and scans all 1,374,328 rows to
-    find the handful with an override -- 140 ms with *zero* overrides stored.
-    Driven from `triage_override` the cost is the overrides', not the corpus'.
+    A delta on the kept side; the excluded side is its negation. `CROSS JOIN` pins the join
+    order: otherwise the planner scans all of `origin` to find a handful of overrides.
     """
     dirs = _dir_cte(rules, "dv")
     kept, case_params = _kept_expression(dirs, rules)
@@ -490,9 +403,7 @@ def _override_correction(conn: sqlite3.Connection, rules: list[Rule]) -> dict[st
 def candidate_relation(candidate: Rule | None) -> tuple[DirRelation, str, list]:
     """A candidate rule as `(directory relation, boolean over `k`, params)`.
 
-    Exactly one of the two carries the predicate: a directory rule matches
-    through the relation and its bucket expression is the constant false, and
-    a bucket rule the other way round. The caller pastes both unconditionally.
+    Exactly one of the two carries the predicate; the caller pastes both unconditionally.
     """
     if candidate is None:
         return DirRelation(None, [], "cv"), "0", []
@@ -504,12 +415,9 @@ def candidate_relation(candidate: Rule | None) -> tuple[DirRelation, str, list]:
 
 
 def count_sql(rules: list[Rule], candidate: Rule | None = None) -> tuple[str, list]:
-    """The one query, and its bound parameters. Exposed so a test can time it.
+    """The counting query and its bound parameters.
 
-    Returns `(winning position, candidate hit, paths, bytes)` per group. The
-    saved set and the candidate are scored in the same pass over
-    `triage_bucket`; which of the two decides a row is arithmetic on the
-    position, done by the caller.
+    Returns `(winning position, candidate hit, paths, bytes)` per group.
     """
     dirs = _dir_cte(rules, "dv")
     case_sql, case_params = _bucket_case(rules)
@@ -546,13 +454,8 @@ def counts(
 ) -> dict:
     """Kept and excluded paths and bytes, for the saved set and for a candidate.
 
-    `at` is where the candidate would be inserted; it beats every saved rule
-    from that position down. The default is the end of the list, which is what
-    a rule typed into the last screen means.
-
-    `per_rule` comes out of the same query: how many paths and bytes each rule
-    actually takes, in order, which is the rule sidebar and screen 0's table. So
-    does `page_paths`, the size of the contact sheet the same candidate produces.
+    `at` is where the candidate would be inserted, the end by default. `per_rule` is what each
+    rule actually takes, and `page_paths` the size of the candidate's contact sheet.
     """
     rules = load_rules(conn) if rules is None else rules
     position = len(rules) if at is None else at
@@ -596,14 +499,8 @@ def counts(
         result[f"candidate_{side}_paths"] += paths
         result[f"candidate_{side}_bytes"] += size
 
-        # How many rows the contact sheet will serve, which is what lets the
-        # client give the scrollbar its final length from the first page. It is
-        # `triage_screens.page`'s own relation -- kept by the saved rules, and
-        # matched by the candidate -- so it falls out of this tally for free
-        # rather than costing a second 220 ms query. Position does not enter it:
-        # the sheet shows what the candidate covers, not what it would win.
-        # Neither do the overrides, which the sheet reports per tile and does
-        # not filter on, so this is deliberately outside the correction below.
+        # `triage_screens.page`'s own relation, so the client can size its scrollbar.
+        # Overrides are reported per tile there and not filtered on, so not counted here.
         if kept and (candidate is None or hit):
             result["page_paths"] += paths
 
@@ -625,28 +522,12 @@ def counts(
 class Verdict:
     """The kept/excluded expression of one rule set, for the screens to embed.
 
-    `ctes` and `join` are empty when the set holds no directory rule, so a
-    caller composes all four pieces unconditionally.
+    `ctes` and `join` are empty when there is no directory rule, so all four pieces can be
+    composed unconditionally.
 
-    The parameters come in two groups because they bind in two different places
-    and a caller may put SQL of its own between them. `dir_params` belongs to
-    the directory CTE, which `query` emits first; `case_params` belongs to
-    `kept`, which lands wherever the caller pastes it. `params` concatenates
-    them for the common case where the caller adds no parameterised CTE of its
-    own, and is the wrong thing to use when it does -- see `probe._worklist_sql`,
-    whose `candidate` CTE sits between the two and which bound them as one list
-    until it was measured against a rule set holding a directory rule.
-
-    `winner` is the first-match-wins position `counts` already groups by, exposed
-    for a caller that needs *which* rule decided a row and not only whether it
-    survived -- `promote` names it against every object it destroys. It binds
-    `winner_params`, which is **not** `case_params`: a rule set with no `exclude`
-    in it collapses `kept` to the constant 1 and takes its bound values away with
-    it, while `winner` still carries the whole `CASE`. Select `kept` and bind
-    `[*dir_params, *case_params]`, or select `winner` and bind
-    `[*dir_params, *winner_params]`; selecting both pays the `CASE` twice, and
-    `kept_of` exists so that a caller can compute `winner` once into a column and
-    derive the verdict from that column instead.
+    Bind order matters. `dir_params` belongs to the directory CTE, which `query` emits first;
+    `case_params` belongs to `kept`, wherever the caller pastes it. `params` is the two
+    together, and wrong for a caller that puts a parameterised CTE of its own between them.
     """
 
     ctes: list[str]
@@ -654,24 +535,11 @@ class Verdict:
     kept: str
     dir_params: list
     case_params: list
-    winner: str = str(NO_MATCH)
-    winner_params: tuple = ()
-    excluded: tuple[int, ...] = ()
 
     @property
     def params(self) -> list:
         """Both groups, in text order, for a caller that interposes nothing."""
         return [*self.dir_params, *self.case_params]
-
-    def kept_of(self, column: str) -> str:
-        """`kept`, re-expressed over an already-computed `winner` column.
-
-        Binds nothing: rule positions are integers this module generated, and
-        the caller has already paid `case_params` once, for `winner`.
-        """
-        if not self.excluded:
-            return "1"
-        return f"({column} NOT IN ({', '.join(str(position) for position in self.excluded)}))"
 
     def query(self, *ctes: str, tail: str) -> str:
         """`WITH <dir CTE?>, <the caller's CTEs> <tail>`."""
@@ -680,48 +548,22 @@ class Verdict:
 
 
 def verdict_expression(rules: list[Rule], alias: str = "k", restrict: str | None = None) -> Verdict:
-    """The same verdict the counts use, for a query over individual rows.
+    """The verdict the counts use, for a query over individual rows.
 
-    Generated in one place so a contact sheet can never disagree with the
-    number printed above it. The caller joins `triage_bucket AS <alias>`.
-
-    `restrict` names a relation of `dir_id` the caller has already bounded its
-    own scan to; see `_dir_cte` for why that is free of consequence and what it
-    is worth.
+    The caller joins `triage_bucket AS <alias>`. `restrict` is `_dir_cte`'s.
     """
     dirs = _dir_cte(rules, "dv", restrict)
     kept, case_params = _kept_expression(dirs, rules, alias)
     join = dirs.join.replace("k.dir_id", f"{alias}.dir_id")
     ctes = [dirs.cte] if dirs.cte else []
-    case_sql, winner_params = _bucket_case(rules, alias)
-    return Verdict(
-        ctes,
-        join,
-        kept,
-        dirs.params,
-        case_params,
-        _winner(dirs, case_sql),
-        tuple(winner_params),
-        tuple(rule.position for rule in rules if rule.decision == "exclude"),
-    )
+    return Verdict(ctes, join, kept, dirs.params, case_params)
 
 
 def file_counts(conn: sqlite3.Connection, rules: list[Rule] | None = None) -> dict[str, int]:
-    """The same verdict folded to distinct content. Deliberately not the hot path.
+    """The same verdict folded to distinct content: a file is kept if any of its paths is.
 
-    A file is kept if **any** of its paths is kept: the bytes are identical, so
-    one surviving copy is enough and excluding the others cannot lose it.
-
-    That fold is a `GROUP BY sha256` over all 1,374,328 paths joined back to
-    their buckets, and measures ~2.9 s warm against ~220 ms for the bucket
-    aggregate. It is the honest number for "how many photographs survive", and
-    it is an order of magnitude too slow to run while somebody types -- which is
-    the whole reason `counts` counts paths and this is a separate call.
-
-    One consequence worth stating, because it makes the two disagree slightly:
-    a rule reads `origin.ext`, which is per *path*, while `file.ext` is one
-    value per content hash. 539 files in this corpus carry paths with different
-    extensions, so a rule that takes `.svg` leaves them kept here.
+    About 3 s against 220 ms for `counts`, so it is a separate call. The two disagree slightly
+    because a rule reads `origin.ext`, which is per path.
     """
     rules = load_rules(conn) if rules is None else rules
     verdict = verdict_expression(rules)
