@@ -18,6 +18,8 @@ read or to write.
 - `photolib/pipeline/`: files into tiles. Hashing, EXIF, decoding, derivatives, RAW+JPEG
   grouping, the triage survey, state snapshots. Its `__init__` lists the modules. The website
   runs these as subprocesses and does not import them.
+- Add photos is `photolib/pipeline/importer.py` (scan, then add), `photolib/import_api.py` and
+  `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
   `looks` measures. `stack_fixes` holds the owner's corrections, which always win.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.

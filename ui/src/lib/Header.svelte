@@ -158,7 +158,7 @@
   <!-- An answer rather than a control, on ground of its own in the margin beside the bar.
        It counts photographs whether or not they are stacked. -->
   <div class="panes">
-    <div class="glass tally" use:refract>
+    <div class="glass lifts tally" use:refract>
       <strong>{photos === null ? "…" : count(photos)}</strong>
       <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
       {#if loading}<span class="spin" aria-label="loading"></span>{/if}
@@ -168,7 +168,7 @@
   <!-- The panels hang off this and not off the bar: a backdrop-filter is a backdrop root,
        so a panel inside the bar would blur the bar instead of the photographs. -->
   <div class="stack" bind:clientWidth={room}>
-    <div class="glass bar" role="toolbar" aria-label="Grid controls" tabindex="-1" use:refract>
+    <div class="glass lifts bar" role="toolbar" aria-label="Grid controls" tabindex="-1" use:refract>
       {#if day}
         <button class="menu" onclick={() => onleaveday()}>
           <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
@@ -245,6 +245,7 @@
       </button>
 
       {#if !day}
+        <button class="menu" onclick={() => location.assign("/add")}>Add photos</button>
         <button class="menu" onclick={() => ontriage()}>Triage</button>
       {/if}
     </div>
@@ -291,7 +292,7 @@
 
 <!-- What can be done with the selection, where an open photograph keeps its actions. -->
 {#if selectedTally.stacks && !day}
-  <div class="glass selected" use:refract>
+  <div class="glass lifts selected" use:refract>
     <span class="nums">
       <strong>{count(selectedTally.stacks)}</strong>
       <span class="muted">{selectedTally.stacks === 1 ? "stack" : "stacks"}</span>
@@ -419,37 +420,6 @@
     letter-spacing: -0.01em;
   }
 
-  /* No shadow until a photograph has scrolled under the bar: over the bare page it reads
-     as a lid. Scroll-driven, so nothing runs on the main thread. */
-  .tally,
-  .selected,
-  .bar {
-    --glass-lift: 0;
-    animation-name: lift;
-    animation-timing-function: linear;
-    animation-fill-mode: both;
-    animation-timeline: scroll(root block);
-    animation-range: var(--page-top) calc(var(--page-top) + var(--header-h));
-  }
-
-  @keyframes lift {
-    from {
-      --glass-lift: 0;
-    }
-    to {
-      --glass-lift: 1;
-    }
-  }
-
-  /* Without scroll timelines the shadow is always there rather than never. */
-  @supports not (animation-timeline: scroll()) {
-    .tally,
-    .selected,
-    .bar {
-      --glass-lift: 1;
-    }
-  }
-
   /* The pills wrap rather than run under the buttons after them; `--header-h` is
      measured, so the photographs follow. */
   .controls {
@@ -529,52 +499,12 @@
 
   /* ---------------------------------------------------------------- buttons */
 
-  /* States are washes of `--glass-ink` over the fill `/tune` sets. */
-  .menu {
-    flex: none;
-    gap: 7px;
-    border-radius: var(--r-pill);
-    padding: 0 var(--s-3);
-    background: var(--glass-ctl);
-    border-color: color-mix(in srgb, var(--glass-text) 14%, transparent);
-  }
-
-  .menu:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--glass-ink) 10%, var(--glass-ctl));
-    border-color: color-mix(in srgb, var(--glass-text) 24%, transparent);
-  }
-
-  .menu.open,
-  .menu.on,
-  .menu.open:hover:not(:disabled),
-  .menu.on:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
-    border-color: color-mix(in srgb, var(--glass-text) 36%, transparent);
-  }
-
-  .selected .go,
-  .selected .go:hover:not(:disabled) {
-    color: var(--accent-ink);
-    background: var(--accent);
-    border-color: transparent;
-  }
-
-  .round {
-    width: var(--ctl);
-    padding: 0;
-    font-size: 14px;
-  }
-
-  .caret,
-  .arrow {
+  .caret {
     flex: none;
     fill: none;
     stroke: currentColor;
     stroke-linecap: round;
     stroke-linejoin: round;
-  }
-
-  .caret {
     width: 9px;
     height: 6px;
     stroke-width: 1.5;
@@ -584,12 +514,6 @@
 
   .open .caret {
     transform: rotate(180deg);
-  }
-
-  .arrow {
-    width: 14px;
-    height: 14px;
-    stroke-width: 2;
   }
 
   .fchip {

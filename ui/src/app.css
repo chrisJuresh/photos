@@ -108,8 +108,8 @@
      usually stands, because a floor that only fits the default is a floor that
      gives way to a sort: every sort label was drawn into the pill in turn and
      "Worst quality" is the longest of the ten, at 493 on its own and 541 beside
-     the widest stack count the badge can hold. 560 is that with a pill's worth
-     over, which is there for a machine whose system font measures a little
+     the widest stack count the badge can hold. 660 is that, Add photos, and a pill's
+     worth over, which is there for a machine whose system font measures a little
      wider than the one this was read on.
 
      It cannot be every composition: a bar carrying six filter chips is wider
@@ -119,7 +119,7 @@
      compositions the bar was not shaped around rather than for the ordinary
      page — which also makes a floor that turns out to be a few pixels short a
      bar that wraps somewhere, rather than the overlap this number replaced. */
-  --bar-min: 560px;
+  --bar-min: 660px;
   /* The gap between the header's bottom edge and the first row of tiles. The
      same 14 as the inset below, so what the grid keeps under the header is what
      it keeps from every other edge of the window. */
@@ -442,6 +442,81 @@ code,
   padding: var(--glass-glare-w, 1.1px);
   background: var(--glass-glare, none);
   filter: blur(var(--glass-glare-blur, 1.1px));
+}
+
+/* No shadow until a photograph has scrolled under the pane: over the bare page it reads as
+   a lid. Scroll-driven, so nothing runs on the main thread. */
+.lifts {
+  --glass-lift: 0;
+  animation-name: lift;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: scroll(root block);
+  animation-range: var(--page-top) calc(var(--page-top) + var(--header-h));
+}
+
+@keyframes lift {
+  from {
+    --glass-lift: 0;
+  }
+  to {
+    --glass-lift: 1;
+  }
+}
+
+/* Without scroll timelines the shadow is always there rather than never. */
+@supports not (animation-timeline: scroll()) {
+  .lifts {
+    --glass-lift: 1;
+  }
+}
+
+/* ------------------------------------------------------------------- pills */
+
+/* A control on glass. States are washes of `--glass-ink` over the fill `/tune` sets. */
+.glass button.menu {
+  flex: none;
+  gap: 7px;
+  padding: 0 var(--s-3);
+  color: var(--glass-text);
+  background: var(--glass-ctl);
+  border-color: color-mix(in srgb, var(--glass-text) 14%, transparent);
+  border-radius: var(--r-pill);
+}
+
+.glass button.menu:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 10%, var(--glass-ctl));
+  border-color: color-mix(in srgb, var(--glass-text) 24%, transparent);
+}
+
+.glass button.menu:is(.open, .on),
+.glass button.menu:is(.open, .on):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
+  border-color: color-mix(in srgb, var(--glass-text) 36%, transparent);
+}
+
+.glass button.menu.go,
+.glass button.menu.go:hover:not(:disabled) {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.glass button.menu.round {
+  width: var(--ctl);
+  padding: 0;
+  font-size: 14px;
+}
+
+.glass .arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* ------------------------------------------------------------------- menus */

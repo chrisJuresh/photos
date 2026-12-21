@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from photolib.config import Config, thumb_path
+from photolib.config import Config, substrate_path, thumb_path
 from photolib.pipeline import decode, derive
 from photolib.pipeline.exif import Reading
 from photolib.pipeline.store import deriv_path
@@ -281,6 +281,7 @@ def test_a_saved_result_is_two_derivatives_and_one_row(conn, config: Config):
     derive.save(conn, config, sha, result, Reading(software="Adobe Photoshop 25.0"))
 
     assert deriv_path(config.deriv_root, sha).read_bytes() == result["substrate"]
+    assert substrate_path(config.substrate_root, sha).read_bytes() == result["substrate"]
     assert thumb_path(config.thumb_root, sha).read_bytes() == result["tile"]
     row = conn.execute(
         "SELECT phash, dhash, thumbhash, quality, feature_ver, deriv_w, deriv_h, deriv_rot,"
