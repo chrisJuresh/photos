@@ -109,7 +109,10 @@ class Site:
         self.library = Library(conn, self.home)
         self.library.ledger = tmp_path / days.LEDGER
         absent = tmp_path / "absent"
-        values = {f.name: absent / f.name for f in dataclasses.fields(Config)}
+        values = {
+            f.name: "unused" if f.type == "str" else absent / f.name
+            for f in dataclasses.fields(Config)
+        }
         self.config = Config(
             **{
                 **values,
@@ -120,7 +123,6 @@ class Site:
                 "catalog_db": tmp_path / "catalog.sqlite3",
                 "state_db": tmp_path / "state.sqlite3",
                 "backup_target": "unused:/backup",
-                "restic_password_command": "false",
             }
         )
         self.jpg = self.library.file("jpg", ["P 1.JPG"])
@@ -138,9 +140,7 @@ class Site:
         self.hub = self.home / "hub"
         for name in (
             "checkpoints/dinov2_vits14_pretrain.pth",
-            "checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth",
             "checkpoints/47534e2_face_detection_yunet_2023mar.onnx",
-            "checkpoints/47534e2_face_recognition_sface_2021dec.onnx",
             "checkpoints/unrelated.pth",
             "facebookresearch_dinov2_main/hubconf.py",
             "facebookresearch_dinov2_main/dinov2/hub/__init__.py",
@@ -283,6 +283,39 @@ def test_rows_still_in_the_wal_are_in_the_snapshot(site, place, tmp_path):
     conn = sqlite3.connect(root / entry["path"])
     assert conn.execute("SELECT x FROM answer").fetchall() == [("only in the WAL",)]
     conn.close()
+
+
+def test_the_weights_are_the_ones_the_stacking_pass_loads():
+    looks = pytest.importorskip("photolib.looks")
+    assert set(backup.MODEL_FILES) == {
+        f"checkpoints/{looks.MODEL}_pretrain.pth",
+        f"checkpoints/{looks.FACE_FILE}",
+    }
+
+
+def test_missing_weights_are_reported_and_the_rest_is_sent(site, place):
+    target, root = place
+    (site.hub / backup.MODEL_FILES[0]).unlink()
+    (problem,) = site.backup(target, groups=["models"]).problems
+    assert "dinov2_vits14" in problem
+    assert (root / "models" / backup.MODEL_FILES[1]).exists()
+
+
+def test_every_table_of_state_comes_back_known_here_or_not(site, place, tmp_path):
+    """The owner's stack corrections are in tables this module has never heard of."""
+    target, _ = place
+    conn = site.library.conn
+    for name in ("stack_fix", "stack_cover", "some_later_table"):
+        conn.execute(f"CREATE TABLE IF NOT EXISTS state.{name} (one TEXT)")
+    conn.execute("INSERT INTO state.some_later_table VALUES ('kept')")
+    tables = "SELECT name FROM {}sqlite_master WHERE type = 'table' ORDER BY 1"
+    expected = conn.execute(tables.format("state.")).fetchall()
+    site.backup(target, groups=["data"])
+    backup.restore(target, tmp_path / "restored", sleep=lambda _: None)
+    restored = sqlite3.connect(tmp_path / "restored/photolib/state.sqlite3")
+    assert restored.execute(tables.format("")).fetchall() == expected
+    assert restored.execute("SELECT one FROM some_later_table").fetchall() == [("kept",)]
+    restored.close()
 
 
 def test_old_catalogs_are_pruned_and_every_labels_snapshot_is_kept(site, place, monkeypatch):

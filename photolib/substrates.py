@@ -1,47 +1,14 @@
-"""Copies the 1536px substrates onto the NVMe, from the two trees that hold them.
+"""Copies the 1536px substrates onto the NVMe, where a stack's overlay reads them.
 
-The grid draws a tile from the 384px thumbnail. A stack's overlay cannot: the
-cover rule picks the sharpest frame of the middle-exposure third, and 384px is
-too small to show the difference it chose on. The 1536px tier already exists,
-produced by v1 and by Phase 2a/2b, but only on the USB HDD, where a frame
-measured 40 ms against 9 ms for a thumbnail on E:. This module is that tier's
-adoption and nothing else. It decodes nothing, encodes nothing, and creates no
-substrate that does not already exist.
+It decodes nothing. Substrates live in two trees on the USB HDD: `<deriv_root>`, which
+`photolib.pipeline.derive` writes, and MediaVault's `derivatives`, from the old vault.
+`deriv_root` wins where both hold one, because the old file is wrongly rotated.
 
-**Two source trees, one destination.** Most substrates are v1's, under
-`<mediavault_root>\\derivatives` at the relpath the manifest records, in v1's
-sharded `d1_` layout. The rest are ours, written by Phase 2a's ARW repair and
-Phase 2b to `<deriv_root>\\<aa>\\<bb>\\<sha256>.webp`. `deriv_root` is looked
-at first and wins: where both trees hold a substrate for one tile, v1's is the
-wrongly-rotated file that Phase 2a rewrote, and the manifest still describes
-v1's bytes.
+A MediaVault substrate is checked against the manifest's checksum and never copied if it
+does not match. A `deriv_root` one has no recorded checksum, and is counted separately.
 
-That is also why verification is asymmetric, and it is the one place this pass
-differs from `archive/pipeline/thumbnails.py`. A substrate read from MediaVault
-is hashed and compared against the `checksum_sha256` the manifest records for
-it, and a byte that does not verify is counted as a mismatch and never copied.
-A substrate read from `deriv_root` has no manifest checksum -- the manifest
-describes the file it replaced -- so there is nothing to compare it against and
-it is copied on the strength of being the tier's current file, counted
-separately so the report never implies a check that did not happen.
-
-Only tiles are copied: one substrate per `photo.rep_sha256`, which is the frame
-the grid and the overlay actually draw. The other members of a RAW+JPEG group
-are never rendered at this size, and copying them would cost the disk for
-nothing.
-
-Re-running copies only what is absent. The substrate tree is enumerated once
-and every sha256 already present is skipped, so an interrupted pass resumes
-rather than repeating; each file is written to a `.part` beside its target and
-renamed, so an interruption cannot leave a truncated substrate that the next
-run would mistake for a finished one.
-
-The worklist, the single enumeration of what is already on disk, the `.part`
-write and the report are `archive/pipeline/thumbnails.py` at a different tier:
-that module adopted the 384px one and this is deliberately the same shape, so
-the two read alike and a reader who knows one knows the other.
-
-Nothing else may touch `G:` while this runs, Explorer windows included.
+One substrate per tile, for its representative. Resumable: whatever is already on the NVMe
+is skipped, and each file is written to a `.part` and renamed.
 """
 
 from __future__ import annotations
@@ -84,18 +51,10 @@ class Source(NamedTuple):
 
 
 def open_manifest(path: Path) -> sqlite3.Connection:
-    """The MediaVault manifest, read-only. Never migrated, never write-locked.
+    """The MediaVault manifest, read-only and leaving no trace.
 
-    A copy of `archive.pipeline.adopt_mediavault.open_manifest` rather than an
-    import of it: `photolib` is the website and `archive/pipeline` is the
-    finished build, and that arrow only ever points one way.
-
-    `immutable=1` alongside `mode=ro` is what makes the read leave no trace. The
-    manifest is a WAL database, and `mode=ro` on its own still creates or
-    rewrites the 32 KB `-shm` alongside it -- a write into v1's state directory
-    on every run. `immutable` skips the WAL machinery entirely, which is only
-    sound while the `-wal` holds nothing the main file lacks, so an unspent WAL
-    is a refusal rather than a silently stale read.
+    `immutable=1` because `mode=ro` alone still rewrites the `-shm` of a WAL database. That is
+    only sound while the `-wal` is spent, so an unspent one is a refusal.
     """
     if not path.is_file():
         raise SubstratesRefused(f"MediaVault manifest not found: {path}")
@@ -117,24 +76,18 @@ SELECT asset_id, status, relative_path_text, checksum_sha256
 FROM derivatives WHERE long_edge = ? AND is_current = 1
 """
 
-# Two sequential scans joined in a dict rather than one SQL join, for the reason
-# `archive/pipeline/adopt_mediavault.py` gives: letting SQLite join these probes
-# an index inside a 6.97 GB file once per row, on a volume measured at ~70 IOPS.
+# Two scans joined in a dict: a SQL join would probe an index in a 7 GB file on the USB
+# HDD once per row.
 _ASSETS_QUERY = "SELECT asset_id, sha256 FROM assets"
 
 
 def tile_shas(conn: sqlite3.Connection) -> set[str]:
-    """Every tile's representative frame -- the one the overlay draws."""
+    """Every tile's representative frame, which is the one the overlay draws."""
     return {row[0] for row in conn.execute(_TILES_QUERY)}
 
 
 def deriv_index(deriv_root: Path) -> dict[str, Path]:
-    """Every substrate under `deriv_root`, by sha256. One enumeration.
-
-    Phase 2a and Phase 2b wrote this tree at `<aa>\\<bb>\\<sha256>.webp`. It
-    holds a few thousand files against the manifest's hundred thousand rows, so
-    it is listed whole and joined in memory rather than stat-ed per tile.
-    """
+    """Every substrate under `deriv_root`, by sha256. One enumeration."""
     if not deriv_root.is_dir():
         return {}
     return {
@@ -155,22 +108,11 @@ def worklist(
     deriv_root: Path,
     long_edge: int = LONG_EDGE,
 ) -> tuple[list[Source], dict[str, int]]:
-    """Resolve each wanted sha256 to the tree that holds its substrate.
+    """Resolve each wanted sha256 to the tree that holds its substrate, with a tally.
 
-    Returns the sources and a tally: how many came from each tree, how many
-    manifest rows are unusable, and how many tiles have a substrate in neither
-    tree. That last count is expected to be small and is not a failure -- it is
-    a tile whose substrate v1 never produced and no later pass did either, and
-    the overlay falls back to the thumbnail for it.
-
-    A manifest row is unusable if it is not ready, records no path, or records
-    no checksum. The last of those is skipped rather than copied unverified:
-    outside `deriv_root` there is no reason for a substrate to arrive without
-    something to check it against.
-
-    Sorted by source path so the reads walk each tree in tree order rather than
-    in tile order, which on a USB HDD is the difference between following the
-    head and seeking against it.
+    A manifest row is unusable if it is not ready or records no path or checksum. A tile in
+    neither tree is not a failure: the overlay falls back to its thumbnail. Sorted by path so
+    the reads follow the disk head.
     """
     local = deriv_index(deriv_root)
     identity = dict(manifest.execute(_ASSETS_QUERY))
@@ -199,7 +141,7 @@ def worklist(
 
 
 def present(substrate_root: Path) -> set[str]:
-    """Every sha256 already on the NVMe. One enumeration, not 24,534 stats."""
+    """Every sha256 already on the NVMe. One enumeration rather than a stat each."""
     if not substrate_root.is_dir():
         return set()
     return {
@@ -217,13 +159,8 @@ def present(substrate_root: Path) -> set[str]:
 def copy_one(source: Source, substrate_root: Path) -> tuple[str, int]:
     """Verify one substrate and place it. Returns `(outcome, bytes accepted)`.
 
-    The hash is computed over what was actually read, and the write happens only
-    after it matches, so a mismatch leaves nothing at the destination -- not
-    even a `.part`. `absent` is a row whose file is not on disk; `mismatch`
-    means the manifest and the disk disagree about bytes that are both supposed
-    to be there, which is a real problem and never copied. A source with no
-    recorded checksum -- the `deriv_root` tree -- has nothing to compare and is
-    copied as `unverified`.
+    `absent`, `mismatch` (nothing is written), `copied`, or `unverified` for a source with no
+    recorded checksum.
     """
     try:
         payload = source.path.read_bytes()

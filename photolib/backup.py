@@ -57,12 +57,11 @@ VERIFY_SAMPLE = 200
 RETRY_WAITS = (5, 30, 120)  # seconds
 PROGRESS_SECONDS = 10
 
-# What `photolib.fingerprints` and `photolib.people` load from torch hub's cache.
+# What `photolib.looks` loads from torch hub's cache: DINOv2, and YuNet for faces.
+# Named here because importing that module would need numpy; a test compares them.
 MODEL_FILES = (
     "checkpoints/dinov2_vits14_pretrain.pth",
-    "checkpoints/fasterrcnn_resnet50_fpn_v2_coco-*.pth",
-    "checkpoints/*face_detection_yunet_2023mar.onnx",
-    "checkpoints/*face_recognition_sface_2021dec.onnx",
+    "checkpoints/47534e2_face_detection_yunet_2023mar.onnx",
 )
 MODEL_CODE = "facebookresearch_dinov2_main"
 
@@ -194,11 +193,11 @@ def hub_dir() -> Path:
 
 def _models(hub: Path, problems: list[str]) -> list[Item]:
     paths = []
-    for pattern in MODEL_FILES:
-        found = sorted(hub.glob(pattern))
-        if not found:
-            problems.append(f"no model weights matching {hub / pattern}")
-        paths += found
+    for name in MODEL_FILES:
+        if (hub / name).is_file():
+            paths.append(hub / name)
+        else:
+            problems.append(f"not backed up, there is no {hub / name}")
     for path in sorted((hub / MODEL_CODE).rglob("*")):
         parts = path.relative_to(hub).parts
         if path.is_file() and "__pycache__" not in parts and not any(p[0] == "." for p in parts):

@@ -1,16 +1,11 @@
-"""The rebuild job: single-flight, reported honestly, and never in a request.
-
-No test here starts a real subprocess. `Rebuild` takes its step runner as a
-seam, and the tests drive that seam directly — which is also the property worth
-asserting, because the default runner spawns `archive.pipeline.group` against
-whatever `config.toml` names.
-"""
+"""The rebuild job: single-flight, reported honestly, and never in a request."""
 
 from __future__ import annotations
 
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -214,17 +209,8 @@ def test_the_default_runner_runs_in_the_directory_it_is_given(tmp_path):
 
 
 def test_the_default_runner_gives_the_child_no_stdin(tmp_path, monkeypatch):
-    """A rebuild is a background job: nobody is at a keyboard for it, and the
-    server that spawns it may itself have no console.
-
-    Asserted at the call and not through the child, because the failure it
-    guards against is not observable from inside one. On Windows an unset
-    `stdin` makes the child inherit `GetStdHandle(STD_INPUT_HANDLE)`, which
-    `pytest`'s fd-level capture does not redirect: a child asked to read it
-    would block on the developer's console forever, and under
-    `scripts/run-tests.ps1` -- where that handle is invalid -- `Popen` raises
-    `WinError 6` before the child exists at all. Two tests above spawn for real
-    and are what caught it.
+    """Asserted at the call, because an inherited invalid handle fails the spawn itself
+    (WinError 6) and cannot be seen from inside the child.
     """
     seen = {}
     real = subprocess.Popen
@@ -252,7 +238,5 @@ def test_an_untouched_job_reports_idle():
 
 
 def test_the_steps_resolve_from_the_repository_root():
-    """`-m archive.pipeline.group` resolves from the directory `archive` and
-    `photolib` are siblings in, and from nowhere else."""
-    assert (REPO_ROOT / "archive" / "pipeline" / "group.py").is_file()
-    assert (REPO_ROOT / "photolib" / "rebuild.py").is_file()
+    for _, (_, module) in STEPS:
+        assert (REPO_ROOT / Path(*module.split("."))).with_suffix(".py").is_file()

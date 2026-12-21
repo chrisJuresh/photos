@@ -1,4 +1,4 @@
-"""Worker targets for the `archive.pipeline.decode` tests.
+"""Worker targets for the `photolib.pipeline.decode` tests.
 
 Importable by name from a spawned process, which is what the pool requires: it
 is given a `module:function` string rather than a pickled callable.
@@ -6,6 +6,7 @@ is given a `module:function` string rather than a pickled callable.
 
 from __future__ import annotations
 
+import os
 import time
 
 
@@ -18,9 +19,15 @@ def boom(payload: bytes, max_pixels: int) -> bytes:
 
 
 def hang(payload: bytes, max_pixels: int) -> bytes:
-    """The F55 shape: not a crash, a decode that simply never returns."""
+    """Not a crash: a decode that simply never returns."""
     time.sleep(600)
     return payload
+
+
+def crash(payload: bytes, max_pixels: int) -> bytes:
+    """What a segfault in a native decoder looks like to the parent."""
+    time.sleep(0.5)  # long enough for the pool to have seen the task start
+    os._exit(1)
 
 
 def oversized(payload: bytes, max_pixels: int) -> bytes:

@@ -22,7 +22,7 @@ if not errorlevel 1 set "PY=python"
 if not defined PY (
   echo Python was not found on PATH.
   echo.
-  echo This needs Python 3.14 -- see TOOLING.md. Install it, or add the existing
+  echo This needs Python 3.14 -- see README.md. Install it, or add the existing
   echo installation to PATH, then double-click this file again.
   echo.
   pause

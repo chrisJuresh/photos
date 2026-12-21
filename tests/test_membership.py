@@ -6,9 +6,6 @@ is under test is what a known set of Matches becomes, which is the reading and n
 the geometry. `tests/test_matches.py` is where the number itself is asserted over
 pictures. Nothing here opens a path from config.toml.
 
-The rule the pass walks with is the one `harness.calibrate` replayed the reader's
-labels against, which is asserted rather than assumed: `test_the_rule_is_the_one_
-the_labels_were_replayed_against`.
 """
 
 from __future__ import annotations
@@ -21,7 +18,6 @@ from pathlib import Path
 
 import pytest
 
-from harness import label
 from photolib import browse, candidates, fingerprints, matches, membership, people
 from photolib.config import Config
 from photolib.membership import (
@@ -668,12 +664,17 @@ def test_the_strangers_are_read_from_the_labels_file_when_there_is_one(
         conn.commit()
         assert membership.strangers(labels_db, membership.PEOPLE) == frozenset()
 
-        from harness import people as harness_people
-
-        harness_people.ensure(conn)
-        clustering = harness_people.Clustering()
-        harness_people.record(conn, "tourist", "stranger", clustering=clustering)
-        harness_people.record(conn, "friend", "friend", clustering=clustering)
+        conn.execute(
+            "CREATE TABLE person_verdict (model TEXT, version TEXT, threshold REAL, cut REAL, "
+            "person TEXT, verdict TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO person_verdict VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (*membership.clustering(membership.PEOPLE), "tourist", "stranger"),
+                (*membership.clustering(membership.PEOPLE), "friend", "friend"),
+            ],
+        )
         conn.commit()
     finally:
         conn.close()
@@ -684,16 +685,6 @@ def test_the_strangers_are_read_from_the_labels_file_when_there_is_one(
 
 
 # --- the rule ------------------------------------------------------------------
-
-
-def test_the_rule_is_the_one_the_labels_were_replayed_against(corpus: Stacks) -> None:
-    """Load-bearing, and the reason `link` lives in `photolib` rather than in the
-    harness: ADR 0003's "What the labels settled" describes what this pass draws only
-    if the walk is the same walk. Not a second copy of it -- the same object.
-    """
-    assert label.LINKAGE is membership.LINKAGE
-    assert label.link is membership.link
-    assert label.agreement is membership.agreement
 
 
 def test_the_recorded_setting_is_the_one_the_labels_settled() -> None:
@@ -766,12 +757,6 @@ def test_the_grid_ranks_a_cover_at_the_floor_the_veto_read() -> None:
     assignment vetoed at another would draw a frame for holding somebody the stack
     was not grouped by."""
     assert browse.PEOPLE_FLOOR == people.FLOOR
-
-
-def test_the_labels_file_is_named_the_same_thing_on_both_sides() -> None:
-    """The one read `photolib` makes of the harness's database, spelled out rather
-    than imported because the arrow between them points the other way."""
-    assert membership.LABELS == label.LABELS
 
 
 def test_a_greedy_walk_can_split_a_stack_the_rule_would_have_held(corpus: Stacks) -> None:

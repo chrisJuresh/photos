@@ -1,37 +1,14 @@
 """Rolls `state.sqlite3` back to one of its snapshots.
 
-`archive.pipeline.backup_state` writes a verified, timestamped copy of
-`state.sqlite3` and never prunes or overwrites one, so the backup root holds a
-ladder of restore points: one per rebuild, each of them the triage settings as
-they stood at the end of that run. This is the way back down it. A triage
-session that went wrong is undone by restoring the snapshot from before it --
-which is the *previous* run's, because the snapshot a run takes is of the
-decisions that run is about to apply.
+Every rebuild leaves a snapshot of the decisions it was about to apply, so undoing a triage
+session means restoring the *previous* run's. This overwrites the one file that cannot be
+regenerated, so it is a typed command, and refuses when
 
-This is the only thing in the repository that overwrites the one file which
-cannot be regenerated, so it is deliberately a typed command and not a button.
-Three refusals guard it, and all three are invariant 6 -- exclusive maintenance
-refuses to run while a writer is active -- applied to the file that deserves it
-most:
+  * the website answers on its port, since it holds write connections to the file;
+  * the database will not take an exclusive lock;
+  * the snapshot does not open or lacks the decision tables.
 
-  * **the website answers on its port.** The grid holds a write connection to
-    `state.sqlite3` for every thread that has served a triage write, and
-    replacing the file under it would leave those connections addressing an
-    inode nothing else can see. The port is the honest test for "is the writer
-    running", because the writer is a server;
-  * **the database takes an exclusive lock.** Cheap, and it catches a writer
-    this module cannot see: anything holding an open transaction fails this
-    before a byte moves;
-  * **the snapshot verifies.** It must open, carry the two decision tables, and
-    be reported before anything is replaced. A snapshot that turns out to be
-    empty is a worse outcome than the mistake being rolled back.
-
-The current state is snapshotted before it is replaced, so a restore is itself
-undoable -- restoring the wrong file is exactly the mistake this module exists
-to fix. That snapshot is taken by spawning `archive.pipeline.backup_state`
-rather than by reimplementing `VACUUM INTO` here: it is the verified
-implementation, and `photolib` importing `archive.pipeline` would point the
-dependency arrow the wrong way round.
+The current state is snapshotted first, so a restore can itself be undone.
 """
 
 from __future__ import annotations
@@ -50,9 +27,7 @@ from photolib.config import load
 from photolib.grid import DEFAULT_PORT
 from photolib.rebuild import REPO_ROOT
 
-# The same three the snapshot verifies on the way out, compared again on the way
-# back in. A snapshot that opens and has lost the decisions is the failure worth
-# catching in both directions.
+# The same three `backup_state` verifies when it writes one.
 VERIFIED_TABLES = ("triage_rule", "triage_override", "schema_version")
 
 SNAPSHOT_GLOB = "state-*.sqlite3"
@@ -121,7 +96,7 @@ def _refuse_if_locked(state_db: Path) -> None:
 def _safety_snapshot() -> str:
     """Snapshot the current state by spawning the step that owns snapshotting."""
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "archive.pipeline.backup_state"],
+        [sys.executable, "-m", "photolib.pipeline.backup_state"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -147,12 +122,8 @@ def restore(
 
     Raises `RestoreRefused` without having written anything if any guard fails.
 
-    `before` preserves what is about to be replaced and defaults to *not
-    running*, which looks backwards for a safety measure and is not: the only
-    snapshotter in the repository reads `config.toml` for itself, so a default
-    that ran it would make every test of this function snapshot the real
-    `state.sqlite3`. `main` passes `_safety_snapshot`, and `main` is the only
-    caller that operates on the configured database.
+    `before` snapshots what is about to be replaced. It defaults to not running because the
+    only snapshotter reads `config.toml`, so a test would snapshot the real database.
     """
     snapshot, state_db = Path(snapshot), Path(state_db)
     if not snapshot.is_file():
@@ -170,11 +141,8 @@ def restore(
         if before is not None:
             before()
 
-    # Fold the write-ahead log into the file and let SQLite remove it: a `-wal`
-    # left beside the replaced database describes the database that is no longer
-    # there, and replaying it onto the restored one is corruption rather than an
-    # error. The unlinks below cover the same sidecars surviving a crash, where
-    # there is no connection left to close and clear them.
+    # Fold the write-ahead log in first: a `-wal` left beside the replacement would be
+    # replayed onto it, which is corruption. The unlinks below cover a crashed writer's.
     if state_db.is_file():
         conn = sqlite3.connect(state_db, isolation_level=None)
         try:
@@ -182,9 +150,6 @@ def restore(
         finally:
             conn.close()
 
-    # Copied beside the target and renamed onto it, so a failure part way through
-    # a multi-megabyte copy leaves the live database untouched rather than half
-    # overwritten.
     incoming = state_db.with_name(state_db.name + ".incoming")
     shutil.copy2(snapshot, incoming)
     incoming.replace(state_db)
@@ -231,8 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             print("\nname one to restore it, or --list to see this again")
         return code
 
-    # A bare filename means "the one in the backup root", which is how the
-    # listing above and the grid's popup both spell them.
+    # A bare filename means the one in the backup root.
     snapshot = args.snapshot
     if not snapshot.is_absolute() and not snapshot.exists():
         snapshot = config.backup_root / snapshot.name
@@ -263,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"\nrestored at {stamp}")
     print("the grid still holds the tile set built from the state you just replaced.")
-    print("start it and press Apply to grid, or run `python -m archive.pipeline.group`.")
+    print("start it and press Apply to grid, or run `python -m photolib.pipeline.group`.")
     return 0
 
 
