@@ -21,6 +21,8 @@ read or to write.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
   `looks` measures. `stack_fixes` holds the owner's corrections, which always win.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
+- `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
+  databases, previews and model weights to the server and restore them.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
@@ -36,6 +38,8 @@ python -m photolib.grid --open          # the website, http://127.0.0.1:8770
 python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
 python -m photolib.stacks               # describe new photographs and regroup the stacks
+python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
+python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.restore_state --list # roll triage back to a snapshot
 python -m photolib.immich --dry-run     # what is owed to Immich
 ```

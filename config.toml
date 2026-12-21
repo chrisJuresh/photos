@@ -21,6 +21,14 @@ meta_root    = 'G:\vault\meta'
 thumb_root = 'E:\photolib\thumb'
 substrate_root = 'E:\photolib\substrate'
 
+# The photographs by day, as hardlinks into vault_root (`python -m photolib.days`).
+# Must be on vault_root's own volume and outside it.
+days_root = 'G:\Photos by day'
+
+# Where `python -m photolib.backup` copies everything: `host:/absolute/path` over
+# ssh, or a plain directory.
+backup_target = 'a3server:/mnt/bay6/photolib'
+
 # catalog is regenerable; state holds the triage decisions and is not.
 catalog_db = 'E:\photolib\catalog.sqlite3'
 state_db   = 'E:\photolib\state.sqlite3'
