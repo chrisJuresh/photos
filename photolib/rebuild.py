@@ -2,7 +2,7 @@
 
 An override lands in `state.sqlite3` at once, but a tile only leaves the grid when
 `photolib.pipeline.group` rebuilds `photo`. That is not work for a request, so `start()`
-runs the two steps on a thread as subprocesses and `status()` reports on them.
+runs the steps on a thread as subprocesses and `status()` reports on them.
 
 The snapshot goes first, so a rebuild that dies has still left a restore point.
 """
@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("snapshot", ("-m", "photolib.pipeline.backup_state")),
     ("tiles", ("-m", "photolib.pipeline.group")),
+    ("stacks", ("-m", "photolib.stacks")),
 )
 
 # Far more than either step prints; it only bounds this process's memory.
@@ -58,7 +59,7 @@ class Rebuild:
 
     Single-flight: `start()` refuses while a run is in flight.
 
-    `permitted` keeps this off a server started on other databases. Both steps read
+    `permitted` keeps this off a server started on other databases. The steps read
     `config.toml` themselves, so they would act on the real catalog.
 
     `after` runs once on success, before the state says `done`. The server uses it to drop

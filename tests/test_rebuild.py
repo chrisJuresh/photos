@@ -39,7 +39,7 @@ def recorder(calls):
     return run
 
 
-def test_a_run_executes_both_steps_in_order(recorder, calls):
+def test_a_run_executes_every_step_in_order(recorder, calls):
     job = Rebuild(permitted=lambda: True, run=recorder)
 
     status, _ = job.start()
@@ -233,7 +233,7 @@ def test_an_untouched_job_reports_idle():
 
     assert status["state"] == "idle"
     assert status["seconds"] == 0
-    assert [step["state"] for step in status["steps"]] == ["pending", "pending"]
+    assert [step["state"] for step in status["steps"]] == ["pending"] * len(STEPS)
     assert status["snapshot"] is None
 
 
