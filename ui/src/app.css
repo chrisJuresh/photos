@@ -171,6 +171,14 @@
   --glass-text-tally: var(--glass-text-tally-dark, #edeef2);
 
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
+
+  /* A print's cut edge catching the light, and the shadow it drops on the one below.
+     Only a few pixels of each print show, so on black the shadow stays tight: a wide one
+     covers the whole strip and hides the photograph. The edge does most of the work. */
+  --print-edge: 0 0 0 1px rgba(255, 255, 255, 0.5);
+  --print-shadow: 0 0 5px rgba(0, 0, 0, 0.5);
+  --print-dim: 0.05;
 }
 
 /* The other half of the toggle. Only what has to change changes: the surfaces,
@@ -219,6 +227,10 @@
   --glass-text: var(--glass-text-light, #1c1c1c);
   --glass-tint-tally: var(--glass-tint-tally-light, rgba(255, 255, 255, 0.82));
   --glass-text-tally: var(--glass-text-tally-light, #1c1c1c);
+
+  --print-edge: 0 0 0 1px rgba(255, 255, 255, 0.9);
+  --print-shadow: 0 1px 2px rgba(20, 20, 40, 0.28), 0 6px 16px rgba(20, 20, 40, 0.2);
+  --print-dim: 0.04;
 }
 
 * {
@@ -234,6 +246,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font: var(--fs-300) / var(--lh) var(--font);
+  overflow-x: hidden; /* a print sliding out at the edge is not something to scroll to */
   overflow-y: scroll; /* never let the scrollbar appearing change the width */
   -webkit-font-smoothing: antialiased;
 }
@@ -431,6 +444,189 @@ code,
   filter: blur(var(--glass-glare-blur, 1.1px));
 }
 
+/* ------------------------------------------------------------------- pills */
+
+/* A control on glass. States are washes of `--glass-ink` over the fill `/tune` sets. */
+.glass button.menu {
+  flex: none;
+  gap: 7px;
+  padding: 0 var(--s-3);
+  color: var(--glass-text);
+  background: var(--glass-ctl);
+  border-color: color-mix(in srgb, var(--glass-text) 14%, transparent);
+  border-radius: var(--r-pill);
+}
+
+.glass button.menu:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 10%, var(--glass-ctl));
+  border-color: color-mix(in srgb, var(--glass-text) 24%, transparent);
+}
+
+.glass button.menu:is(.open, .on),
+.glass button.menu:is(.open, .on):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
+  border-color: color-mix(in srgb, var(--glass-text) 36%, transparent);
+}
+
+.glass button.menu.go,
+.glass button.menu.go:hover:not(:disabled) {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.glass button.menu.round {
+  width: var(--ctl);
+  padding: 0;
+  font-size: 14px;
+}
+
+.glass .arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ------------------------------------------------------------------- menus */
+
+/* A pane of small text needs more ground under it than a bar of five words: the same
+   glass, frosted deeper. Rows inside are rounded concentrically with it. */
+.popover {
+  --glass-radius: var(--r-4);
+  --glass-line: color-mix(in srgb, var(--glass-ink) 12%, transparent);
+  color: var(--glass-text);
+  background-color: var(--glass-tint-sheet);
+  backdrop-filter: var(--glass-pre, ) blur(var(--glass-blur-sheet))
+    saturate(var(--glass-saturate, 130%)) brightness(var(--glass-bright-sheet))
+    var(--glass-post, );
+  outline: none;
+}
+
+.popover button {
+  color: var(--glass-text);
+}
+
+.popover .item {
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  font-weight: 400;
+  text-align: left;
+  background: none;
+}
+
+.popover .item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 9%, transparent);
+}
+
+.popover :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.popover .item .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+
+.popover .item .n {
+  font-size: var(--fs-200);
+  color: color-mix(in srgb, var(--glass-text) 52%, transparent);
+}
+
+.popover .item.on {
+  font-weight: 550;
+}
+
+/* The two marks: a box for "these as well", a bare tick for "this one". */
+.popover .box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1.5px solid color-mix(in srgb, var(--glass-text) 38%, transparent);
+  transition:
+    background 120ms var(--ease),
+    border-color 120ms var(--ease);
+}
+
+.popover .on .box {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.popover .on .box::after,
+.popover .on .tickmark::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid var(--accent-ink);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.popover .tickmark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+}
+
+.popover .on .tickmark::after {
+  width: 5px;
+  height: 10px;
+  border-color: var(--accent);
+}
+
+.popover .quiet {
+  font-size: var(--fs-200);
+  color: color-mix(in srgb, var(--glass-text) 60%, transparent);
+}
+
+.badge {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.link {
+  flex: none;
+  min-height: var(--ctl-sm);
+  padding: 0 var(--s-2);
+  border: 0;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-200);
+  background: none;
+}
+
+.link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 10%, transparent);
+}
+
 /* ------------------------------------------------------------------- shell */
 
 .shell {
@@ -470,12 +666,16 @@ code,
 
 /* ------------------------------------------------------------------- tiles */
 
-#canvas {
+.canvas {
   position: relative;
   display: block;
 }
 
-#sentinel {
+.canvas[hidden] {
+  display: none;
+}
+
+.sentinel {
   position: absolute;
   left: 0;
   width: 100%;
@@ -487,25 +687,21 @@ code,
    layout. The box is sized from the stored width/height before any image is
    requested, so an image arriving later cannot shift anything.
 
-   A tile that stands for a stack is taller than its photograph by the deck's
-   strip, which rises into the row gap above it; `.tile-photo` is the photograph
-   and is anchored to the bottom, so a stacked tile and an unstacked one in the
-   same row put their pictures in exactly the same place. (Not `.frame`: a frame
-   is a member of a stack, and the overlay's own class already means that.) */
+   The tile is exactly its photograph's box. A stack's prints hang outside it, in the
+   gap `SPACING` opened for them, so paint is not contained. */
 .tile {
   position: absolute;
   top: 0;
   left: 0;
-  overflow: hidden;
   cursor: pointer;
-  contain: strict;
+  contain: layout size style;
+  /* Lowered again only once the prints are back behind the cover. */
+  transition: z-index 0s 320ms;
 }
 
 .tile-photo {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   overflow: hidden;
   border-radius: 3px;
   background-color: var(--tile-empty);
@@ -518,35 +714,140 @@ code,
   height: 100%;
   object-fit: cover; /* a fallback aspect crops, it never shifts */
   display: block;
+}
+
+.tile-photo img {
   opacity: 0;
   transition: opacity 140ms var(--ease);
 }
 
-.tile.loaded img {
+.tile.loaded .tile-photo img {
   opacity: 1;
 }
 
-/* The deck: card edges rising above the photograph, like a deck seen from
-   slightly above. Its height is written once per element by `sheet.js`, from
-   the `DECK_H` that `layout.js` owns along with the rest of the deck's
-   geometry; the cards are nested boxes reaching down to the
-   photograph's top edge, painted back to front, so each shows one sliver. */
-.deck {
+/* ------------------------------------------------------------------ stacks */
+
+/* The other photographs of a stack, as prints lying under the cover. `--rest` and
+   `--open` are whole transforms worked out by `layout.js`'s `prints`; the only things
+   that ever change here are transform and opacity. A print starts tucked under the
+   cover and slides out when its picture arrives, so there is never a blank card. */
+.print {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  opacity: 0;
+  transform: scale(0.98);
+  box-shadow: var(--print-edge), var(--print-shadow);
+  transition:
+    transform 420ms var(--spring),
+    opacity 200ms var(--ease);
+}
+
+.print[hidden] {
+  display: none;
+}
+
+.print.in {
+  opacity: 1;
+  transform: var(--rest);
+}
+
+/* Depth: the further down the pile, the less light reaches it. */
+.print::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: var(--print-dim);
+}
+
+.tile.stacked .tile-photo {
+  box-shadow: var(--print-edge), var(--print-shadow);
+}
+
+.tile.stacked:hover {
+  z-index: 2;
+  transition-delay: 0s;
+}
+
+.tile.stacked:hover .print.in {
+  transform: var(--open);
+}
+
+.tally-chip {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-100);
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: rgba(12, 12, 16, 0.52);
   pointer-events: none;
 }
 
-.card {
+.tally-chip:empty {
+  display: none;
+}
+
+/* The photograph a day was opened from. */
+.tile.found {
+  z-index: 3;
+}
+
+.tile.found::after {
+  content: "";
   position: absolute;
-  bottom: 0;
-  box-sizing: border-box;
-  border: 1px solid var(--line-strong);
-  border-bottom: 0;
-  border-radius: 3px 3px 0 0;
-  background-color: var(--tile-empty);
+  inset: -5px;
+  border-radius: 8px;
+  border: 3px solid var(--accent);
+  pointer-events: none;
+  animation: found 2200ms var(--ease) both;
+}
+
+@keyframes found {
+  0% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+  14%,
+  70% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .print {
+    transition: opacity 200ms var(--ease);
+  }
+
+  .tile.stacked:hover .print.in {
+    transform: var(--rest);
+  }
+
+  .tile.found::after {
+    animation-name: found-still;
+  }
+
+  @keyframes found-still {
+    0%,
+    80% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
 }
 
 /* Only 102,605 of the 686,351 kept files have a tile. The other 85% are these,
@@ -652,18 +953,18 @@ code,
   pointer-events: none;
 }
 
-#canvas.selecting .tick {
+.canvas.selecting .tick {
   display: block;
 }
 
 /* Selected: the accent, and a check drawn as two borders rather than a glyph, so
    it is the same shape at any tile size and costs no font. */
-#canvas.selecting .tile[data-selected="on"] .tick {
+.canvas.selecting .tile[data-selected="on"] .tick {
   background: var(--accent);
   border-color: var(--accent);
 }
 
-#canvas.selecting .tile[data-selected="on"] .tick::after {
+.canvas.selecting .tile[data-selected="on"] .tick::after {
   content: "";
   position: absolute;
   left: 5px;
@@ -677,14 +978,14 @@ code,
 
 /* The tile itself says so too. A tickbox 18px across is not legible across a
    sheet of two hundred tiles, and the selected set is the thing being read. */
-#canvas.selecting .tile[data-selected="on"] {
+.canvas.selecting .tile[data-selected="on"] {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
 
 /* A drag across tiles is a gesture, not a text selection, and the browser will
    happily read it as one across the paths a triage tile carries. */
-#canvas.selecting {
+.canvas.selecting {
   user-select: none;
 }
 

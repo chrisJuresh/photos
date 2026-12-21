@@ -3,7 +3,7 @@
   // resembles if there is one, with its neighbours in a strip below. The keys are
   // Review's: this only draws.
   import { bytes } from "../lib/api.js";
-  import { dayLabel, hintOf, preview, tile } from "./api.js";
+  import { dayOf, heading, hintOf, preview, tile } from "./api.js";
 
   let { members, index, kept, best, groupSize, ongo, onflip, onbest, onclose } = $props();
 
@@ -20,7 +20,7 @@
 <div class="viewer" role="dialog" aria-label={shot.files[0]}>
   <header>
     <div>
-      <strong>{shot.sure ? dayLabel(shot.t.slice(0, 10)) : "No reliable date"}</strong>
+      <strong>{heading(dayOf(shot))}</strong>
       <span class="dim">
         {shot.sure ? shot.t.slice(11, 16) + " · " : ""}{shot.files.join(" + ")} · {bytes(shot.bytes)}
       </span>
@@ -44,7 +44,7 @@
       <figure>
         <img src="/d/{shot.twin.s}.webp" alt="" draggable="false" />
         <figcaption>
-          Already in your library{shot.twin.t ? `, ${dayLabel(shot.twin.t.slice(0, 10))}` : ""}
+          Already in your library{shot.twin.t ? `, ${heading(shot.twin.t.slice(0, 10))}` : ""}
         </figcaption>
       </figure>
     {/if}

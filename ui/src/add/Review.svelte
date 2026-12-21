@@ -4,7 +4,8 @@
   import { onMount, tick } from "svelte";
   import { bytes, count } from "../lib/api.js";
   import { refract } from "../lib/glass.js";
-  import { dayLabel, imports, many } from "./api.js";
+  import ContextMenu from "../lib/ContextMenu.svelte";
+import { heading, imports, things } from "./api.js";
   import Ask from "./Ask.svelte";
   import { bestOf, groupsOf, inView, lay, move, VIEWS } from "./review.js";
   import Shot from "./Shot.svelte";
@@ -27,6 +28,7 @@
   let large = $state(false);
   let asking = $state(""); // "add", "cancel" or "keys"
   let undos = $state.raw([]);
+  let menu = $state.raw(null); // `{x, y, shot}` under a right click
 
   let width = $state(0);
   let scroll = $state(0);
@@ -52,7 +54,7 @@
     }
     return sum;
   });
-  const what = $derived(totals.videos ? "item" : "photo");
+  const keeping = $derived(things(totals.keeping - totals.videos, totals.videos));
   const tallies = $derived(
     Object.keys(VIEWS).map((key) => [key, inView(key, shots, kept).length]),
   );
@@ -119,6 +121,20 @@
     decide(groups.get(g).map((shot) => [shot, shot === winner]));
   }
 
+  function actionsOn(shot) {
+    const one = [
+      { label: "Open", run: () => (large = true) },
+      { label: kept[shot.s] ? "Discard" : "Keep", run: () => decide([[shot, !kept[shot.s]]]) },
+    ];
+    if (groups.get(shot.g).length < 2) return one;
+    return [
+      ...one,
+      { label: "Keep only the best alike", run: () => onlyBest(shot.g) },
+      { label: "Keep all alike", run: () => all(shot.g, true) },
+      { label: "Discard all alike", run: () => all(shot.g, false) },
+    ];
+  }
+
   async function go(index) {
     cursor = Math.min(Math.max(index, 0), members.length - 1);
     moved = true;
@@ -133,7 +149,7 @@
   }
 
   function press(event) {
-    if (asking || !members.length || event.altKey || event.metaKey) return;
+    if (asking || menu || !members.length || event.altKey || event.metaKey) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const shot = members[cursor];
     if (event.ctrlKey) {
@@ -162,6 +178,11 @@
     event.preventDefault();
   }
 
+  function countOf(indices) {
+    const videos = indices.filter((index) => members[index].k === "video").length;
+    return things(indices.length - videos, videos);
+  }
+
   function firstOnScreen() {
     const row = plan.rows.find((line) => line.tiles?.some((t) => t.index !== undefined) && line.top >= scrollY);
     return row?.tiles.find((t) => t.index !== undefined).index ?? 0;
@@ -179,7 +200,7 @@
 <TopBar wide bind:height={head}>
   {#each tallies as [key, size] (key)}
     {#if size || key === "all" || key === view}
-      <button class="pill" class:on={view === key} onclick={() => show(key)}>
+      <button class="menu" class:on={view === key} onclick={() => show(key)}>
         {VIEWS[key].label} <span class="size">{count(size)}</span>
       </button>
     {/if}
@@ -222,14 +243,19 @@
                   large = true;
                 }}
                 onflip={() => decide([[shot, !kept[shot.s]]])}
+                onmenu={(event) => {
+                  event.preventDefault();
+                  cursor = box.index;
+                  menu = { x: event.clientX, y: event.clientY, shot };
+                }}
               />
             {/if}
           {/each}
         </div>
       {:else}
         <h2 style:top="{row.top}px">
-          {dayLabel(row.day)}
-          <span>{many(row.indices.length, what)}</span>
+          {heading(row.day)}
+          <span>{countOf(row.indices)}</span>
         </h2>
       {/if}
     {/each}
@@ -243,20 +269,24 @@
 
 <div class="tray">
   {#if failed || error}<p class="error" role="alert">{failed || error}</p>{/if}
-  <div class="glass bar" use:refract>
+  <div class="glass popover bar" use:refract>
     <p class="tally" aria-live="polite">
       Keeping <strong>{count(totals.keeping)}</strong>
       <span class="dot">·</span>
       Discarding <strong class:some={totals.discarding}>{count(totals.discarding)}</strong>
     </p>
-    <button class="pill" onclick={undo} disabled={!undos.length}>Undo</button>
-    <button class="pill" onclick={() => (asking = "keys")}>Keys</button>
-    <button class="pill" onclick={() => (asking = "cancel")}>Cancel import</button>
-    <button class="go" onclick={() => (asking = "add")} disabled={!loaded}>
-      {totals.keeping ? `Add ${many(totals.keeping, what)}` : "Finish"}
+    <button class="menu" onclick={undo} disabled={!undos.length}>Undo</button>
+    <button class="menu" onclick={() => (asking = "keys")}>Keys</button>
+    <button class="menu" onclick={() => (asking = "cancel")}>Cancel import</button>
+    <button class="menu go" onclick={() => (asking = "add")} disabled={!loaded}>
+      {keeping ? `Add ${keeping}` : "Finish"}
     </button>
   </div>
 </div>
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu.shot)} onclose={() => (menu = null)} />
+{/if}
 
 {#if large && members[cursor]}
   <Viewer
@@ -274,8 +304,8 @@
 
 {#if asking === "add"}
   <Ask
-    title={totals.keeping ? `Add ${many(totals.keeping, what)}?` : "Finish without adding any?"}
-    yes={totals.keeping ? "Add to library" : "Finish"}
+    title={keeping ? `Add ${keeping}?` : "Finish without adding any?"}
+    yes={keeping ? "Add to library" : "Finish"}
     onno={() => (asking = "")}
     onyes={async () => {
       asking = "";
@@ -284,9 +314,9 @@
     }}
   >
     <p>
-      {#if totals.keeping}{bytes(totals.bytes)} will be copied into the library.{/if}
+      {#if keeping}{bytes(totals.bytes)} will be copied into the library.{/if}
       {#if totals.discarding}
-        {many(totals.discarding, "discarded " + what)} will be remembered as turned down.
+        The {count(totals.discarding)} discarded will be remembered as turned down.
       {/if}
       Nothing in <span class="mono">{batch.source}</span> is changed.
     </p>
@@ -442,9 +472,6 @@
     gap: var(--s-2);
     padding: 10px 10px 10px 22px;
     white-space: nowrap;
-    --glass-tint: var(--glass-tint-tally);
-    --glass-blur: 14px;
-    --glass-text: var(--glass-text-tally);
   }
 
   .tally {
@@ -461,23 +488,10 @@
     opacity: 0.5;
   }
 
-  .bar .pill {
-    font-size: var(--fs-300);
-    color: var(--glass-text);
-    background: var(--glass-ctl);
-    border-color: color-mix(in srgb, var(--glass-text) 14%, transparent);
-    border-radius: var(--r-pill);
-  }
-
-  .go,
-  .go:hover:not(:disabled) {
+  .bar .go {
     min-height: 38px;
     padding: 0 var(--s-5);
     font-size: var(--fs-400);
-    color: var(--accent-ink);
-    background: var(--accent);
-    border: 0;
-    border-radius: var(--r-pill);
   }
 
   .error {

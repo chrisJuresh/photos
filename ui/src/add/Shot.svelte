@@ -3,7 +3,7 @@
   import { thumbHashToDataURL } from "../lib/thumbhash.js";
   import { hintOf, tile } from "./api.js";
 
-  let { shot, box, kept, best, focused, onopen, onflip } = $props();
+  let { shot, box, kept, best, focused, onopen, onflip, onmenu } = $props();
   const chips = $derived(
     [
       best && "Best",
@@ -18,6 +18,8 @@
   class="shot"
   class:out={!kept}
   class:focused
+  role="presentation"
+  oncontextmenu={onmenu}
   data-shot={shot.s}
   style:left="{box.x}px"
   style:top="{box.y}px"

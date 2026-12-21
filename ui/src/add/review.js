@@ -4,6 +4,8 @@
 // The photographs run in time order in justified rows, as in the grid. Look-alike shots
 // are pulled together and share a panel with their buttons in a strip above them.
 
+import { dayOf } from "./api.js";
+
 export const TARGET = 236; // the height a row aims for
 const TALLEST = 300;
 const GAP = 6; // between photographs
@@ -30,8 +32,6 @@ export function units(shots) {
     items: [...unit.items, ...twins.slice(0, 1).map((twin) => ({ twin, w: twin.w, h: twin.h }))],
   }));
 }
-
-export const dayOf = (shot) => (shot.t && shot.sure ? shot.t.slice(0, 10) : "");
 
 /** `{rows, height}`: day headings and rows of photographs, `width` pixels wide. */
 export function lay(shots, width) {

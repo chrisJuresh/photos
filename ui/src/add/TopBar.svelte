@@ -9,15 +9,15 @@
 
 <div class="topbar" class:wide>
   <div class="glass bar" use:refract bind:clientHeight={height}>
-    <a class="pill" href="/">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
+    <button class="menu" onclick={() => location.assign("/")}>
+      <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
       Library
-    </a>
+    </button>
     <div class="middle">
       {#if children}{@render children()}{:else}<h1>Add photos</h1>{/if}
     </div>
     <button
-      class="pill round"
+      class="menu round"
       onclick={() => (theme = set(theme === "dark" ? "light" : "dark"))}
       title={theme === "dark" ? "White background" : "Black background"}
       aria-label={theme === "dark" ? "White background" : "Black background"}
@@ -61,48 +61,5 @@
   h1 {
     margin: 0;
     font-size: var(--fs-400);
-  }
-
-  .bar :global(.pill) {
-    display: inline-flex;
-    align-items: center;
-    flex: none;
-    gap: 6px;
-    min-height: var(--ctl);
-    padding: 0 var(--s-3);
-    font: 500 var(--fs-300) / 1 var(--font);
-    color: var(--glass-text);
-    text-decoration: none;
-    white-space: nowrap;
-    background: var(--glass-ctl);
-    border: 1px solid color-mix(in srgb, var(--glass-text) 14%, transparent);
-    border-radius: var(--r-pill);
-  }
-
-  .bar :global(.pill:hover:not(:disabled)) {
-    background: color-mix(in srgb, var(--glass-ink) 10%, var(--glass-ctl));
-    border-color: color-mix(in srgb, var(--glass-text) 24%, transparent);
-  }
-
-  .bar :global(.pill.on),
-  .bar :global(.pill.on:hover) {
-    background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
-    border-color: color-mix(in srgb, var(--glass-text) 36%, transparent);
-  }
-
-  .round {
-    width: var(--ctl);
-    justify-content: center;
-    padding: 0;
-  }
-
-  svg {
-    width: 14px;
-    height: 14px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
 </style>

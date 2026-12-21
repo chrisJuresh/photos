@@ -1,15 +1,11 @@
 <script>
   import { bytes, count } from "../lib/api.js";
-  import { many } from "./api.js";
+  import { many, things } from "./api.js";
 
   let { batch, onread } = $props();
 
   const sum = $derived(batch.summary);
-  const added = $derived(
-    [sum.photos && many(sum.photos, "photo"), sum.videos && many(sum.videos, "video")]
-      .filter(Boolean)
-      .join(" and "),
-  );
+  const added = $derived(things(sum.photos, sum.videos));
   const others = $derived(Object.values(sum.other).reduce((total, n) => total + n, 0));
   const kinds = $derived(Object.keys(sum.other).slice(0, 6).join(" "));
 </script>

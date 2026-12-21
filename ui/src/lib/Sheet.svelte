@@ -3,7 +3,7 @@
   // nothing inside it: every tile is created, recycled and positioned by the
   // imperative core, which is the code step 6 measured. `key` changing is the
   // signal to start over on a new predicate.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { createSheet } from "./sheet.js";
   import { thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
@@ -14,6 +14,10 @@
     fetchPage,
     total = null,
     triage = false,
+    // How stacks are drawn, one of `SPACING`'s names; "plain" draws none.
+    look = "plain",
+    // Whether this sheet has the window. An inactive one is hidden and keeps its place.
+    active = true,
     // The saved rule set's `dir_under` excludes, lowercased. The folder chip is
     // drawn from them and not from its own state, so a folder excluded from
     // screen 6's table reddens the tiles in it too.
@@ -26,6 +30,8 @@
     selecting = false,
     selectedKeys = [],
     onActivate = () => {},
+    // A right-click on a tile: `(item, tile, index, x, y)`.
+    onMenu = null,
     onOverride = async () => null,
     onExcludeFolder = () => {},
     onState = () => {},
@@ -131,6 +137,13 @@
       thumbHash: thumbHashToDataURL,
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,
+      look: untrack(() => look),
+      menu: onMenu
+        ? (item, event, tile, at) => {
+            event.preventDefault();
+            onMenu(item, tile, at, event.clientX, event.clientY);
+          }
+        : null,
       onState: (state) => onState(state),
       sweepStart: (item, at) => onSweepStart(item, at),
       sweepMove: (swept) => onSweepMove(swept),
@@ -143,21 +156,8 @@
           return;
         }
         if (!event.target.closest(".chip")) {
-          // The element too, and only for its rect: a stack's overlay emanates
-          // from the tile that was clicked, and this is the one moment anything
-          // outside the sheet can know where that tile is. Still an element and
-          // not a rect, so the measuring stays at the point of use and this
-          // stays a pass-through — the sheet does not gain a geometry API. The
-          // box wanted is the photograph's and not the element's, since a
-          // stacked tile is taller than its picture, and `sheet.js` exports
-          // `photoRect` to say which is which.
-          //
-          // The index too, because the overlay walks from it: "the next tile in
-          // the current sort" is the next entry in the sheet's own page order.
-          //
-          // And whether Shift was down — as the one bit it is, rather than as
-          // the event, which would put a DOM object above a component whose
-          // whole arrangement is that the DOM stays underneath it.
+          // The element too, for the rect the overlay flies out of, and the index it
+          // walks on from.
           onActivate(item, tile, at, event.shiftKey);
           return;
         }
@@ -168,6 +168,7 @@
     });
     started = key;
     instance.setSweeping(selecting);
+    instance.setActive(active);
     return () => instance?.destroy();
   });
 
@@ -184,40 +185,58 @@
     instance?.setSweeping(selecting);
   });
 
-  // Read both props first so the effect subscribes to them before any early
-  // return. One effect rather than two, because the order matters: `reset` drops
-  // the total along with the rows it sized, so re-applying it has to come after,
-  // and two effects would leave that to declaration order.
-  //
-  // `total` is null in grid mode, which takes it from the page envelope instead.
+  // Waking before anything else, so a predicate that changed while this sheet was
+  // hidden resets it now and not under the sheet that had the window. `reset` drops the
+  // total along with the rows it sized, so the total is applied last. In grid mode
+  // there is none to apply: the page envelope carries it.
   $effect(() => {
     const next = key;
     const size = total;
+    const awake = active;
+    const drawn = look;
     if (!instance) return;
+    instance.setActive(awake);
+    if (!awake) return;
+    instance.setLook(drawn);
     if (next !== started) {
       started = next;
       instance.reset();
     }
-    instance.setTotal(size);
+    if (size !== null) instance.setTotal(size);
   });
 
-  // What the overlay needs from the sheet, and the only two things anything
-  // outside it may ask of a tile by index. Exported off the instance rather
-  // than handed up as callbacks, because both are questions asked at a moment —
-  // an arrow press, a close — and neither is state.
-  //
-  // `walkTo` scrolls the sheet to a tile and mounts it, so the overlay can walk
-  // the view; `focusTile` puts the keyboard back on whichever tile the walk
-  // ended on.
+  // What App asks of a sheet by index: all questions put at a moment, none of them state.
 
   /** @param {number} at */
   export function walkTo(at) {
     return instance?.walkTo(at);
   }
 
+  /** The view again as the server now answers it, without moving. */
+  export function refresh() {
+    return instance?.refresh();
+  }
+
+  /** One item, and its element if it is on screen.
+   * @param {number} at */
+  export function tileAt(at) {
+    return instance?.at(at);
+  }
+
   /** @param {number} at */
   export function focusTile(at) {
     instance?.focus(at);
+  }
+
+  /** Which tile draws a photograph, reading pages until it turns up; -1 if none does.
+   * @param {number} id */
+  export async function indexOf(id) {
+    return (await instance?.indexOf(id)) ?? -1;
+  }
+
+  /** @param {number} at */
+  export function flash(at) {
+    instance?.flash(at);
   }
 
   /** The tiles from `a` to `b` inclusive, in sheet order — shift-click's range.
@@ -260,6 +279,6 @@
   });
 </script>
 
-<main id="canvas" class:selecting bind:this={canvas}>
-  <div id="sentinel" bind:this={sentinel}></div>
+<main class="canvas" class:selecting hidden={!active} bind:this={canvas}>
+  <div class="sentinel" bind:this={sentinel}></div>
 </main>

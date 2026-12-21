@@ -1,4 +1,7 @@
-// The import endpoints. A refusal arrives as a sentence for the owner, and is thrown as one.
+// The import endpoints, and the words the pages share. A refusal arrives as a sentence for
+// the owner, and is thrown as one.
+import { count } from "../lib/api.js";
+import { dayLabel } from "../lib/day.js";
 
 async function call(path, payload) {
   let response;
@@ -45,12 +48,9 @@ const HINTS = {
 };
 export const hintOf = (shot) => HINTS[shot.hint];
 
-export function dayLabel(day) {
-  if (!day) return "No reliable date";
-  return new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
-    weekday: "long", day: "numeric", month: "long", year: "numeric",
-  });
-}
+/** The heading a shot is under: a day, or that nobody knows. */
+export const dayOf = (shot) => (shot.t && shot.sure ? shot.t.slice(0, 10) : "");
+export const heading = (day) => (day ? dayLabel(day) : "No reliable date");
 
 export function timeLeft(seconds) {
   if (seconds === null || seconds === undefined) return "";
@@ -60,4 +60,8 @@ export function timeLeft(seconds) {
   return `about ${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
 }
 
-export const many = (n, one, more = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+export const many = (n, one, more = one + "s") => `${count(n)} ${n === 1 ? one : more}`;
+
+/** `12 photos and 1 video`, or nothing at all. */
+export const things = (photos, videos) =>
+  [photos && many(photos, "photo"), videos && many(videos, "video")].filter(Boolean).join(" and ");

@@ -15,9 +15,9 @@ from client_js import call, needs_node
 SELECT = "ui/src/lib/select.js"
 
 
-def query(on=True, sort="newest", filters=None, strictness=None, linkage=None):
+def query(on=True, sort="newest", filters=None, level=None, look="pile"):
     return {
-        "stacking": {"on": on, "strictness": strictness, "linkage": linkage},
+        "stacking": {"on": on, "look": look, "level": level},
         "sort": sort,
         "filters": filters or {},
     }
@@ -35,8 +35,13 @@ def test_a_tile_carries_the_whole_stack():
     """`m` is the page's own answer to what a stack holds, so a cover selects
     every member. The key is the stack's name and not the cover's id: the cover is
     resolved per query, so a pick keyed on one could not survive a filter."""
-    item = {"id": 1240, "s": "cc", "k": "aa", "m": [{"id": 1240}, {"id": 1241}, {"id": 1242}]}
-    assert call(SELECT, "stackOf", item) == {"key": "aa", "ids": [1240, 1241, 1242]}
+    frames = [{"id": 1240, "s": "cc"}, {"id": 1241, "s": "aa"}, {"id": 1242, "s": "dd"}]
+    item = {"id": 1240, "s": "cc", "k": "aa", "m": frames}
+    assert call(SELECT, "stackOf", item) == {
+        "key": "aa",
+        "ids": [1240, 1241, 1242],
+        "shas": ["cc", "aa", "dd"],
+    }
 
 
 @needs_node
@@ -46,6 +51,7 @@ def test_a_tile_with_no_members_stands_for_itself():
     assert call(SELECT, "stackOf", {"id": 77, "s": "bb", "k": "bb"}) == {
         "key": "bb",
         "ids": [77],
+        "shas": ["bb"],
     }
 
 
@@ -56,7 +62,11 @@ def test_a_tile_with_no_name_is_named_by_its_own_hash():
     share a handle. One rule for both settings of a switch the page does not
     mention, exactly as `m` is read."""
     assert call(SELECT, "nameOf", {"id": 77, "s": "bb"}) == "bb"
-    assert call(SELECT, "stackOf", {"id": 77, "s": "bb"}) == {"key": "bb", "ids": [77]}
+    assert call(SELECT, "stackOf", {"id": 77, "s": "bb"}) == {
+        "key": "bb",
+        "ids": [77],
+        "shas": ["bb"],
+    }
     assert call(SELECT, "nameOf", {"id": 77, "s": "bb", "k": "aa"}) == "aa"
 
 
@@ -149,17 +159,18 @@ def test_a_widened_view_gives_a_stack_its_frames_back():
 
 
 @needs_node
-def test_the_grouping_is_the_mode_and_the_knobs_and_nothing_else():
+def test_the_grouping_is_the_switch_and_the_level_and_nothing_else():
     """What empties a selection. A filter or a sort changes the view and the marks
-    still name stacks the grid still groups; the toggle and the two knobs change
-    the grouping, and then they do not."""
+    still name stacks the grid still groups; the switch and the level change the
+    grouping, and then they do not."""
     assert call(SELECT, "grouping", query()["stacking"]) == "on"
     assert call(SELECT, "grouping", query(on=False)["stacking"]) == "off"
     assert (
-        call(SELECT, "grouping", query(strictness=40, linkage="complete")["stacking"])
-        == "on strictness=40 linkage=complete"
+        call(SELECT, "grouping", query(level="loose")["stacking"])
+        == "on level=loose"
     )
-    # The sort and the filters are not in it, which is the whole point.
+    # Neither how the stacks are drawn nor the view is in it.
+    assert call(SELECT, "grouping", query(look="fan")["stacking"]) == "on"
     assert call(SELECT, "grouping", query(sort="oldest", filters={"camera": ["X100V"]})[
         "stacking"
     ]) == call(SELECT, "grouping", query()["stacking"])
@@ -244,21 +255,18 @@ def test_the_share_string_is_the_conditions_then_the_groups():
 def test_the_conditions_say_when_stacking_is_off():
     """A set of runs reported with stacking off is not a finding about grouping at
     all, so the line has to say which mode was on screen. Nothing about the setting
-    with it: there is no grouping for a strictness to have decided."""
-    assert call(SELECT, "conditions", query(on=False, strictness=40, linkage="complete")) == (
+    with it: there is no grouping for a level to have decided."""
+    assert call(SELECT, "conditions", query(on=False, level="loose")) == (
         "stack=off sort=newest filters=none"
     )
 
 
 @needs_node
 def test_the_conditions_say_which_assignment_was_on_screen():
-    """The knobs choose which stored assignment the grid reads, so a report of what
-    the grid grouped has to say which one it was reading -- two settings group the
-    same frames differently, and a set of groups from one is not evidence about the
-    other. A reader who moved no knob was looking at the default, and the line says
-    only `on`, because the number the default stands for is the server's."""
-    assert call(SELECT, "conditions", query(strictness=40, linkage="complete")) == (
-        "stack=on strictness=40 linkage=complete sort=newest filters=none"
+    """Two levels group the same frames differently, so the report names the one it was
+    made at. Untouched, it says only `on`: which level that is, is the server's."""
+    assert call(SELECT, "conditions", query(level="loose")) == (
+        "stack=on level=loose sort=newest filters=none"
     )
     assert call(SELECT, "conditions", query()) == "stack=on sort=newest filters=none"
 

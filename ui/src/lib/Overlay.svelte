@@ -1,47 +1,35 @@
 <script>
-  // An opened tile: its frames over a blurred grid, each one a click away from
-  // Explorer. So revealing a photograph in the grid takes two presses — the
-  // tile, then the frame — whether the tile stood for fifty captures or one.
+  // An opened tile: its frames over the blurred grid, floating above the sheet and never
+  // touching it, so closing lands exactly where the reader was.
   //
-  // The reader walks the view from in here rather than closing to move on:
-  // a puck at each edge and the arrow keys ask to step to the adjacent tile,
-  // whatever its stack size. Asking is all they do — `onstep(delta, held)`, the
-  // second of which is only true of a key being held down. App owns the walk:
-  // which tile that is, whether there is one, and how fast a held key may go.
-  // This is handed a fresh set of frames and a fresh rect, and redraws.
-  //
-  // This floats above the sheet and never touches it. The sheet's rows are
-  // immutable once packed, and the whole of "opening a tile costs you your
-  // place" would be re-packing them to make room — so nothing here is in the
-  // sheet's flow, nothing here changes its width, and closing it puts the
-  // reader back on the row they were reading.
-  //
-  // Frames are drawn from `/d/` — the 1536px substrate — and not from the 384px
-  // thumbnail the tile behind it uses. The cover rule picks the sharpest frame
-  // of the middle exposure third, and the whole reason to open a stack is to
-  // disagree with it; a thumbnail cannot show you what you would be disagreeing
-  // about.
-  //
-  // The cover is the frame the tile had been drawing, and it is the one that
-  // moves: it flies out of the tile's own rect into its place among the frames,
-  // and back into it on the way out. Everything else arrives where it belongs
-  // and leaves from there. It is the first frame of its stack about a quarter
-  // of the time, so a stack that fans out into a sheet of frames would
-  // otherwise leave the reader with no idea where the picture they clicked
-  // went — and forty frames all flying out of one rect is no answer to that,
-  // because none of them is then the one that came from the tile. A tile that
-  // stood for one photograph is its own cover, so the movement is the same
-  // gesture there rather than a case of its own.
+  // Frames are drawn from `/d/`, the 1536px tier. The cover and the prints that showed
+  // behind it fly out of the tile into their places, and back on the way out; the rest
+  // arrive where they belong. The arrows ask to step to the next tile and App decides.
   import { onMount } from "svelte";
+  import { count } from "./api.js";
+  import { dayLabel } from "./day.js";
+  import { takenOut } from "./fixes.js";
   import { refract } from "./glass.js";
   import { GAP, aspect } from "./layout.js";
 
   let {
     frames = [],
-    // Which of them the tile was drawing, by id. Every frame carries one, and a
-    // tile's own id is its cover's — see `_assigned` in `photolib/grid.py`.
+    // Which of them the tile was drawing, by id, and the rect it was drawn in.
     cover = null,
     origin = null,
+    // Where the prints behind it lay, by frame id — `printRects` in sheet.js.
+    prints = new Map(),
+    // Asks for the day a photograph was taken: `{day, count}` or null.
+    caption = async () => null,
+    // Go to that day, or null where there is nowhere to go.
+    onsameday = null,
+    // The stack's name, or null where photographs are not being stacked.
+    name = null,
+    // Corrects the stack: `cover` or `remove` with a frame, or `reset`.
+    onfix = () => {},
+    fixing = false,
+    // The same stack redrawn after a correction, so nothing flies in again.
+    still = false,
     back = false,
     forward = false,
     onstep = () => {},
@@ -49,17 +37,20 @@
     onclose = () => {},
   } = $props();
 
-  // What the frames keep from the top and bottom of the window. The pane covers
-  // the header rather than clearing it, so there is no horizontal edge here that
-  // is different from the vertical one — except for what the arrows need.
-  const PAD = 40;
+  // The pane's own box, not the window's, which counts a scrollbar. Seeded rather than
+  // started at zero: the binding reports after the first render, and a first render at
+  // zero would leave the flight no box to land in.
+  let width = $state(document.documentElement.clientWidth);
+  let height = $state(document.documentElement.clientHeight);
 
-  // ...which is this: the lane down each side the pucks sit in. Wider than the
-  // pad, because a photograph must never be under an arrow — the arrows are the
-  // furniture and the photograph is the thing. The puck is centred in it, so the
-  // margin either side of a 44px puck is what is left of 72.
-  const SIDE = 72;
+  // What the frames keep clear of: the actions along the bottom and, where there is
+  // width for it, a lane down each side for the arrows. On a narrow window the arrows
+  // drop to the ends of the bottom row instead.
+  const TOP = 28;
+  const BOTTOM = 84;
   const PUCK = 44;
+  const narrow = $derived(width < 640);
+  const SIDE = $derived(narrow ? 12 : 72);
 
   // A tile that stood for one photograph opens as one frame, so the label has
   // to say that rather than "1 frames in this stack" — there is no stack.
@@ -70,19 +61,6 @@
   // Where the cover landed, as an index into the frames on screen.
   const coverAt = $derived(frames.findIndex((frame) => frame.id === cover));
 
-  // The pane's own box, and not the window's. `innerWidth` counts the sheet's
-  // scrollbar, which the pane is not laid out across — so packing against it
-  // pushed the widest row a scrollbar's width past the right margin, far enough
-  // to reach under the arrow that margin exists to hold.
-  //
-  // Seeded rather than started at zero, and then kept by the pane's own size
-  // binding. The binding is a ResizeObserver, so its first reading arrives after
-  // this component's first render — and a first render at zero would lay every
-  // frame out at nothing and hand the flight no rect to leave from, which is the
-  // one movement the reader sees when a tile opens. The document element is the
-  // same box a `position: fixed; inset: 0` pane gets, and it can be read now.
-  let width = $state(document.documentElement.clientWidth);
-  let height = $state(document.documentElement.clientHeight);
   let pane = $state(null);
   // Which frames have their substrate. A new Set on each arrival rather than a
   // mutation: `$state` does not proxy a Set, so reassignment is what redraws.
@@ -101,7 +79,7 @@
   const UNPLACED = { x: 0, y: 0, w: 0, h: 0 };
 
   const boxW = $derived(Math.max(0, width - SIDE * 2));
-  const boxH = $derived(Math.max(0, height - PAD * 2));
+  const boxH = $derived(Math.max(0, height - TOP - BOTTOM));
   const boxes = $derived(
     boxW > 0 && boxH > 0 ? pack(frames, boxW, boxH) : frames.map(() => UNPLACED),
   );
@@ -180,29 +158,18 @@
     return out;
   }
 
-  // Where the cover starts, and where it goes back to: the current tile's rect,
-  // as the offset and scale that maps its final box back onto it. One
-  // `transform` off `transform-origin: 0 0` rather than four animated lengths,
-  // so the flight is the compositor's work and not the layout engine's — and
-  // one property for both directions, since closing is opening run backwards.
-  //
-  // The current tile and not the clicked one: the sheet scrolls under the pane
-  // on every step, so the rect handed in is always a tile that is mounted and on
-  // screen, and the flight is the same movement on the twentieth tile of a walk
-  // as on the first.
-  //
-  // Handed to CSS as a custom property for a keyframe to start from, rather than
-  // painted here and cleared a frame later. A transition needs two renders and
-  // so needs a `requestAnimationFrame` between them, and rAF does not run in a
-  // tab that is not compositing — which would leave the overlay stuck at the
-  // tile's rect at opacity zero. An animation needs no second render, and it is
-  // also what lets `prefers-reduced-motion` be answered in the stylesheet by the
-  // reader's own setting instead of by a `matchMedia` read taken at open.
-  function flight(box) {
-    if (!origin || !box || !box.w || !box.h) return "none";
-    const dx = origin.left - (SIDE + box.x);
-    const dy = origin.top - drift - (PAD + box.y);
-    return `translate(${dx}px, ${dy}px) scale(${origin.width / box.w}, ${origin.height / box.h})`;
+  // The transform that puts a frame back where the tile drew it: the offset, turn and
+  // scale that map its box here onto that one. A custom property for a keyframe to start
+  // or end on, so opening needs no second render and closing is the same thing backwards.
+  function flight(frame, box) {
+    const from = frame.id === cover ? origin : prints.get(frame.id);
+    if (!from || !box.w || !box.h) return null;
+    const dx = from.left + from.width / 2 - (SIDE + box.x + box.w / 2);
+    const dy = from.top - drift + from.height / 2 - (TOP + box.y + box.h / 2);
+    return (
+      `translate(${dx}px, ${dy}px) rotate(${from.turn ?? 0}deg) ` +
+      `scale(${from.width / box.w}, ${from.height / box.h})`
+    );
   }
 
   // How far the sheet has scrolled under the pane since that rect was read. The
@@ -222,6 +189,21 @@
   $effect(() => {
     void origin;
     anchor = window.scrollY;
+  });
+
+  // --- the actions ----------------------------------------------------------
+
+  let taken = $state(null);
+
+  // After a moment, so holding an arrow down does not ask once per photograph.
+  $effect(() => {
+    const id = cover;
+    taken = null;
+    const timer = setTimeout(async () => {
+      const found = await caption(id);
+      if (id === cover) taken = found;
+    }, 90);
+    return () => clearTimeout(timer);
   });
 
   // --- the arrows ----------------------------------------------------------
@@ -284,25 +266,12 @@
     stepBy(event.key === "ArrowLeft" ? -1 : 1, event.repeat);
   }
 
-  // A click on anything that is not a frame or an arrow's lane closes it.
-  // `.frame` and not the `.frames` box they sit in: that box is the whole pane
-  // bar its margins, so testing it would leave every gap between and around the
-  // frames — most of the surface for a stack of two — doing nothing. `.lane` and
-  // not `.puck`, for the reason the lanes exist at all: see the markup.
-  //
-  // On `pointerdown` and not on `click`, for the reason the header's own
-  // outside-click is: this component mounts during the `click` that opened it,
-  // and a `click` listener added here would be handed that same event on its way
-  // up to the window and shut immediately. The `pointerdown` that opened it has
-  // already been and gone.
+  // A click on nothing closes it. On `pointerdown`, because a `click` listener added while
+  // the opening click is still on its way up would be handed that same click.
   function onpointerdown(event) {
-    if (!event.target.closest(".frame, .lane")) leave();
+    if (!event.target.closest(".frame, .lane, .actions")) leave();
   }
 
-  // The second press. The reveal goes at once and the pane leaves the way
-  // Escape makes it leave, so the reader comes back from Explorer to a grid
-  // that put the cover back in its tile rather than to one the pane vanished
-  // off.
   function reveal(frame) {
     if (leaving) return;
     onreveal(frame);
@@ -321,21 +290,13 @@
 
 <svelte:window {onkeydown} {onpointerdown} onpointermove={stir} />
 
-<!-- The material the header is made of, without the refraction: `refract` draws
-     a displacement map the size of its node, and at the size of the window that
-     is a two-megapixel canvas and a PNG encode of it between the click and the
-     first frame. app.css already has the refraction absent as a state this
-     material ships in — outside Chromium it is always absent — so this is the
-     same pane at the same blur, tint and saturation, with the one stage left off
-     that a full-bleed surface has no rim to show anyway.
-
-     The pucks are the other way round: they are small, they have a rim, and they
-     are the header's panes at the header's size, so they take the refraction
-     too. One material, one visual language. -->
+<!-- The header's glass without the refraction, which would be a displacement map the size
+     of the window, for a pane that has no rim to show it. The arrows do take it. -->
 <div
   class="glass pane"
   class:resting
   class:leaving
+  class:still
   bind:this={pane}
   bind:clientWidth={width}
   bind:clientHeight={height}
@@ -344,27 +305,28 @@
   aria-label={label}
   tabindex="-1"
 >
-  <div class="frames" style:inset="{PAD}px {SIDE}px">
+  <div class="frames" style:inset="{TOP}px {SIDE}px {BOTTOM}px">
     {#each frames as frame, index (frame.id)}
-      <button
+      <div
         class="frame"
         class:cover={index === coverAt}
-        type="button"
-        title="Reveal this frame in Explorer"
         style:left="{boxes[index].x}px"
         style:top="{boxes[index].y}px"
         style:width="{boxes[index].w}px"
         style:height="{boxes[index].h}px"
-        style:--flight={index === coverAt ? flight(boxes[index]) : null}
-        onclick={() => reveal(frame)}
+        class:flies={index === coverAt || prints.has(frame.id)}
+        style:--flight={flight(frame, boxes[index])}
       >
-        <!-- Under the cover alone: the 384px thumbnail the tile in the grid is
-             already drawing, which is in the cache and paints on the first
-             frame. Without it the flight would carry an empty rectangle for as
-             long as a 1536px read takes, and an empty rectangle arriving among
-             frames that are still empty says nothing about which one the tile
-             had been drawing. -->
-        {#if index === coverAt}
+        <button
+          class="picture"
+          type="button"
+          title="Show in folder"
+          aria-label="Show in folder"
+          onclick={() => reveal(frame)}
+        >
+        <!-- The thumbnail the grid is already showing, so what flies is a picture and not
+             an empty box waiting for the larger one. -->
+        {#if index === coverAt || prints.has(frame.id)}
           <img class="thumb" src="/t/{frame.s}.webp" alt="" />
         {/if}
         <img
@@ -374,17 +336,59 @@
           decoding="async"
           onload={() => (loaded = new Set(loaded).add(frame.id))}
         />
-      </button>
+        </button>
+        {#if frames.length > 1 && name}
+          <div class="tools" class:small={boxes[index].w < 236}>
+            {#if index === coverAt}
+              <span class="is">Cover</span>
+            {:else}
+              <button
+                type="button"
+                title="Make cover"
+                aria-label="Make cover"
+                disabled={fixing}
+                onclick={() => onfix("cover", frame)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z" /></svg>
+                <span>Make cover</span>
+              </button>
+            {/if}
+            <button
+              type="button"
+              title="Take out of stack"
+              aria-label="Take out of stack"
+              disabled={fixing}
+              onclick={() => onfix("remove", frame)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
+              <span>Take out of stack</span>
+            </button>
+          </div>
+        {/if}
+      </div>
     {/each}
   </div>
 
-  <!-- The lanes are what the pointer lands on, not the buttons. A disabled
-       button dispatches no pointer event in Chromium and the pane behind it gets
-       one instead, so without them pressing a greyed-out arrow would close the
-       overlay — which is the opposite of what a control that says "there is
-       nothing that way" should do. Sized to the puck, so they swallow nothing
-       else. -->
-  <div class="lane" style:width="{PUCK}px" style:left="{(SIDE - PUCK) / 2}px">
+  <div class="glass actions" class:narrow>
+    <span class="when">{taken?.day ? dayLabel(taken.day, narrow ? "short" : "long") : ""}</span>
+    {#if onsameday}
+      <button type="button" disabled={!taken?.day} onclick={() => onsameday(cover)}>
+        Same day<span class="n">{taken?.day ? count(taken.count) : ""}</span>
+      </button>
+    {/if}
+    <button type="button" onclick={() => reveal(frames[Math.max(0, coverAt)])}>
+      Show in folder
+    </button>
+    {#if name && (frames.length > 1 || takenOut(name))}
+      <button class="reset" type="button" disabled={fixing} onclick={() => onfix("reset")}>
+        {frames.length > 1 ? "Reset stack" : "Put back in stack"}
+      </button>
+    {/if}
+  </div>
+
+  <!-- The lanes take the press a disabled arrow would let through to the pane, which
+       would close it. -->
+  <div class="lane" class:narrow style:width="{PUCK}px" style:left="{narrow ? SIDE : (SIDE - PUCK) / 2}px">
     <button
       class="glass puck"
       type="button"
@@ -398,7 +402,7 @@
     </button>
   </div>
 
-  <div class="lane" style:width="{PUCK}px" style:right="{(SIDE - PUCK) / 2}px">
+  <div class="lane" class:narrow style:width="{PUCK}px" style:right="{narrow ? SIDE : (SIDE - PUCK) / 2}px">
     <button
       class="glass puck"
       type="button"
@@ -414,19 +418,7 @@
 </div>
 
 <style>
-  /* Fixed, so the sheet keeps its scroll position underneath and nothing here
-     is in its flow. */
-  /* The material at the panels' depth, not the bar's. `.glass` alone is the bar:
-     a 2px blur and a tint tuned to be seen through, which is right for five
-     words floating over a photograph and wrong for a surface whose whole job is
-     to put the grid behind it out of the way. The panels already answer this —
-     app.css's `--glass-tint-sheet` and `--glass-blur-sheet` are the frosted half
-     of one material — but the class that applies it is scoped to Header.svelte, so
-     the deep half is declared here off the same custom properties. `/tune` still
-     moves it, and there is still only one material.
-
-     The refraction slots are left out rather than passed through: `refract` is
-     what fills them, and it is not used here — see the pane's own comment. */
+  /* The menus' frosted glass, edge to edge. */
   .pane {
     position: fixed;
     inset: 0;
@@ -451,33 +443,35 @@
     content: none;
   }
 
-  /* `inset` is written from `PAD` and `SIDE`, which the frames' boxes are also
-     measured against — one pair of numbers, so the flight cannot land a frame
-     off by a margin. */
   .frames {
     position: absolute;
   }
 
   .frame {
     position: absolute;
-    padding: 0;
-    border: none;
-    background: none;
     border-radius: var(--r-1);
     overflow: hidden;
-    cursor: pointer;
-    transform-origin: 0 0;
   }
 
-  /* Out of the tile that is behind the pane and into place. `--flight` is that
-     tile's rect expressed as this frame's own transform; the component writes
-     it, and writes it on the cover alone. Over its neighbours rather than under
-     them, because it starts on top of whichever of them the tile sat behind.
-     Re-running on every step is what the keyed `{#each}` buys: a step is a new
-     set of frames, so these are new elements and the animation is new. */
+  .picture,
+  .picture:hover:not(:disabled) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    border-radius: inherit;
+    background: none;
+  }
+
+  /* Out of the tile behind the pane and into place, the cover over the rest. */
+  .frame.flies {
+    animation: emanate 300ms cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  }
+
   .frame.cover {
     z-index: 1;
-    animation: emanate 260ms cubic-bezier(0.22, 0.7, 0.3, 1) both;
   }
 
   @keyframes emanate {
@@ -491,6 +485,11 @@
      has nearly landed rather than dissolving out from under it. `--leave` is
      `LEAVE_MS`, so the animation and the timer that ends the overlay cannot
      disagree about how long the exit is. */
+  .pane.still,
+  .still .frame.flies {
+    animation: none;
+  }
+
   .pane.leaving {
     animation: fade var(--leave) cubic-bezier(0.7, 0, 0.9, 0.35) both;
   }
@@ -510,7 +509,7 @@
   /* Opacity is the pane's to fade here: a cover that dimmed on its own would
      arrive back at the tile as nothing, and the tile it is landing on is the
      thing the reader is meant to end up looking at. */
-  .leaving .frame.cover {
+  .leaving .frame.flies {
     animation: land var(--leave) cubic-bezier(0.4, 0, 0.2, 1) both;
   }
 
@@ -520,17 +519,12 @@
     }
   }
 
-  /* The cross-fade. The frames arrive where they belong and leave from there,
-     and the pane's own fade is the whole of the movement in both directions,
-     which is the point: nothing here travels across the window. `.frame.cover`
-     is named rather than left to `.frame`, which cannot reach it: one class
-     loses to two however late it is written, so the cover would go on flying
-     out of the tile for the one reader who asked it not to. */
+  /* Without motion nothing flies and the pane's own fade is all there is. */
   @media (prefers-reduced-motion: reduce) {
     .frame,
-    .frame.cover,
+    .frame.flies,
     .leaving .frame,
-    .leaving .frame.cover {
+    .leaving .frame.flies {
       animation: none;
     }
 
@@ -544,9 +538,9 @@
     }
   }
 
-  .frame:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  .picture:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
   }
 
   /* Absolute, because the cover carries two of these: the thumbnail it flies
@@ -576,6 +570,159 @@
     opacity: 1;
   }
 
+  /* What can be done with one frame of a stack, over its foot while it is pointed at. */
+  .tools {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    padding: 28px 8px 10px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.45));
+    opacity: 0;
+    transition: opacity 140ms var(--ease);
+    pointer-events: none;
+  }
+
+  .frame:hover .tools,
+  .frame:focus-within .tools {
+    opacity: 1;
+  }
+
+  .tools button,
+  .tools .is {
+    min-height: 26px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: var(--r-pill);
+    font-size: var(--fs-200);
+    line-height: 26px;
+    color: #fff;
+    background: rgba(12, 12, 16, 0.66);
+  }
+
+  .tools button {
+    pointer-events: auto;
+  }
+
+  .tools .is {
+    background: none;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  }
+
+  .tools button:hover:not(:disabled) {
+    color: var(--accent-ink);
+    background: var(--accent);
+  }
+
+  .tools svg {
+    display: none;
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* A frame too narrow for the words gets the marks. */
+  .tools.small {
+    gap: 4px;
+    padding: 20px 4px 5px;
+  }
+
+  .tools.small button {
+    width: 26px;
+    padding: 0;
+  }
+
+  .tools.small svg {
+    display: block;
+  }
+
+  .tools.small span {
+    display: none;
+  }
+
+  .actions {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    translate: -50% 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 44px;
+    padding: 0 7px 0 var(--s-4);
+    border-radius: var(--r-pill);
+    white-space: nowrap;
+  }
+
+  /* As wide as the longest date, so the buttons hold still while one is fetched. */
+  .actions .when {
+    min-width: 188px;
+    margin-right: var(--s-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .actions button {
+    color: var(--glass-text);
+    background: var(--glass-ctl);
+    border-color: color-mix(in srgb, var(--glass-text) 14%, transparent);
+    border-radius: var(--r-pill);
+  }
+
+  .actions button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--glass-ink) 12%, var(--glass-ctl));
+  }
+
+  .actions .reset {
+    background: none;
+    border-color: transparent;
+    font-weight: 400;
+    color: color-mix(in srgb, var(--glass-text) 66%, transparent);
+  }
+
+  .actions .n {
+    min-width: 2ch;
+    color: color-mix(in srgb, var(--glass-text) 60%, transparent);
+  }
+
+  /* The arrows take the ends of this row, so the date goes above it. */
+  .actions.narrow {
+    padding: 0 7px;
+  }
+
+  .actions.narrow .when {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    right: 0;
+    min-width: 0;
+    margin: 0;
+    font-size: var(--fs-200);
+    line-height: 20px;
+    text-align: center;
+  }
+
+  .actions.narrow .reset {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    min-height: 20px;
+    padding: 0 4px;
+    font-size: var(--fs-200);
+  }
+
+  .actions.narrow:has(.reset) .when {
+    left: 4px;
+    text-align: left;
+  }
+
   /* Centred in the margin `SIDE` opens down each edge — which is the margin the
      frames are laid out inside, so an arrow is never over a photograph. Square,
      because the puck is round. */
@@ -584,6 +731,12 @@
     top: 50%;
     translate: 0 -50%;
     aspect-ratio: 1;
+  }
+
+  .lane.narrow {
+    top: auto;
+    bottom: 20px;
+    translate: none;
   }
 
   /* The two arrows. Round, so the radius is the one thing about the material

@@ -13,6 +13,8 @@ screens. Timings are from the real catalog of about 24,500 tiles.
   9-15 ms. Other sorts cannot use it and cost about 250 ms. A test checks the query plan.
 - **`total` costs 230-400 ms whatever the filter**, so it is memoised per filter set
   (`GridServer.total`) and never recomputed per page.
+- `day=YYYY-MM-DD` is one calendar day, a range on `photo_sort`. `/api/day` gives a day's count
+  and its nearest non-empty neighbours, by `day=` or by a `photo=` taken on it.
 
 ## Stacks
 
