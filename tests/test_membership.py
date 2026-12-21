@@ -1227,6 +1227,8 @@ def synthetic_config(tmp_path: Path, migrated: tuple[Path, Path]) -> Config:
         deriv_root=absent / "vault" / "deriv",
         meta_root=absent / "vault" / "meta",
         thumb_root=absent / "thumb",
+        days_root=absent / "days",
+        backup_target="unused:/backup",
         substrate_root=absent / "substrate",
         catalog_db=catalog_db,
         state_db=state_db,

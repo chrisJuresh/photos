@@ -31,8 +31,11 @@ is the other half of `F50`.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
+import threading
+from ctypes import wintypes
 from pathlib import Path, PureWindowsPath
 
 SELECT_SWITCH = "/select,"
@@ -176,3 +179,65 @@ def reveal(target: Path, *, explorer: str | None = None, spawn=_popen) -> str:
     command = command_line(target, executable)
     spawn(command, executable)
     return command
+
+
+# --- several files in one window ---------------------------------------------
+
+
+def _open_folder(shell32, folder, count, children) -> int:
+    return shell32.SHOpenFolderAndSelectItems(folder, count, children, 0)
+
+
+def open_and_select(targets: list[Path], open_folder=_open_folder) -> None:
+    """One Explorer window on the folder `targets` share, with all of them selected.
+
+    Paths go to the shell as item ids, so there is no command line to quote.
+    `open_folder` is the test seam. Raises OSError if the shell refuses.
+    """
+    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+    shell32.ILCreateFromPathW.argtypes = [wintypes.LPCWSTR]
+    shell32.ILFindLastID.restype = ctypes.c_void_p
+    shell32.ILFindLastID.argtypes = [ctypes.c_void_p]
+    shell32.ILFree.argtypes = [ctypes.c_void_p]
+    shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+    shell32.SHOpenFolderAndSelectItems.argtypes = [
+        ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD,
+    ]  # fmt: skip
+
+    initialised = ole32.CoInitializeEx(None, 0x2) >= 0  # apartment-threaded
+    ids = []
+    try:
+        for path in (targets[0].parent, *targets):
+            item = shell32.ILCreateFromPathW(str(path))
+            if not item:
+                raise OSError(f"the shell has no item for {path}")
+            ids.append(item)
+        children = (ctypes.c_void_p * len(targets))(*(shell32.ILFindLastID(i) for i in ids[1:]))
+        result = open_folder(shell32, ids[0], len(targets), children)
+        if result < 0:
+            raise OSError(f"SHOpenFolderAndSelectItems: {result & 0xFFFFFFFF:#010x}")
+    finally:
+        for item in ids:
+            shell32.ILFree(item)
+        if initialised:
+            ole32.CoUninitialize()
+
+
+def select(targets: list[Path], *, spawn=_popen, open_folder=_open_folder) -> threading.Thread:
+    """Select `targets`, which share a folder, off the calling thread.
+
+    The shell call can block while Explorer starts. If it fails, each file gets
+    the ordinary `/select,` window instead.
+    """
+
+    def work() -> None:
+        try:
+            open_and_select(targets, open_folder)
+        except OSError:
+            for target in targets:
+                reveal(target, spawn=spawn)
+
+    thread = threading.Thread(target=work, name="reveal", daemon=True)
+    thread.start()
+    return thread
