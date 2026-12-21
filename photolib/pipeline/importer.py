@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from photolib import db, looks, migrate, stacks
+from photolib import days, db, looks, migrate, stacks
 from photolib.config import Config, import_root, load, thumb_path
 from photolib.pipeline import derive, exif, group, origins
 from photolib.pipeline.store import ChecksumMismatch, copy_verified, object_path, place, sha256_of
@@ -281,11 +281,12 @@ def _make_previews(
         progress.add()
         if error is not None:
             need(source)
+            print(f"{item.source}: {error}", flush=True)
             # A turned-down file stays turned down; it only has no picture.
             conn.execute(
                 "UPDATE import_item SET status = 'unreadable', note = ? "
                 "WHERE batch = ? AND sha256 = ? AND status = 'new'",
-                (f"could not be opened ({error[:120]})", batch, item.sha256),
+                ("could not be opened, and may be damaged", batch, item.sha256),
             )
             continue
         place(staged(config, "p", item.sha256), result.pop("substrate"))
@@ -734,7 +735,7 @@ def add(
     )]
     origins.append(conn, config.vault_root / origins.FILENAME, settled)
     if keep or settled:
-        after_adding(config, **fill)
+        after_adding(conn, config, **fill)
 
     Progress(conn, batch, "checking")
     summary = check(conn, config, batch, source)
@@ -746,9 +747,14 @@ def add(
     return summary
 
 
-def after_adding(config: Config, **fill) -> None:
-    """What follows once the new tiles exist. A step such as day folders goes here."""
+def after_adding(conn: sqlite3.Connection, config: Config, **fill) -> None:
+    """What follows once the new tiles exist: their stacks, and their day folders."""
     stacks.run(config, **fill)
+    try:
+        days.run(conn, config.catalog_db.parent / days.LEDGER, config.vault_root, config.days_root)
+    except (days.DaysRefused, OSError) as exc:
+        # The photographs are safely in; `python -m photolib.days` makes these any time.
+        print(f"The day folders were not updated: {exc}", flush=True)
 
 
 # --- the last word ------------------------------------------------------------------
@@ -815,7 +821,9 @@ def check(conn: sqlite3.Connection, config: Config, batch: int, source: str) -> 
         "turned_down": counts["turned_down"],
         "repeats": counts["repeat"],
         "other": dict(other),
-        "problems": [{"name": path, "why": why} for path, why in problems[:500]],
+        "problems": [
+            {"name": os.path.relpath(path, source), "why": why} for path, why in problems[:500]
+        ],
         "problem_count": len(problems),
         "checked": present,
         "complete": present and not problems,

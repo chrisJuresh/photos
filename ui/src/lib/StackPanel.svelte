@@ -203,7 +203,7 @@
     background: color-mix(in srgb, var(--accent) 16%, transparent);
   }
 
-  /* Three little prints set out the way the look sets them out. */
+  /* Three little cards set out the way the look sets them out. */
   .mini {
     position: relative;
     width: 100%;
@@ -234,32 +234,26 @@
     background: linear-gradient(#88b4dd, #ffdcae 60%, #6b6486 61%);
   }
 
-  .pile i:nth-child(1) {
-    transform: translate(-3px, 2px) rotate(-10deg);
+  .deck i:nth-child(1) {
+    transform: translateY(-9px) scale(0.82);
   }
 
-  .pile i:nth-child(2) {
-    transform: translate(3px, -3px) rotate(8deg);
+  .deck i:nth-child(2) {
+    transform: translateY(-5px) scale(0.91);
   }
 
-  .fan i:nth-child(1) {
-    transform: translate(9px, 0) rotate(17deg);
+  .solitaire i:nth-child(1),
+  .framed i:nth-child(1) {
+    transform: translateY(-12px);
   }
 
-  .fan i:nth-child(2) {
-    transform: translate(4px, -1px) rotate(8deg);
+  .solitaire i:nth-child(2),
+  .framed i:nth-child(2) {
+    transform: translateY(-6px);
   }
 
-  .fan i:nth-child(3) {
-    transform: translate(-3px, 1px);
-  }
-
-  .sheaf i:nth-child(1) {
-    transform: translateY(-9px) scale(0.84);
-  }
-
-  .sheaf i:nth-child(2) {
-    transform: translateY(-4px) scale(0.92);
+  .framed i {
+    border: 2px solid #fff;
   }
 
   .segments {

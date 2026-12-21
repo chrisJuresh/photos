@@ -77,6 +77,7 @@ from urllib.parse import parse_qs
 
 from photolib import browse, db, import_api, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
 from photolib.config import load, substrate_path, thumb_path
+from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
 DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review API
 
@@ -203,6 +204,8 @@ class Roots:
     # kind of id the request carries, before anything resolves -- never by
     # trying one and falling back to the other.
     photos_root: Path
+    # The by-day tree of hardlinks. None: reveal the vault objects themselves.
+    days_root: Path | None = None
 
     @classmethod
     def from_config(cls) -> Roots:
@@ -215,6 +218,7 @@ class Roots:
             vault_root=config.vault_root,
             reveal_root=config.reveal_root,
             photos_root=config.photos_root,
+            days_root=config.days_root,
         )
 
 
@@ -542,9 +546,10 @@ class GridServer(ThreadingHTTPServer):
     # over connections. Silently.
     allow_reuse_address = False
 
-    def __init__(self, address, handler, roots: Roots, spawn, rebuild=None) -> None:
+    def __init__(self, address, handler, roots: Roots, spawn, rebuild=None, select=None) -> None:
         self.roots = roots
         self.spawn = spawn
+        self.select = select or reveal_module.select
         # Defaulted rather than required, so every existing construction of this
         # server keeps working — and defaulted to a job that checks it is serving
         # the configured databases before it runs, so the ones that pass
@@ -1103,6 +1108,13 @@ class GridHandler(BaseHTTPRequestHandler):
             # The reason is in the server log. The client gets a field name.
             self._fail(403, "path")
             return
+        if key == "id":
+            # The same files under their day folder, in one window, if linked.
+            ledger = roots.catalog_db.parent / DAYS_LEDGER
+            if links := day_links(targets, roots.days_root, ledger):
+                self.server.select(links)
+                self._respond(204)
+                return
         try:
             for target in targets:
                 reveal_module.reveal(target, spawn=self.server.spawn)
@@ -1148,6 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
         vault_root=args.vault_root or roots.vault_root,
         reveal_root=args.reveal_root or roots.reveal_root,
         photos_root=args.photos_root or roots.photos_root,
+        days_root=roots.days_root,
     )
 
     server = serve(roots, args.port)

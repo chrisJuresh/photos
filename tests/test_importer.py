@@ -417,3 +417,19 @@ def test_the_real_decoders_run_in_their_own_processes(tmp_path):
     importer.scan(library.conn, library.config, str(library.card), workers=1, **MODELS)
     assert library.statuses() == {"P1.JPG": "new", "BROKEN.JPG": "unreadable"}
     library.conn.close()
+
+
+def test_what_was_added_is_in_its_day_folder_under_its_own_name(library, card):
+    library.bring_in(library.card)
+    day = library.config.days_root / "2025" / "2025-06-14"
+    assert {"P1.JPG", "P2.JPG", "P4.JPG"} <= {path.name for path in day.iterdir()}
+    assert (day / "P1.JPG").samefile(object_path(library.config.vault_root, card["P1.JPG"], ".jpg"))
+
+
+def test_an_import_stands_when_the_day_folders_cannot_be_made(library, card, monkeypatch):
+    def refuse(*_):
+        raise importer.days.DaysRefused("not on the same volume")
+
+    monkeypatch.setattr(importer.days, "run", refuse)
+    summary = library.bring_in(library.card)
+    assert summary["photos"] and card["P1.JPG"] in library.published()

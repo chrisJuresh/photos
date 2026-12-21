@@ -21,7 +21,7 @@
     {/if}
     {#if sum.repeats}<li>{many(sum.repeats, "file was a repeat", "files were repeats")} of another here</li>{/if}
     {#if others}
-      <li>{many(others, "other file is", "other files are")} not photos or videos ({kinds})</li>
+      <li>{many(others, "other file, not a photo or video", "other files, not photos or videos")} ({kinds})</li>
     {/if}
   </ul>
 

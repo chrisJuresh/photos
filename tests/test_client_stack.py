@@ -15,10 +15,10 @@ LEVELS = [
     {"value": "balanced", "label": "Balanced"},
     {"value": "loose", "label": "Looser"},
 ]
-DEFAULT = {"on": True, "look": "pile", "level": None}
+DEFAULT = {"on": True, "look": "solitaire", "level": None}
 
 
-def setting(level=None, on=True, look="pile"):
+def setting(level=None, on=True, look="solitaire"):
     return {"on": on, "look": look, "level": level}
 
 
@@ -30,7 +30,7 @@ def test_nothing_usable_stored_reads_as_the_default(text):
 
 @needs_node
 def test_a_stored_preference_is_read_back():
-    stored = setting("loose", look="fan")
+    stored = setting("loose", look="framed")
     assert call(STACK, "read", json.dumps(stored)) == stored
 
 

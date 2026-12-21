@@ -29,6 +29,8 @@ class Config:
     meta_root: Path
     thumb_root: Path
     substrate_root: Path
+    days_root: Path
+    backup_target: str
     catalog_db: Path
     state_db: Path
     backup_root: Path

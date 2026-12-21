@@ -754,10 +754,10 @@ code,
 
 /* ------------------------------------------------------------------ stacks */
 
-/* The other photographs of a stack, as prints lying under the cover. `--rest` and
-   `--open` are whole transforms worked out by `layout.js`'s `prints`; the only things
-   that ever change here are transform and opacity. A print starts tucked under the
-   cover and slides out when its picture arrives, so there is never a blank card. */
+/* The other photographs of a stack, as cards standing behind the cover. `--rest` and
+   `--open` are whole transforms worked out by `layout.js`'s `cards`; the only things
+   that ever change here are transform and opacity. A card starts tucked under the
+   cover and rises when its picture arrives, so there is never a blank one. */
 .print {
   position: absolute;
   inset: 0;
@@ -780,13 +780,25 @@ code,
   transform: var(--rest);
 }
 
-/* Depth: the further down the pile, the less light reaches it. */
+/* Depth: the further back the card, the less light reaches it. */
 .print::after {
   content: "";
   position: absolute;
   inset: 0;
   background: #000;
   opacity: var(--print-dim);
+}
+
+.tile.stacked .tile-photo,
+.tile.stacked .print {
+  border-radius: 5px;
+}
+
+/* A playing card's white border, drawn inside the edge so the photograph keeps its place. */
+.framed .tile.stacked .tile-photo,
+.framed .tile.stacked .print {
+  outline: 3px solid #f6f4ef;
+  outline-offset: -3px;
 }
 
 .tile.stacked .tile-photo {
