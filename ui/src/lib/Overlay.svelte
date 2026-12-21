@@ -158,7 +158,7 @@
     return out;
   }
 
-  // The transform that puts a frame back where the tile drew it: the offset, turn and
+  // The transform that puts a frame back where the tile drew it: the offset and
   // scale that map its box here onto that one. A custom property for a keyframe to start
   // or end on, so opening needs no second render and closing is the same thing backwards.
   function flight(frame, box) {
@@ -167,7 +167,7 @@
     const dx = from.left + from.width / 2 - (SIDE + box.x + box.w / 2);
     const dy = from.top - drift + from.height / 2 - (TOP + box.y + box.h / 2);
     return (
-      `translate(${dx}px, ${dy}px) rotate(${from.turn ?? 0}deg) ` +
+      `translate(${dx}px, ${dy}px) ` +
       `scale(${from.width / box.w}, ${from.height / box.h})`
     );
   }
