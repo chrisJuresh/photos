@@ -1,23 +1,11 @@
-"""`/api/triage/*` -- the only endpoints in this system that write anything.
+"""`/api/triage/*`: the only endpoints that write anything.
 
-Two properties are enforced structurally rather than by review.
+The write handlers get a connection to `state.sqlite3` alone, with no `ATTACH` of the
+catalog, so "triage writes metadata only" is a fact about the connection. No handler opens
+a media file.
 
-**They write `state.sqlite3` and nothing else.** Not by convention: the write
-handlers are given a connection opened on `state.sqlite3` *alone*, with no
-`ATTACH` of the catalog. There is no name a handler could use to reach `origin`,
-`file`, `photo` or the survey, so "triage writes metadata only" is a property of
-the connection rather than a rule somebody has to keep remembering. The read
-handlers get the ordinary read-only pair and cannot write either.
-
-**No media work in a request.** Handlers evaluate SQL over persisted state and
-return. The survey is built by `archive.pipeline.triage_survey`, the dimensions by
-`photolib.probe`; both are command-line steps. Nothing here opens a file under
-any media root, for reading or for writing.
-
-The route table is a plain dict so the server stays a router and the handlers
-stay testable without a socket. Every handler takes already-parsed input and
-returns `(status, payload)`; refusals name the offending field and never echo
-its value, which is the same rule `/api/reveal` follows.
+Every handler takes parsed input and returns `(status, payload)`. A refusal names the
+offending field and never echoes its value.
 """
 
 from __future__ import annotations
@@ -49,9 +37,7 @@ class Refused(ValueError):
 def writer(state_db: Path, *, busy_timeout_ms: int = 5000) -> sqlite3.Connection:
     """A connection to `state.sqlite3` and to nothing else.
 
-    Deliberately not `photolib.db.connect`: that attaches the catalog, and the
-    whole point of this connection is that the catalog is not reachable from a
-    request handler. A handler that tried would get "no such table".
+    Deliberately not `photolib.db.connect`, which attaches the catalog.
     """
     conn = sqlite3.connect(state_db, isolation_level=None)
     conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
@@ -84,9 +70,7 @@ def _field(payload: dict, name: str, kinds: tuple, *, required: bool = True):
 def parse_rule(payload: dict) -> tuple[str, str, str | None]:
     """`(predicate JSON, decision, note)` from a request body.
 
-    The predicate is built through `triage.predicate`, which compiles it before
-    returning it -- so a rule that cannot be evaluated is refused at the door
-    rather than stored and discovered later by a query that suddenly raises.
+    `triage.predicate` compiles it, so a rule that cannot be evaluated is refused here.
     """
     column = _field(payload, "column", (str,))
     op = _field(payload, "op", (str,))
@@ -116,14 +100,7 @@ def parse_position(payload: dict, count: int, *, field: str = "at") -> int:
 
 
 def _renumber(conn: sqlite3.Connection, ids: list[int]) -> None:
-    """Rewrite `seq` so that it is dense and equals the evaluation position.
-
-    Rule order is `(seq, id)`, so nothing breaks if `seq` is sparse or
-    duplicated -- but then "insert at position 3" and "set seq = 3" stop being
-    the same statement, and every write has to reason about the difference.
-    Renumbering after each write keeps position and `seq` the same number.
-    Rule sets are tens of rows; this is not a cost.
-    """
+    """Rewrite `seq` so that it is dense and equals the evaluation position."""
     conn.executemany(
         "UPDATE triage_rule SET seq = ? WHERE id = ?",
         [(position, rule_id) for position, rule_id in enumerate(ids)],
@@ -156,12 +133,7 @@ def add_rule(conn: sqlite3.Connection, payload: dict) -> tuple[int, dict]:
 
 
 def delete_rule(conn: sqlite3.Connection, payload: dict) -> tuple[int, dict]:
-    """Remove one rule. `POST /api/triage/rules/delete`.
-
-    This is the reversal path the whole design rests on: a decision undoes by
-    deleting the row that made it, and the survey it was computed against is
-    untouched.
-    """
+    """Remove one rule, which undoes its decision. `POST /api/triage/rules/delete`."""
     rule_id = _field(payload, "id", (int,))
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -209,9 +181,7 @@ def move_rule(conn: sqlite3.Connection, payload: dict) -> tuple[int, dict]:
 def set_override(conn: sqlite3.Connection, payload: dict) -> tuple[int, dict]:
     """Per-file decision, keyed on content. `POST /api/triage/override`.
 
-    Keyed on `sha256` and never on `photo.id`, so it survives every re-group and
-    re-ingest -- `archive/PLAN.md`'s rule for anything recording a human decision. There
-    is no path in the body: the client names bytes, not a file.
+    Keyed on `sha256` and never on `photo.id`, so it survives every re-group.
     """
     sha256 = _field(payload, "sha256", (str,))
     if not SHA256.match(sha256):
@@ -248,12 +218,7 @@ def _one(params: dict[str, list[str]], name: str) -> str | None:
 
 
 def _candidate(params: dict[str, list[str]]) -> triage.Rule | None:
-    """A candidate rule from the query string, or None.
-
-    The value arrives as text because a query string has no types; integer
-    columns are converted here and a non-integer is a refusal, not a silent
-    zero.
-    """
+    """A candidate rule from the query string, or None. A non-integer value is refused."""
     column = _one(params, "column")
     if column is None:
         return None
@@ -263,11 +228,7 @@ def _candidate(params: dict[str, list[str]]) -> triage.Rule | None:
     if decision not in triage.DECISIONS:
         raise Refused("decision")
     value: object = raw
-    # `is null` is tested first because it takes no value at all, and three of
-    # the four columns that accept it are integer columns. Testing the column
-    # first made `long_edge is null` unexpressible as a candidate -- which is
-    # screen 3's `unknown` band, the one holding every file whose bytes have
-    # never been read.
+    # Tested first because it takes no value, and most columns that accept it are integers.
     if op == "is null":
         value = None
     elif column in triage.INT_COLUMNS:
@@ -322,11 +283,7 @@ def read_counts(conn: sqlite3.Connection, params: dict) -> tuple[int, dict]:
             "id": rule.rule_id,
             "position": rule.position,
             "predicate": triage.describe(rule.predicate),
-            # The same predicate structurally, so the client can tell whether a
-            # row on a screen is an item some rule already names and mark it.
-            # `predicate` is for eyes -- it is Python's `repr` of the value, and
-            # reproducing that in JS to compare against is not a contract worth
-            # having.
+            # The predicate as data, for the client to match; `predicate` is for eyes.
             "term": json.loads(rule.predicate),
             "decision": rule.decision,
             "note": rule.note,
@@ -362,12 +319,9 @@ def read_screen(conn: sqlite3.Connection, params: dict) -> tuple[int, dict]:
 
 
 def read_tree(conn: sqlite3.Connection, params: dict) -> tuple[int, dict]:
-    """`GET /api/triage/tree?path=...` -- one directory node's kept children.
+    """`GET /api/triage/tree?path=...`: one directory node's kept children.
 
-    The path is a value, never a path this process opens: it is lowercased and
-    compared against `triage_dir.path_key` as bound parameters. A path the corpus
-    has never held matches no directory and comes back empty, which is the right
-    answer rather than an error.
+    The path is only compared against `triage_dir.path_key`, never opened.
     """
     path = _one(params, "path")
     if path is None or len(path) > triage.MAX_VALUE_CHARS:
@@ -392,12 +346,7 @@ def read_page(conn: sqlite3.Connection, params: dict) -> tuple[int, dict]:
 
 
 def read_probe(conn: sqlite3.Connection, params: dict) -> tuple[int, dict]:
-    """`GET /api/triage/probe` -- how much work the probe has. It does not run it.
-
-    A count, in SQL, over the current rule set. Running the probe from here
-    would open files on `G:` and write the catalog from a request handler; see
-    `probe.pending` for why neither is worth the 25 files it would measure.
-    """
+    """`GET /api/triage/probe`: how much work the probe has. It does not run it."""
     return 200, probe.pending(conn)
 
 

@@ -137,7 +137,7 @@ BURST_PLAN = (
 # stack's own members would draw it.
 GUESSED = ("Cam A", 1, "mtime", "guessed", 0.65, 0.99)
 
-# The 16 bins `archive/pipeline/features.py` cuts the 0-1 luma into.
+# The 16 bins `photolib/pipeline/features.py` cuts the 0-1 luma into.
 BINS = 16
 
 # Where the bracket's over-exposed frame sits in the plan, and which bursts had
