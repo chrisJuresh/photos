@@ -174,11 +174,11 @@
   --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
 
   /* A print's cut edge catching the light, and the shadow it drops on the one below.
-     On black a shadow is only visible where it falls on another print, so the edge
-     does most of the work; on white it is the other way round. */
-  --print-edge: 0 0 0 1px rgba(255, 255, 255, 0.42);
-  --print-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 16px rgba(0, 0, 0, 0.55);
-  --print-dim: 0.12;
+     Only a few pixels of each print show, so on black the shadow stays tight: a wide one
+     covers the whole strip and hides the photograph. The edge does most of the work. */
+  --print-edge: 0 0 0 1px rgba(255, 255, 255, 0.5);
+  --print-shadow: 0 0 5px rgba(0, 0, 0, 0.5);
+  --print-dim: 0.05;
 }
 
 /* The other half of the toggle. Only what has to change changes: the surfaces,

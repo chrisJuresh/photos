@@ -15,7 +15,7 @@ LEVELS = [
     {"value": "balanced", "label": "Balanced"},
     {"value": "loose", "label": "Looser"},
 ]
-DEFAULT = {"on": False, "look": "pile", "level": None}
+DEFAULT = {"on": True, "look": "pile", "level": None}
 
 
 def setting(level=None, on=True, look="pile"):

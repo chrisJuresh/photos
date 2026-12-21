@@ -11,7 +11,7 @@ export const LOOKS = [
 ];
 
 // `level` is null until one is chosen, meaning whichever the server defaults to.
-const DEFAULT = { on: false, look: LOOKS[0].value, level: null };
+const DEFAULT = { on: true, look: LOOKS[0].value, level: null };
 
 /** A stored setting, checked field by field: anything on this origin can write it. */
 export function read(text) {
@@ -23,7 +23,7 @@ export function read(text) {
   }
   if (stored === null || typeof stored !== "object") return { ...DEFAULT };
   return {
-    on: stored.on === true,
+    on: stored.on !== false,
     look: LOOKS.some((look) => look.value === stored.look) ? stored.look : DEFAULT.look,
     level: typeof stored.level === "string" && stored.level ? stored.level : null,
   };

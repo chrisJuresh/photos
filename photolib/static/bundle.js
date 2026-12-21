@@ -3924,7 +3924,7 @@ const Ll = "photos.stack", ts = [
   { value: "pile", label: "Pile" },
   { value: "fan", label: "Fan" },
   { value: "sheaf", label: "Sheaf" }
-], ya = { on: !1, look: ts[0].value, level: null };
+], ya = { on: !0, look: ts[0].value, level: null };
 function Bc(e) {
   let t = null;
   try {
@@ -3933,7 +3933,7 @@ function Bc(e) {
     return { ...ya };
   }
   return t === null || typeof t != "object" ? { ...ya } : {
-    on: t.on === !0,
+    on: t.on !== !1,
     look: ts.some((n) => n.value === t.look) ? t.look : ya.look,
     level: typeof t.level == "string" && t.level ? t.level : null
   };
