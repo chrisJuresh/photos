@@ -7,6 +7,7 @@ the migration files.
 
 from __future__ import annotations
 
+import argparse
 import re
 import sqlite3
 from datetime import UTC, datetime
@@ -108,5 +109,7 @@ def apply(
 
 
 if __name__ == "__main__":
+    # It takes no options, and must not migrate for somebody who asked for its help.
+    argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args()
     catalog, state = db.paths()
     print(f"schema_version {apply()}: {catalog}, {state}")

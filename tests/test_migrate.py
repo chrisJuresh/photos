@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -194,3 +198,17 @@ def test_refuses_gapped_numbering(tmp_path: Path):
 
     with pytest.raises(migrate.MigrationRefused, match="no gaps"):
         migrate.discover(gapped)
+
+
+@pytest.mark.parametrize("option", ["--help", "--dry-run"])
+def test_an_option_never_migrates(tmp_path: Path, option):
+    names = ("catalog", "state")
+    config = (Path(__file__).parent.parent / "config.toml").read_text("utf-8")
+    for name in names:
+        config = re.sub(rf"(?m)^{name}_db .*$", f"{name}_db = '{(tmp_path / name).as_posix()}'", config)
+    (tmp_path / "config.toml").write_text(config, "utf-8")
+    subprocess.run(
+        [sys.executable, "-m", "photolib.migrate", option], capture_output=True,
+        env={**os.environ, "PHOTOLIB_CONFIG": str(tmp_path / "config.toml")},
+    )
+    assert not any((tmp_path / name).exists() for name in names)
