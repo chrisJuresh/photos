@@ -71,6 +71,10 @@ export const api = {
   // ~700 ms and it cannot change while a read-only process runs.
   facets: () => get("/api/facets"),
 
+  // One day and its nearest days that hold anything, by `day` or by a `photo` taken on
+  // it: `{day, count, previous, next}`, with `day` null for a photo that has no date.
+  day: (params) => get("/api/day", params),
+
   // Paths and bytes, 216-297 ms over the full corpus. The only call on the
   // keystroke path.
   counts: (rule, at) => get("/api/triage/counts", { ...candidateParams(rule), at }),
@@ -98,6 +102,9 @@ export const api = {
   deleteRule: (id) => post("/api/triage/rules/delete", { id }),
   moveRule: (id, at) => post("/api/triage/rules/move", { id, at }),
   override: (sha256, decision) => post("/api/triage/override", { sha256, decision }),
+
+  /** Correct a stack; the bodies are built in `fixes.js`. */
+  fixStack: (fix) => post("/api/stack", fix),
 
   // --- the two surfaces that leave the process
   revealPhoto: (id) => post("/api/reveal", { id }),

@@ -12,7 +12,7 @@ Pure in, pure out, so it is asserted here rather than through a browser.
 
 The fixture below is three rows of three squares at 668px, which is exactly
 three 220px tiles and two 4px gaps. Every number in the expectations is
-arithmetic from `GAP`, `DECK_H` and `ROW_GAP`.
+arithmetic from `GAP`, `LEAD` and `ROW_GAP`.
 """
 
 from __future__ import annotations
@@ -22,15 +22,15 @@ from client_js import call, needs_node
 LAYOUT = "ui/src/lib/layout.js"
 
 GAP = 4  # layout.js's, restated so the boxes below are readable as arithmetic
-DECK_H = 12
-ROW_GAP = GAP + DECK_H
+LEAD = 12  # room above the first row and between rows, as a stacked look opens
+ROW_GAP = GAP + LEAD
 H = 220
 AVAIL = H * 3 + GAP * 2  # 668
 
 # x: 0..220, 224..444, 448..668 in every row
 ITEMS = [{"w": 100, "h": 100} for _ in range(9)]
 ROWS = [
-    {"top": DECK_H + r * (H + ROW_GAP), "height": H, "from": r * 3, "to": r * 3 + 3}
+    {"top": LEAD + r * (H + ROW_GAP), "height": H, "from": r * 3, "to": r * 3 + 3}
     for r in range(3)
 ]
 # rows span y 12..232, 248..468, 484..704
@@ -84,7 +84,7 @@ def test_a_box_running_off_the_bottom_still_catches_the_last_row():
 
 @needs_node
 def test_a_box_above_the_first_row_catches_nothing():
-    """The sheet leaves `DECK_H` above row 0 so every row has the same room for
+    """The sheet leaves `LEAD` above row 0 so every row has the same room for
     a deck above it. Nothing is drawn in it."""
     assert swept(0, 0, AVAIL, 8) == []
 

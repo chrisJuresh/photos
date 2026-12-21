@@ -48,10 +48,10 @@ _PHOTOS = """
 SELECT p.rep_sha256, p.sort_key, f.taken_src, f.phash, v.vector, l.colour, l.layout,
        l.focus, l.brightness, l.contrast, l.blown, l.crushed, l.vivid,
        l.faces, l.frontal, l.face_focus
-FROM photo AS p
-JOIN file AS f ON f.sha256 = p.rep_sha256
-JOIN fingerprint AS v ON v.sha256 = f.sha256 AND v.model = ? AND v.version = ?
-JOIN look AS l ON l.sha256 = f.sha256 AND l.version = ?
+FROM photo AS p  -- CROSS JOIN keeps `photo` outermost, since `rep_sha256` has no index
+CROSS JOIN file AS f ON f.sha256 = p.rep_sha256
+CROSS JOIN fingerprint AS v ON v.sha256 = f.sha256 AND v.model = ? AND v.version = ?
+CROSS JOIN look AS l ON l.sha256 = f.sha256 AND l.version = ?
 GROUP BY p.rep_sha256
 ORDER BY p.sort_key, p.rep_sha256
 """
