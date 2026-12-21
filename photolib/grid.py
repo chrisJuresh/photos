@@ -126,6 +126,7 @@ THUMB_ROUTE = re.compile(r"^/t/([0-9a-f]{64})\.webp$")
 SUBSTRATE_ROUTE = re.compile(r"^/d/([0-9a-f]{64})\.webp$")
 
 LIMIT_VALUE = re.compile(r"^[0-9]{1,5}$")
+PHOTO_ID = re.compile(r"^[0-9]{1,18}$")
 
 # How many distinct filter sets a session may bank a `total` for. Each is one
 # integer against a small tuple, so this is not a memory bound -- it is a bound
@@ -765,6 +766,8 @@ class GridHandler(BaseHTTPRequestHandler):
             self._photos(query)
         elif path == "/api/facets":
             self._json(200, self.server.facets())
+        elif path == "/api/day":
+            self._day(query)
         elif thumbnail:
             sha256 = thumbnail.group(1)
             self._tile(thumb_path(self.server.roots.thumb_root, sha256), sha256)
@@ -849,6 +852,31 @@ class GridHandler(BaseHTTPRequestHandler):
             ),
         )
         self._json(200, payload)
+
+    def _day(self, query: str) -> None:
+        """One day, by `day=` or by a `photo=` taken on it, and its non-empty neighbours."""
+        params = parse_qs(query, keep_blank_values=True)
+        conn = self.server.connection()
+        try:
+            kinds = parse_kinds(params.get("kind", []))
+            day = browse.parse_day(params.get("day", []))
+        except (BadRequest, browse.BadFilter) as exc:
+            self._fail(400, exc.field)
+            return
+        if day is None:
+            photo = params.get("photo", [""])[-1]
+            if not PHOTO_ID.match(photo):
+                self._fail(400, "photo" if "photo" in params else "day")
+                return
+            row = browse.day_of(conn, int(photo))
+            if row is None:
+                self._fail(404, "photo")
+                return
+            day = row[0]
+        if day is None:  # an undated photo was taken on no day
+            self._json(200, {"day": None, "count": 0, "previous": None, "next": None})
+            return
+        self._json(200, browse.around(conn, day, kinds))
 
     def _tile(self, path: Path, sha256: str) -> None:
         """One content-addressed webp off the NVMe: a thumbnail or a substrate.

@@ -18,8 +18,7 @@
 /**
  * The name of what a tile stands for.
  *
- * `k` is the stack's stored name — the earliest member's sha256, decided by
- * `photolib.membership` — and it is the one handle on a stack that a change of
+ * `k` is the stack's stored name and it is the one handle on a stack that a change of
  * view cannot move: the cover is resolved per query and the ids are reassigned
  * by every rebuild. It is absent while stacking is off, where a tile stands for
  * itself and its own hash is its name, so one rule covers both settings of the
@@ -37,7 +36,12 @@ export function nameOf(item) {
  * `App.svelte`'s `activate` opens the overlay from.
  */
 export function stackOf(item) {
-  return { key: nameOf(item), ids: (item.m ?? [item]).map((frame) => frame.id) };
+  const frames = item.m ?? [item];
+  return {
+    key: nameOf(item),
+    ids: frames.map((frame) => frame.id),
+    shas: frames.map((frame) => frame.s),
+  };
 }
 
 /**
@@ -64,13 +68,13 @@ export function stackOf(item) {
  * selected stack is most of them.
  */
 export function refresh(selected, stacks) {
-  const fresh = new Map(stacks.map((stack) => [stack.key, stack.ids]));
+  const fresh = new Map(stacks.map((stack) => [stack.key, stack]));
   let moved = false;
   const next = selected.map((entry) => {
-    const ids = fresh.get(entry.key);
-    if (ids === undefined || sameFrames(entry.ids, ids)) return entry;
+    const now = fresh.get(entry.key);
+    if (now === undefined || sameFrames(entry.ids, now.ids)) return entry;
     moved = true;
-    return { key: entry.key, ids };
+    return now;
   });
   return moved ? next : selected;
 }
@@ -146,28 +150,13 @@ export function conditions(query) {
 }
 
 /**
- * Which grouping is on screen, as one string.
- *
- * The setting rides with the mode, and only while stacking is on: which
- * assignment the grid was reading is what makes a set of groups mean anything,
- * and a reader who never moved a knob was looking at the default, which the two
- * nulls say more honestly than a number copied out of the server would.
- *
- * This is also what empties a selection. A filter or a sort changes the *view*
- * and the picks still name stacks the grid still groups; the toggle and the two
- * knobs change the *grouping*, and after one of those the stacks the picks named
- * do not exist. So the two questions — what was on screen, and whether a pick
- * still means anything — are one string rather than two lists of knobs kept in
- * step.
+ * The grouping a selection was made under, as one string. It is in the report, and a
+ * change of it empties the selection: the stacks that were picked no longer exist. The
+ * look is not in it, being only how the same stacks are drawn.
  */
 export function grouping(stacking) {
   if (!stacking.on) return "off";
-  return (
-    "on" +
-    (stacking.strictness === null && stacking.linkage === null
-      ? ""
-      : ` strictness=${stacking.strictness} linkage=${stacking.linkage}`)
-  );
+  return stacking.level === null ? "on" : `on level=${stacking.level}`;
 }
 
 /** The conditions line, then the selected ids grouped as the grid grouped them. */
