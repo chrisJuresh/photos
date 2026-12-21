@@ -180,6 +180,9 @@ def counted(conn, query: browse.Query) -> int:
         ({"year": "2025"}, [7, 1]),
         ({"year": ["2025", "2010"]}, [7, 1, 8]),
         ({"month": "7"}, [7, 1]),
+        ({"day": "2025-07-04"}, [7, 1]),
+        ({"day": "2025-07-05"}, []),
+        ({"day": "2025-07-04", "camera": "Cam B"}, []),
         ({"month": ["2", "12"]}, [5, 2]),
         ({"orient": "landscape"}, [7, 1, 3, 6, 8]),
         ({"orient": "portrait"}, [2]),
@@ -427,6 +430,12 @@ def test_an_undated_tile_is_not_offered_as_a_year(catalog, tmp_path):
         ({"year": "2025-07"}, "year"),
         ({"year": "202x"}, "year"),
         ({"month": "0"}, "month"),
+        ({"day": "2025-7-4"}, "day"),
+        ({"day": "20250704"}, "day"),
+        ({"day": "2025-02-30"}, "day"),
+        ({"day": "2025-07-04\n"}, "day"),
+        ({"day": ""}, "day"),
+        ({"day": ["2025-07-04", "2025-07-05"]}, "day"),
         ({"month": "13"}, "month"),
         ({"month": "july"}, "month"),
         ({"sort": "cheapest"}, "sort"),
@@ -1074,3 +1083,36 @@ def test_the_sort_key_is_never_null(catalog):
             f"WHERE ({sort.key}) IS NULL"
         ).fetchone()[0]
         assert nulls == 0, name
+
+
+# -- one day -------------------------------------------------------------
+
+
+def test_a_day_names_its_nearest_days_that_hold_something(catalog):
+    """The neighbours skip empty days, and an end of the library has none."""
+    assert browse.around(catalog, "2025-07-04", ALL_KINDS) == {
+        "day": "2025-07-04", "count": 2, "previous": "2024-12-25", "next": "2026-02-14",
+    }
+    assert browse.around(catalog, "2010-08-22", ALL_KINDS)["previous"] is None
+    assert browse.around(catalog, "2026-02-14", ALL_KINDS)["next"] is None
+
+
+def test_a_days_neighbours_are_of_the_kinds_on_screen(catalog):
+    """The only photograph of 2023-01-15 is a video, so a view of stills steps over it."""
+    stills = ("image", "raw_image")
+    assert browse.around(catalog, "2022-06-01", ALL_KINDS)["next"] == "2023-01-15"
+    assert browse.around(catalog, "2022-06-01", stills)["next"] == "2024-12-25"
+
+
+def test_a_photo_knows_its_day(catalog):
+    assert browse.day_of(catalog, 1) == ("2025-07-04",)
+    assert browse.day_of(catalog, 999) is None
+
+
+def test_the_day_filter_seeks_the_sort_index(catalog):
+    sql, params = browse.page_sql(view(day="2025-07-04"), None)
+    plan = " ".join(
+        row[3] for row in catalog.execute("EXPLAIN QUERY PLAN " + sql, [*params, 10])
+    )
+    assert "photo_sort (sort_key>? AND sort_key<?)" in plan
+    assert "TEMP B-TREE" not in plan

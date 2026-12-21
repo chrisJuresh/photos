@@ -11,25 +11,19 @@ export const GAP = 4;
 export const TARGET_H = 220; // rows close once they fall to this height
 export const MAX_H = 340; // ...but the final ragged row must not become a billboard
 
-// The strip a stacked tile draws its card edges in, above its photograph. It is
-// a constant: a deck that grew with the stack would make a fifty-frame set
-// absurd, and — more importantly — the row's tiles share a box height, so the
-// band cannot be given to the stacked ones alone. See
-// `docs/adr/0002-decks-rise-into-the-row-gap.md`.
-export const DECK_H = 12;
+// The room around each photograph, in px. A stack's other photographs show in the
+// gaps, so each look opens the gaps it needs — for every tile, stacked or not, which
+// is what keeps a row's edges level. `lead` is the space above the first row,
+// `trail` the space kept beside the last photograph of each.
+export const SPACING = {
+  plain: { gap: GAP, row: GAP, lead: 0, trail: 0 },
+  pile: { gap: 22, row: 34, lead: 14, trail: 0 },
+  fan: { gap: 28, row: 30, lead: 14, trail: 12 },
+  sheaf: { gap: 10, row: 36, lead: 26, trail: 0 },
+};
 
-// Between rows, so there is room for the strip above every one of them. The gap
-// *within* a row is `GAP`, unchanged: a deck rises, it does not spread. Splitting
-// the one constant into two is what buys the alignment, at the cost of a few
-// percent of vertical density.
-export const ROW_GAP = GAP + DECK_H;
-
-// Card edges, at most. Past a handful of frames the only true statement a tile
-// can make is "many", and six edges say it.
-export const DECK_MAX = 6;
-const DECK_STEP = 5; // horizontal taper per card, px...
-const DECK_TAPER = 0.025; // ...capped at this fraction of the tile's width
-const DECK_FADE = 9; // per card, in percent of opacity
+// How many photographs show behind a cover, whatever the size of the stack.
+export const PRINTS = 3;
 
 export function aspect(item) {
   // Null dimensions are the common case in triage, not the rare one: 641,764
@@ -43,7 +37,7 @@ export function aspect(item) {
 // full — the trailing partial row waits for the next page — so rows[k] never
 // changes after being pushed and nothing already on screen can move. That is
 // the whole of "no layout shift"; there is no measuring step anywhere.
-export function packRows(source, from, avail, atEnd, emit) {
+export function packRows(source, from, avail, atEnd, emit, gap = GAP) {
   let start = from;
   while (start < source.length) {
     let end = start;
@@ -52,7 +46,7 @@ export function packRows(source, from, avail, atEnd, emit) {
     while (end < source.length) {
       sum += aspect(source[end]);
       end++;
-      height = (avail - GAP * (end - start - 1)) / sum;
+      height = (avail - gap * (end - start - 1)) / sum;
       if (height <= TARGET_H) break;
     }
     if (height > TARGET_H && !atEnd) break; // incomplete: hold it back
@@ -76,7 +70,7 @@ export function packRows(source, from, avail, atEnd, emit) {
 // (`Overlay.svelte` packs the fanned-out sheet with a third solution of the same
 // relation -- fixed box, height gives -- which is the dual problem and stays
 // where it is.)
-export function rowBoxes(row, items, avail) {
+export function rowBoxes(row, items, avail, gap = GAP) {
   const boxes = [];
   let x = 0;
   for (let i = row.from; i < row.to; i++) {
@@ -85,40 +79,69 @@ export function rowBoxes(row, items, avail) {
     const last = i === row.to - 1;
     const w = last ? avail - x : Math.round(aspect(items[i]) * row.height);
     boxes.push({ index: i, x, w });
-    x += w + GAP;
+    x += w + gap;
   }
   return boxes;
 }
 
-// The card edges a tile draws when it stands for a stack of `size` frames, at
-// `width` pixels wide. Front to back: card 0 is the one nearest the photograph.
-//
-// `top` is measured down from the top of the strip and `inset` in from both of
-// the tile's sides, so a card is the box `[inset, top]` to `[width - inset,
-// DECK_H]` — every card reaching the photograph's top edge, nested, painted back
-// to front, and only its topmost sliver visible. The strip is `DECK_H` at every
-// size; a deeper stack packs more, thinner, tighter-spaced edges into it, which
-// is what a thick deck actually looks like edge-on.
-//
-// `size` is the page's `n`, which is absent with stacking off — undefined is a
-// stack of one by another name, and draws nothing.
-export function deck(size, width) {
-  const count = Math.min((size | 0) - 1, DECK_MAX);
-  if (count < 1) return [];
-  // Capped from both sides: `DECK_STEP` keeps a 1440px last-row tile from
-  // splaying, the fraction keeps a narrow portrait tile from becoming a wedge.
-  const step = Math.min(DECK_STEP, width * DECK_TAPER);
-  const cards = [];
-  for (let i = 1; i <= count; i++) {
-    cards.push({
-      top: Math.round((DECK_H * (count - i)) / count),
-      inset: Math.round(i * step),
-      // Integer percent, so the value lands on the decimal it reads as rather
-      // than on whatever a chain of float multiplies leaves behind.
-      opacity: (100 - (i - 1) * DECK_FADE) / 100,
-    });
+/** Which of a stack's other frames show behind its cover: up to `PRINTS`, spread
+ * through the stack so a long burst does not show three copies of one instant. */
+export function peeks(item) {
+  const rest = (item.m ?? []).filter((frame) => frame.id !== item.id);
+  if (rest.length <= PRINTS) return rest;
+  return Array.from({ length: PRINTS }, (_, i) => rest[Math.floor(((i + 0.5) * rest.length) / PRINTS)]);
+}
+
+const DEG = Math.PI / 180;
+// Per print, nearest the cover first: the way it leans, how much of the full lean, and
+// where it slides. Alternating, so a pile never reads as a fan.
+const LEANS = [
+  { turn: 1, x: 0.5, y: -0.55 },
+  { turn: -0.8, x: -0.75, y: 0.35 },
+  { turn: 0.45, x: -0.35, y: -1 },
+];
+
+/**
+ * Where `count` prints sit behind a `w` by `h` cover, nearest first, as offsets of
+ * their centres in px, a turn in degrees and a scale: `rest` as the pile lies and
+ * `open` when it is pointed at. `seed` varies one pile from the next.
+ *
+ * `rest` stays inside the gap `SPACING` opens round the tile, whatever its shape — the
+ * lean is worked back from the room there is — so prints never cover a neighbour.
+ */
+export function prints(look, count, w, h, seed = 0) {
+  const space = SPACING[look];
+  const out = [];
+  for (let i = 0; i < Math.min(count, PRINTS); i++) {
+    const at = i + 1;
+    if (look === "sheaf") {
+      const card = (step) => {
+        const s = 1 - Math.min(0.04, 14 / w) * at;
+        return { x: 0, y: -step * at - (h * (1 - s)) / 2, r: 0, s };
+      };
+      out.push({ rest: card(count === 1 ? 11 : 8), open: card(count === 1 ? 20 : 15) });
+    } else if (look === "fan") {
+      // Swung about a point below the cover, all one way, like a hand of cards.
+      const card = (reach, lift) => {
+        const r = Math.asin(Math.min(0.2, reach / (1.6 * h), reach / w)) * (at / count);
+        return { x: 1.1 * h * Math.sin(r), y: 1.1 * h * (1 - Math.cos(r)) - lift * at, r: r / DEG, s: 1 };
+      };
+      out.push({ rest: card(space.gap - 6, 2.5), open: card(space.gap + 14, 5) });
+    } else {
+      const lean = LEANS[i];
+      const flip = seed % 2 ? -1 : 1;
+      const card = (reach, most) => {
+        const slide = reach * 0.42;
+        const x = lean.x * flip * slide;
+        const y = lean.y * slide;
+        const room = reach - Math.max(Math.abs(x), Math.abs(y));
+        const r = Math.min(most * DEG, Math.asin(Math.min(1, (2 * room) / Math.max(w, h))));
+        return { x, y, r: (lean.turn * flip * r) / DEG, s: 1 };
+      };
+      out.push({ rest: card(space.gap - 6, 5), open: card(space.gap + 12, 8) });
+    }
   }
-  return cards;
+  return out;
 }
 
 // Which tiles a rubber-band box covers, as indices into `items`, in the order
@@ -135,11 +158,7 @@ export function deck(size, width) {
 // way round; the drag is what knows which of its two corners came first. Both
 // ends are inclusive, because the reader cannot see which pixel they pressed.
 //
-// A tile is its photograph here, not its element: a stacked one stands `DECK_H`
-// taller, into the row gap above it, and a box drawn in that gap is a box over
-// the space between two rows in every other respect. Sweeping the deck would
-// make the gap catch tiles for stacked rows and not for unstacked ones, which
-// is a rule nobody could see.
+// A tile is its cover: the prints showing round it in the gap are not swept.
 //
 // The row span comes from the same binary search the renderer windows with, so
 // this is O(log rows + tiles in the box) rather than a walk of a sheet that
@@ -147,14 +166,14 @@ export function deck(size, width) {
 // than reporting an empty span, so each end is checked against its own row here:
 // a box dragged into the reserved height below the last packed row is over
 // nothing, and clamping alone would call that the last row.
-export function tilesIn(rows, items, avail, rect) {
+export function tilesIn(rows, items, avail, rect, gap = GAP) {
   const span = visibleRows(rows, rect.top, rect.bottom);
   if (!span) return [];
   const hits = [];
   for (let r = span[0]; r <= span[1]; r++) {
     const row = rows[r];
     if (row.top > rect.bottom || row.top + row.height < rect.top) continue;
-    for (const box of rowBoxes(row, items, avail)) {
+    for (const box of rowBoxes(row, items, avail, gap)) {
       if (box.x <= rect.right && box.x + box.w >= rect.left) hits.push(box.index);
     }
   }

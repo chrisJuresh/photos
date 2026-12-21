@@ -90,3 +90,11 @@ def test_the_adapter_reaches_any_named_export():
     geometry, the marquee hit-test, the marking reducer and the share formatter."""
     assert call(LAYOUT, "aspect", {"w": 300, "h": 200}) == 1.5
     assert call(LAYOUT, "aspect", {"w": None, "h": None}) == 1
+
+
+@needs_node
+def test_a_look_with_wider_gaps_still_fills_the_row():
+    row = {"top": 0, "height": 220, "from": 0, "to": 3}
+    result = call(LAYOUT, "rowBoxes", row, square(3), 220 * 3 + 22 * 2, 22)
+    assert [box["x"] for box in result] == [0, 242, 484]
+    assert result[-1]["w"] == 220

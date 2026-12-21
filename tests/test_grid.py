@@ -515,6 +515,37 @@ def test_filters_select_over_http(grid):
     assert len(both["photos"]) == len(portrait["photos"]) + len(square["photos"])
 
 
+def test_the_day_route_finds_a_photos_day_and_steps_to_the_next(grid):
+    photo, key = next((row[0], row[3]) for row in grid.rows if row[2] == "image")
+    body = get_json(grid.port, f"/api/day?photo={photo}")
+    assert body["day"] == key[:10]
+    page = get_json(grid.port, f"/api/photos?sort=oldest&day={body['day']}")
+    assert body["count"] == page["total"] == len(page["photos"])
+    assert photo in [one["id"] for one in page["photos"]]
+    beyond = get_json(grid.port, f"/api/day?day={body['next']}")
+    assert beyond["previous"] == body["day"]
+
+
+def test_an_undated_photo_was_taken_on_no_day(make_grid):
+    grid = make_grid(count=2)
+    conn = sqlite3.connect(grid.roots.catalog_db)
+    conn.execute("UPDATE photo SET sort_key = ? WHERE id = 1", (synthetic.UNDATED,))
+    conn.commit()
+    conn.close()
+    assert get_json(grid.port, "/api/day?photo=1") == {
+        "day": None, "count": 0, "previous": None, "next": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "query, status",
+    [("", 400), ("day=soon", 400), ("photo=x", 400), ("photo=-1", 400), ("photo=99999", 404),
+     ("day=2025-01-01&kind=nope", 400)],
+)
+def test_a_malformed_day_request_is_refused(grid, query, status):
+    assert http_request(grid.port, "GET", f"/api/day?{query}")[0] == status
+
+
 def test_the_total_follows_the_whole_filter_set(grid):
     """Not just `kind`: a scrollbar sized for the unfiltered library under a
     filter that removes four fifths of it is a bar that lies."""

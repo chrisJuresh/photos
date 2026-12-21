@@ -146,28 +146,13 @@ export function conditions(query) {
 }
 
 /**
- * Which grouping is on screen, as one string.
- *
- * The setting rides with the mode, and only while stacking is on: which
- * assignment the grid was reading is what makes a set of groups mean anything,
- * and a reader who never moved a knob was looking at the default, which the two
- * nulls say more honestly than a number copied out of the server would.
- *
- * This is also what empties a selection. A filter or a sort changes the *view*
- * and the picks still name stacks the grid still groups; the toggle and the two
- * knobs change the *grouping*, and after one of those the stacks the picks named
- * do not exist. So the two questions — what was on screen, and whether a pick
- * still means anything — are one string rather than two lists of knobs kept in
- * step.
+ * The grouping a selection was made under, as one string. It is in the report, and a
+ * change of it empties the selection: the stacks that were picked no longer exist. The
+ * look is not in it, being only how the same stacks are drawn.
  */
 export function grouping(stacking) {
   if (!stacking.on) return "off";
-  return (
-    "on" +
-    (stacking.strictness === null && stacking.linkage === null
-      ? ""
-      : ` strictness=${stacking.strictness} linkage=${stacking.linkage}`)
-  );
+  return stacking.level === null ? "on" : `on level=${stacking.level}`;
 }
 
 /** The conditions line, then the selected ids grouped as the grid grouped them. */

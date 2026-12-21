@@ -50,6 +50,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, replace
+from datetime import date
 
 # The three scalars that live inside `file.quality` as JSON rather than in a
 # column of their own. json1 is compiled into the stdlib's SQLite (3.50.4 here),
@@ -339,6 +340,7 @@ COLUMNS: dict[str, str] = {"ext": "f.ext", "camera": "f.camera", "lens": "f.lens
 NULLABLE = frozenset({"camera", "lens"})
 
 _YEAR = re.compile(r"^[0-9]{4}$")
+_DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 _DIGITS = re.compile(r"^[0-9]{1,9}$")
 
 
@@ -451,6 +453,7 @@ class Query:
     # the other.
     strictness: int = DEFAULT_STRICTNESS
     linkage: str = DEFAULT_LINKAGE
+    day: str | None = None  # YYYY-MM-DD, one calendar day
 
     @property
     def ordering(self) -> Sort:
@@ -541,7 +544,23 @@ def parse(
         stack=parse_stack(params.get("stack", [])),
         strictness=strictness,
         linkage=linkage,
+        day=parse_day(params.get("day", [])),
     )
+
+
+def parse_day(values: list[str]) -> str | None:
+    """One real calendar day as `YYYY-MM-DD`, or None when none was asked for."""
+    if not values:
+        return None
+    day = values[-1]
+    # The pattern as well as the parse: `fromisoformat` also takes `20250704`.
+    if len(values) > 1 or not _DAY.match(day):
+        raise BadFilter("day")
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise BadFilter("day") from None
+    return day
 
 
 def _placeholders(count: int) -> str:
@@ -550,6 +569,50 @@ def _placeholders(count: int) -> str:
 
 def _direction(sort: Sort) -> str:
     return "DESC" if sort.descending else "ASC"
+
+
+# `substr(p.sort_key, 1, 10) = ?`, written as a range so it is a seek on `photo_sort`
+# rather than a walk of it. '~' sorts after every character a timestamp holds.
+_IN_DAY = "p.sort_key >= ? AND p.sort_key < ?"
+
+
+def _day_range(day: str) -> list[str]:
+    return [day, day + "~"]
+
+
+def day_of(conn, photo_id: int) -> tuple[str | None] | None:
+    """The day a photo was taken, as a row: `(None,)` if undated, None if no such photo."""
+    row = conn.execute("SELECT sort_key FROM photo WHERE id = ?", (photo_id,)).fetchone()
+    if row is None:
+        return None
+    return (row[0][:10] if _DAY.match(row[0][:10]) else None,)
+
+
+def around(conn, day: str, kinds: tuple[str, ...]) -> dict:
+    """How many tiles a day holds, and the nearest days either side that hold any."""
+    source = (
+        "FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256 "
+        f"WHERE f.kind IN ({_placeholders(len(kinds))}) AND "
+    )
+    first, last = _day_range(day)
+
+    def nearest(term: str, bound: str, direction: str) -> str | None:
+        row = conn.execute(
+            f"SELECT substr(p.sort_key, 1, 10) {source} {term} "
+            f"ORDER BY p.sort_key {direction} LIMIT 1",
+            [*kinds, bound],
+        ).fetchone()
+        return row[0] if row else None
+
+    return {
+        "day": day,
+        "count": conn.execute(
+            f"SELECT count(*) {source} {_IN_DAY}", [*kinds, first, last]
+        ).fetchone()[0],
+        # Undated photos sort on '-', which is below every digit and is not a day.
+        "previous": nearest("p.sort_key >= '0' AND p.sort_key < ?", first, "DESC"),
+        "next": nearest("p.sort_key >= ?", last, "ASC"),
+    }
 
 
 def where(query: Query) -> tuple[list[str], list]:
@@ -577,6 +640,10 @@ def where(query: Query) -> tuple[list[str], list]:
         if len(values) != len(tokens):
             parts.append(f"{column} IS NULL")
         terms.append(" OR ".join(parts))
+
+    if query.day is not None:
+        terms.append(_IN_DAY)
+        params += _day_range(query.day)
 
     if query.years:
         terms.append(f"substr(p.sort_key, 1, 4) IN ({_placeholders(len(query.years))})")
