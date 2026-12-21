@@ -1,58 +1,37 @@
-# Every absolute path this build uses.
-#
-# This file is the only place a drive letter appears. No module hardcodes a path;
-# they all read it through photolib/config.py. Paths are single-quoted TOML
-# literal strings so Windows backslashes survive unescaped.
-#
-# Nothing here is created by the loader. A path pointing at something that does
-# not exist yet is normal — G:\vault and E:\photolib are made by the step that
-# first needs them.
+# Every absolute path the project uses, read through photolib/config.py. This is the only
+# place a drive letter appears. Single-quoted so backslashes survive unescaped.
 
-# Read-only source tree. Only step 7's `restic backup` ever opens it for write.
+# The original source tree. Read-only.
 photos_root = 'G:\photos'
 
-# restic repository holding G:\photos. Same physical disk as the source, which is
-# why deletion is gated on the off-site upload and not on this existing.
+# restic repository holding G:\photos, on the same physical disk.
 restic_repo = 'G:\ResticPhotos'
 
-# v1's vault. Read-only: its objects are re-hashed, adopted, and in step 14
-# hardlinked into vault_root. Never written to before then.
+# The previous vault. Read-only; photolib/substrates.py still reads its derivatives.
 mediavault_root         = 'G:\MediaVault'
 mediavault_manifest_db  = 'G:\MediaVault\state\manifest.sqlite3'
 
-# The new vault. Canonical objects at <aa>\<bb>\<sha256><.ext>.
+# The vault. Canonical objects at <aa>\<bb>\<sha256><.ext>.
 vault_root   = 'G:\vault'
 staging_root = 'G:\vault\.staging'
 deriv_root   = 'G:\vault\deriv'
 meta_root    = 'G:\vault\meta'
 
-# NVMe. Read on every scroll, so it does not live on the USB HDD.
+# On the NVMe because the website reads them: 384px grid tiles and 1536px substrates.
 thumb_root = 'E:\photolib\thumb'
-
-# The 1536px tier, read when a stack is opened. Adopted from the two trees that
-# hold it -- see photolib/substrates.py -- for the same reason as thumb_root: a
-# frame off the USB HDD measured 40 ms against 9 ms here.
 substrate_root = 'E:\photolib\substrate'
 
-# catalog is regenerable and written only by the pipeline; state holds human
-# decisions, is irreplaceable, and is written only by the app.
+# catalog is regenerable; state holds the triage decisions and is not.
 catalog_db = 'E:\photolib\catalog.sqlite3'
 state_db   = 'E:\photolib\state.sqlite3'
 
-# Where `python -m archive.pipeline.backup_state` snapshots state.sqlite3. Must be a
-# DIFFERENT physical disk from state_db -- C: is the SATA SSD, E: is the NVMe, so
-# a dead E: does not take the triage decisions with it. The module refuses to
-# write a snapshot onto the source's own volume. This is not an off-site backup:
-# it survives a dead drive, not a dead building.
+# Where photolib.pipeline.backup_state snapshots state_db. Must be another physical disk;
+# it refuses the same volume.
 backup_root = 'C:\photolib-backups'
 
-# The single containment root /api/reveal resolves against. A set of roots is how
-# path-escape bugs happen, so there is exactly one. Step 14 moved the objects into
-# the vault, so this moved with them -- together with the base `grid` joins a
-# relpath to, which is `vault_root` now and was `mediavault_root` before. Changing
-# one without the other refuses every reveal rather than revealing a wrong file.
+# The single root /api/reveal proves containment against. `grid` joins relpaths to
+# vault_root, so the two move together.
 reveal_root = 'G:\vault'
 
-# Not a path. Passed to restic as --password-command; the password itself is a
-# DPAPI blob readable only by this account, and never appears on a command line.
+# Passed to restic as --password-command. The password is a DPAPI blob, not in here.
 restic_password_command = 'powershell -NoProfile -File C:/Users/Chris/.restic-pw.ps1'
