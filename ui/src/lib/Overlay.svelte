@@ -5,12 +5,16 @@
   // Frames are drawn from `/d/`, the 1536px tier. The cover and the prints that showed
   // behind it fly out of the tile into their places, and back on the way out; the rest
   // arrive where they belong. The arrows ask to step to the next tile and App decides.
-  import { onMount } from "svelte";
+  //
+  // Pressing a photograph of a stack makes it large, in place, and then the arrows step
+  // through the stack instead.
+  import { onMount, tick } from "svelte";
+  import { flip } from "svelte/animate";
   import { count } from "./api.js";
   import { dayLabel } from "./day.js";
   import { takenOut } from "./fixes.js";
   import { refract } from "./glass.js";
-  import { GAP, aspect } from "./layout.js";
+  import { largeIn, onto, sheetOf } from "./frames.js";
 
   let {
     frames = [],
@@ -28,7 +32,7 @@
     // Corrects the stack: `cover` or `remove` with a frame, or `reset`.
     onfix = () => {},
     fixing = false,
-    // The same stack redrawn after a correction, so nothing flies in again.
+    // Stepped to, or the same stack redrawn after a correction, so nothing flies in.
     still = false,
     back = false,
     forward = false,
@@ -53,11 +57,9 @@
   const TOP = $derived(narrow ? 64 : 28);
   const SIDE = $derived(narrow ? 12 : 72);
 
-  // A tile that stood for one photograph opens as one frame, so the label has
-  // to say that rather than "1 frames in this stack" — there is no stack.
-  const label = $derived(
-    frames.length === 1 ? "one photograph" : `${frames.length} frames in this stack`,
-  );
+  const stacked = $derived(frames.length > 1);
+
+  const label = $derived(stacked ? `${frames.length} photos in this stack` : "One photo");
 
   // Where the cover landed, as an index into the frames on screen.
   const coverAt = $derived(frames.findIndex((frame) => frame.id === cover));
@@ -67,109 +69,31 @@
   // mutation: `$state` does not proxy a Set, so reassignment is what redraws.
   let loaded = $state(new Set());
 
-  // The shortest row the bisection will settle for, and how many halvings it
-  // takes. Four pixels because a row thinner than that is not a photograph any
-  // more; twenty-five halvings of a window's height land inside a thousandth of
-  // a pixel, which is past what a rounded box can show.
-  const MIN_ROW = 4;
-  const PASSES = 25;
-
-  // Where a frame sits before the window has been measured. A box per frame at
-  // all times rather than an empty list, so nothing downstream has to ask
-  // whether this one has been laid out yet.
-  const UNPLACED = { x: 0, y: 0, w: 0, h: 0 };
-
   const boxW = $derived(Math.max(0, width - SIDE * 2));
   const boxH = $derived(Math.max(0, height - TOP - BOTTOM));
+  const sheet = $derived(sheetOf(frames, boxW, boxH));
+
+  // The frame being looked at large, as `{id, at}`, or null for the whole stack.
+  let large = $state(null);
+  const largeAt = $derived(largeIn(frames, large));
   const boxes = $derived(
-    boxW > 0 && boxH > 0 ? pack(frames, boxW, boxH) : frames.map(() => UNPLACED),
+    sheet.map((box, at) => (at === largeAt ? sheetOf([frames[at]], boxW, boxH)[0] : box)),
   );
+  const tally = $derived(
+    largeAt >= 0 ? `${largeAt + 1} of ${frames.length}` : `${frames.length} photos`,
+  );
+  // What the actions act on.
+  const subject = $derived(frames[largeAt >= 0 ? largeAt : Math.max(0, coverAt)]);
 
-  // --- layout --------------------------------------------------------------
-  //
-  // Justified rows that fill a fixed box, which is the other half of the problem
-  // `layout.js` solves. There the row height is settled and the sheet grows down
-  // for as long as it has to; here the box is the window and the height is what
-  // gives. They share `aspect` and the gap, and nothing else would be shared by
-  // making one call the other.
-
-  /** Where the rows break if they are packed at `h`, with each row's aspect sum. */
-  function rowsAt(items, avail, h) {
-    const rows = [];
-    let from = 0;
-    let sum = 0;
-    for (let i = 0; i < items.length; i++) {
-      sum += aspect(items[i]);
-      if (sum * h + GAP * (i - from) >= avail) {
-        rows.push({ from, to: i + 1, sum });
-        from = i + 1;
-        sum = 0;
-      }
-    }
-    if (from < items.length) rows.push({ from, to: items.length, sum });
-    return rows;
-  }
-
-  // Every row justified to the full width, except a trailing partial one — which
-  // keeps the height it was packed at instead of being stretched to fill a row
-  // it does not have the frames for. Same instinct as `layout.MAX_H`.
-  function heights(rows, avail, cap) {
-    return rows.map((row, index) => {
-      const h = (avail - GAP * (row.to - row.from - 1)) / row.sum;
-      return index === rows.length - 1 && h > cap ? cap : h;
-    });
-  }
-
-  function stackHeight(rows, avail, cap) {
-    return (
-      heights(rows, avail, cap).reduce((a, b) => a + b, 0) + GAP * (rows.length - 1)
-    );
-  }
-
-  /**
-   * The frames' boxes, largest that fit. Taller rows hold fewer frames and so
-   * stack deeper, which makes the total height monotone in the packing height —
-   * so this bisects for the tallest row that still fits rather than solving it.
-   * Thirty passes over at most 51 frames, once per resize.
-   */
-  function pack(items, avail, limit) {
-    let lo = MIN_ROW;
-    let hi = Math.max(MIN_ROW, limit);
-    for (let i = 0; i < PASSES; i++) {
-      const mid = (lo + hi) / 2;
-      if (stackHeight(rowsAt(items, avail, mid), avail, mid) <= limit) lo = mid;
-      else hi = mid;
-    }
-    const rows = rowsAt(items, avail, lo);
-    const tall = heights(rows, avail, lo);
-    const out = [];
-    let y = (limit - (tall.reduce((a, b) => a + b, 0) + GAP * (rows.length - 1))) / 2;
-    rows.forEach((row, index) => {
-      const h = tall[index];
-      const widths = [];
-      for (let i = row.from; i < row.to; i++) widths.push(aspect(items[i]) * h);
-      const span = widths.reduce((a, b) => a + b, 0) + GAP * (widths.length - 1);
-      let x = (avail - span) / 2;
-      for (const w of widths) {
-        out.push({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
-        x += w + GAP;
-      }
-      y += h + GAP;
-    });
-    return out;
-  }
-
-  // The transform that puts a frame back where the tile drew it: the offset and
-  // scale that map its box here onto that one. A custom property for a keyframe to start
-  // or end on, so opening needs no second render and closing is the same thing backwards.
-  function flight(frame, box) {
-    const from = frame.id === cover ? origin : prints.get(frame.id);
-    if (!from || !box.w || !box.h) return null;
-    const dx = from.left + from.width / 2 - (SIDE + box.x + box.w / 2);
-    const dy = from.top - drift + from.height / 2 - (TOP + box.y + box.h / 2);
-    return (
-      `translate(${dx}px, ${dy}px) ` +
-      `scale(${from.width / box.w}, ${from.height / box.h})`
+  // The transform that puts a frame back where the tile drew it. A custom property for a
+  // keyframe to start or end on, so opening needs no second render and closing is the same
+  // thing backwards. A large frame goes home as the cover: there may be no print of it.
+  function flight(frame, box, at) {
+    const from = frame.id === cover || at === largeAt ? origin : prints.get(frame.id);
+    if (!from) return null;
+    return onto(
+      { x: from.left - SIDE, y: from.top - drift - TOP, w: from.width, h: from.height },
+      box,
     );
   }
 
@@ -195,16 +119,99 @@
   // --- the actions ----------------------------------------------------------
 
   let taken = $state(null);
+  const subjectId = $derived(subject?.id);
 
-  // After a moment, so holding an arrow down does not ask once per photograph.
+  // After a moment, so holding an arrow down does not ask once per photograph. The last
+  // answer stands until the next one is here: clearing it made the bar blink on each step.
   $effect(() => {
-    const id = cover;
-    taken = null;
+    const id = subjectId;
+    // False once another photograph is asked about, or the overlay has closed.
+    let live = true;
     const timer = setTimeout(async () => {
       const found = await caption(id);
-      if (id === cover) taken = found;
+      if (live) taken = found;
     }, 90);
-    return () => clearTimeout(timer);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  });
+
+  // --- one of the stack, large ----------------------------------------------
+
+  const GROW_MS = 220;
+  const HELD_MS = 110; // a held arrow goes no faster than this
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // The frame on its way between its place in the stack and filling the window. It is
+  // over the others until it lands.
+  let moving = $state(null);
+  let growth = null;
+  let held = 0;
+
+  const frameAt = (at) => pane?.querySelectorAll(".frame")[at];
+
+  function settle() {
+    growth?.cancel();
+    growth = null;
+    moving = null;
+  }
+
+  // From wherever it is drawn now, so turning back half way does not jump.
+  async function resize(at, next) {
+    const area = pane.querySelector(".frames").getBoundingClientRect();
+    const now = frameAt(at).getBoundingClientRect();
+    settle();
+    large = next;
+    if (calm()) return;
+    moving = frames[at].id;
+    await tick();
+    if (!pane) return; // closed meanwhile
+    const from = { x: now.left - area.left, y: now.top - area.top, w: now.width, h: now.height };
+    const run = frameAt(at)?.animate(
+      { transform: [onto(from, boxes[at]) ?? "none", "none"] },
+      { duration: GROW_MS, easing: "cubic-bezier(0.22, 0.61, 0.36, 1)" },
+    );
+    if (!run) return settle();
+    growth = run;
+    run.onfinish = () => growth === run && settle();
+  }
+
+  // The pane takes the keyboard while one is large, so no focus ring is drawn round the
+  // photograph being compared. Somebody using the keyboard gets their place back after.
+  let keyed = false;
+
+  function enlarge(at, byKey) {
+    if (leaving) return;
+    keyed = byKey;
+    resize(at, { id: frames[at].id, at });
+    pane.focus({ preventScroll: true });
+  }
+
+  async function shrink() {
+    const at = largeAt;
+    await resize(at, null);
+    if (keyed && pane) frameAt(at)?.querySelector(".picture")?.focus({ preventScroll: true });
+  }
+
+  // At once and in the same place: what changes between two frames is then the difference
+  // between them, and nothing else.
+  function turn(delta) {
+    const at = largeAt + delta;
+    if (at < 0 || at >= frames.length) return;
+    settle();
+    large = { id: frames[at].id, at };
+  }
+
+  // A correction can take away the button that made it, and a step takes everything. The
+  // keyboard stays in here either way.
+  $effect(() => {
+    void largeAt;
+    // Or the next stack stepped to would open with one of it large.
+    if (frames.length < 2) large = null;
+    tick().then(() => {
+      if (document.activeElement === document.body) pane?.focus({ preventScroll: true });
+    });
   });
 
   // --- the arrows ----------------------------------------------------------
@@ -242,6 +249,7 @@
   // is already going.
   function leave() {
     if (leaving) return;
+    settle();
     drift = window.scrollY - anchor;
     leaving = true;
     leaveTimer = setTimeout(onclose, LEAVE_MS);
@@ -249,13 +257,47 @@
 
   // Stepping while the exit is playing would hand the pane a fresh set of
   // frames to fade out and a tile the reader is no longer arriving at.
-  function stepBy(delta, held = false) {
-    if (!leaving) onstep(delta, held);
+  function stepBy(delta, repeat = false) {
+    if (leaving) return;
+    if (largeAt < 0) {
+      onstep(delta, repeat);
+      return;
+    }
+    const now = performance.now();
+    if (repeat && now - held < HELD_MS) return;
+    held = now;
+    turn(delta);
+  }
+
+  // Tab goes round inside the pane: behind it is a grid nobody can see.
+  function round(event) {
+    const stops = [...pane.querySelectorAll("button:not(:disabled)")].filter((one) =>
+      one.checkVisibility({ visibilityProperty: true }),
+    );
+    const at = stops.indexOf(document.activeElement);
+    const inside = at >= 0 || document.activeElement === pane;
+    if (event.shiftKey ? at > 0 : inside && at < stops.length - 1) return;
+    event.preventDefault();
+    stops.at(event.shiftKey ? -1 : 0)?.focus();
   }
 
   function onkeydown(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Tab") {
+      round(event);
+      return;
+    }
     if (event.key === "Escape") {
-      leave();
+      if (largeAt >= 0 && !leaving) shrink();
+      else leave();
+      return;
+    }
+    // On a button these press it.
+    if ((event.key === "Enter" || event.key === " ") && event.target === pane) {
+      event.preventDefault();
+      if (event.repeat || !stacked) return;
+      if (largeAt >= 0) shrink();
+      else enlarge(Math.max(0, coverAt), false);
       return;
     }
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -268,21 +310,18 @@
   }
 
   // A click on nothing closes it. On `pointerdown`, because a `click` listener added while
-  // the opening click is still on its way up would be handed that same click.
+  // the opening click is still on its way up would be handed that same click. Only on the
+  // pane itself: a message lying over it is not outside the pictures.
   function onpointerdown(event) {
+    if (event.button !== 0 || !pane.contains(event.target)) return;
     if (!event.target.closest(".frame, .lane, .actions")) leave();
-  }
-
-  function reveal(frame) {
-    if (leaving) return;
-    onreveal(frame);
-    leave();
   }
 
   onMount(() => {
     pane?.focus();
     stir();
     return () => {
+      growth?.cancel();
       clearTimeout(restTimer);
       clearTimeout(leaveTimer);
     };
@@ -291,6 +330,25 @@
 
 <svelte:window {onkeydown} {onpointerdown} onpointermove={stir} />
 
+{#snippet star()}
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z" /></svg>
+{/snippet}
+
+<!-- The thumbnail first, which the grid has already read, so a frame is a picture from the
+     start and not an empty box waiting for the larger one. While one is large the picture
+     is decoded before it is shown: otherwise a step blinks. -->
+{#snippet picture(frame)}
+  <img class="thumb" src="/t/{frame.s}.webp" alt="" draggable="false" decoding="sync" fetchpriority="high" />
+  <img
+    class:loaded={loaded.has(frame.id)}
+    src="/d/{frame.s}.webp"
+    alt=""
+    draggable="false"
+    decoding={largeAt >= 0 ? "sync" : "async"}
+    onload={() => (loaded = new Set(loaded).add(frame.id))}
+  />
+{/snippet}
+
 <!-- The header's glass without the refraction, which would be a displacement map the size
      of the window, for a pane that has no rim to show it. The arrows do take it. -->
 <div
@@ -298,71 +356,72 @@
   class:resting
   class:leaving
   class:still
+  class:fixing
   bind:this={pane}
   bind:clientWidth={width}
   bind:clientHeight={height}
   style:--leave="{LEAVE_MS}ms"
   role="dialog"
+  aria-modal="true"
   aria-label={label}
   tabindex="-1"
 >
-  <div class="frames" style:inset="{TOP}px {SIDE}px {BOTTOM}px">
+  <div
+    class="frames"
+    class:one={largeAt >= 0}
+    class:moving={moving !== null}
+    style:inset="{TOP}px {SIDE}px {BOTTOM}px"
+  >
     {#each frames as frame, index (frame.id)}
       <div
         class="frame"
         class:cover={index === coverAt}
+        class:large={index === largeAt}
+        class:top={frame.id === moving}
         style:left="{boxes[index].x}px"
         style:top="{boxes[index].y}px"
         style:width="{boxes[index].w}px"
         style:height="{boxes[index].h}px"
-        class:flies={index === coverAt || prints.has(frame.id)}
-        style:--flight={flight(frame, boxes[index])}
+        class:flies={index === coverAt || prints.has(frame.id) || (leaving && index === largeAt)}
+        style:--flight={flight(frame, boxes[index], index)}
+        animate:flip={{ duration: largeAt >= 0 || calm() ? 0 : 220 }}
       >
-        <button
-          class="picture"
-          type="button"
-          title="Show in folder"
-          aria-label="Show in folder"
-          onclick={() => reveal(frame)}
-        >
-        <!-- The thumbnail the grid is already showing, so what flies is a picture and not
-             an empty box waiting for the larger one. -->
-        {#if index === coverAt || prints.has(frame.id)}
-          <img class="thumb" src="/t/{frame.s}.webp" alt="" />
+        {#if stacked}
+          <button
+            class="picture"
+            type="button"
+            aria-label={index === largeAt
+              ? "Back to the whole stack"
+              : `Enlarge photo ${index + 1} of ${frames.length}${index === coverAt ? ", the cover" : ""}`}
+            onclick={(event) => (index === largeAt ? shrink() : enlarge(index, event.detail === 0))}
+          >
+            {@render picture(frame)}
+          </button>
+        {:else}
+          <div class="picture">{@render picture(frame)}</div>
         {/if}
-        <img
-          class:loaded={loaded.has(frame.id)}
-          src="/d/{frame.s}.webp"
-          alt=""
-          decoding="async"
-          onload={() => (loaded = new Set(loaded).add(frame.id))}
-        />
-        </button>
-        {#if frames.length > 1 && name}
-          <div class="tools" class:small={boxes[index].w < 236}>
+        {#if stacked && name}
+          <div class="tools" class:small={boxes[index].w < 264} class:tiny={boxes[index].w < 130}>
             {#if index === coverAt}
-              <span class="is">Cover</span>
+              <span class="is" title="Cover">{@render star()}<span>Cover</span></span>
             {:else}
               <button
                 type="button"
                 title="Make cover"
                 aria-label="Make cover"
-                disabled={fixing}
                 onclick={() => onfix("cover", frame)}
               >
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z" /></svg>
-                <span>Make cover</span>
+                {@render star()}<span>Make cover</span>
               </button>
             {/if}
             <button
               type="button"
               title="Take out of stack"
               aria-label="Take out of stack"
-              disabled={fixing}
               onclick={() => onfix("remove", frame)}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
-              <span>Take out of stack</span>
+              <span>Take out</span>
             </button>
           </div>
         {/if}
@@ -370,19 +429,40 @@
     {/each}
   </div>
 
-  <div class="glass actions" class:narrow>
+  <div class="glass actions" class:narrow use:refract>
+    {#if stacked}<span class="count" aria-live="polite">{tally}</span>{/if}
     <span class="when">{taken?.day ? dayLabel(taken.day, narrow ? "short" : "long") : ""}</span>
-    {#if onsameday}
+    {#if largeAt >= 0 && name}
+      <!-- One button in both states, so the row holds still from frame to frame. -->
+      <button
+        class="crown"
+        class:on={largeAt === coverAt}
+        type="button"
+        aria-disabled={largeAt === coverAt}
+        onclick={() => largeAt !== coverAt && onfix("cover", subject)}
+      >
+        {@render star()}{largeAt === coverAt ? "Cover" : "Make cover"}
+      </button>
+      <button type="button" onclick={() => onfix("remove", subject)}>
+        {narrow ? "Take out" : "Take out of stack"}
+      </button>
+    {:else if onsameday}
       <button type="button" disabled={!taken?.day} onclick={() => onsameday(cover)}>
         Same day<span class="n">{taken?.day ? count(taken.count) : ""}</span>
       </button>
     {/if}
-    <button type="button" onclick={() => reveal(frames[Math.max(0, coverAt)])}>
-      Show in folder
-    </button>
-    {#if name && (frames.length > 1 || takenOut(name))}
-      <button class="reset" type="button" disabled={fixing} onclick={() => onfix("reset")}>
-        {frames.length > 1 ? "Reset stack" : "Put back in stack"}
+    {#if !(narrow && largeAt >= 0)}
+      <button
+        type="button"
+        title={stacked && largeAt < 0 ? "Show the cover in its folder" : null}
+        onclick={() => onreveal(subject)}
+      >
+        Show in folder
+      </button>
+    {/if}
+    {#if largeAt < 0 && name && (stacked || takenOut(name))}
+      <button class="reset" type="button" onclick={() => onfix("reset")}>
+        {stacked ? "Reset stack" : "Put back in stack"}
       </button>
     {/if}
   </div>
@@ -394,9 +474,9 @@
       class="glass puck"
       type="button"
       use:refract
-      title="Previous tile"
-      aria-label="Previous tile"
-      disabled={!back}
+      title="{largeAt >= 0 ? 'Previous in this stack' : 'Previous'} (Left arrow)"
+      aria-label={largeAt >= 0 ? "Previous in this stack" : "Previous"}
+      disabled={largeAt >= 0 ? largeAt === 0 : !back}
       onclick={() => stepBy(-1)}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
@@ -408,9 +488,9 @@
       class="glass puck"
       type="button"
       use:refract
-      title="Next tile"
-      aria-label="Next tile"
-      disabled={!forward}
+      title="{largeAt >= 0 ? 'Next in this stack' : 'Next'} (Right arrow)"
+      aria-label={largeAt >= 0 ? "Next in this stack" : "Next"}
+      disabled={largeAt >= 0 ? largeAt === frames.length - 1 : !forward}
       onclick={() => stepBy(1)}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5l7 7-7 7" /></svg>
@@ -418,7 +498,14 @@
   </div>
 
   <div class="lane close" style:width="{PUCK}px" style:right="{narrow ? SIDE : (SIDE - PUCK) / 2}px">
-    <button class="glass puck" type="button" use:refract title="Close" aria-label="Close" onclick={leave}>
+    <button
+      class="glass puck"
+      type="button"
+      use:refract
+      title={largeAt >= 0 ? "Close" : "Close (Esc)"}
+      aria-label="Close"
+      onclick={leave}
+    >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg>
     </button>
   </div>
@@ -470,6 +557,36 @@
     border: none;
     border-radius: inherit;
     background: none;
+  }
+
+  button.picture {
+    cursor: zoom-in;
+  }
+
+  .large button.picture {
+    cursor: zoom-out;
+  }
+
+  /* One of them large. The rest are gone at once when stepping, and fade only while it
+     grows out of its place or goes back to it. */
+  .one .frame:not(.large) {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .moving .frame {
+    transition:
+      opacity 180ms var(--ease),
+      visibility 180ms;
+  }
+
+  .frame.top {
+    z-index: 2;
+  }
+
+  .one .tools,
+  .moving .tools {
+    display: none;
   }
 
   /* Out of the tile behind the pane and into place, the cover over the rest. */
@@ -535,19 +652,22 @@
       animation: none;
     }
 
-    /* Which leaves the cover unmarked, and marking it is the whole of why the
-       movement exists. So it is said in the one way that costs no movement: a
-       ring, dashed rather than the solid one focus draws, for as long as the
-       pane is open. */
-    .frame.cover {
-      outline: 2px dashed var(--accent);
-      outline-offset: 2px;
+    .moving .frame {
+      transition: none;
     }
   }
 
+  /* Over the photograph: an outline is painted under what the button holds. */
   .picture:focus-visible {
-    outline: 3px solid var(--accent);
-    outline-offset: -3px;
+    outline: none;
+  }
+
+  .picture:focus-visible::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 3px solid var(--accent);
+    border-radius: inherit;
   }
 
   /* Absolute, because the cover carries two of these: the thumbnail it flies
@@ -577,46 +697,47 @@
     opacity: 1;
   }
 
-  /* What can be done with one frame of a stack, over its foot while it is pointed at. */
+  /* What can be done with one frame of a stack, while it is pointed at. The cover says so
+     all the time, in the place the others offer to become it. */
   .tools {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    left: 10px;
+    bottom: 10px;
     display: flex;
-    justify-content: center;
     gap: 6px;
-    padding: 28px 8px 10px;
-    background: linear-gradient(transparent, rgba(0, 0, 0, 0.45));
-    opacity: 0;
-    transition: opacity 140ms var(--ease);
     pointer-events: none;
   }
 
-  .frame:hover .tools,
-  .frame:focus-within .tools {
-    opacity: 1;
-  }
-
+  /* The grid's count chip, a little larger where it is pressed. */
   .tools button,
   .tools .is {
-    min-height: 26px;
-    padding: 0 11px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 28px;
+    padding: 0 11px 0 8px;
     border: 0;
     border-radius: var(--r-pill);
     font-size: var(--fs-200);
-    line-height: 26px;
+    font-weight: 550;
+    line-height: 1;
     color: #fff;
-    background: rgba(12, 12, 16, 0.66);
+    background: rgba(12, 12, 16, 0.64);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
   }
 
   .tools button {
-    pointer-events: auto;
+    color: #15151a;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    transition: opacity 140ms var(--ease);
   }
 
-  .tools .is {
-    background: none;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  .frame:hover .tools button,
+  .frame:focus-within .tools button {
+    opacity: 1;
+    pointer-events: auto;
   }
 
   .tools button:hover:not(:disabled) {
@@ -624,8 +745,9 @@
     background: var(--accent);
   }
 
-  .tools svg {
-    display: none;
+  .tools svg,
+  .crown svg {
+    flex: none;
     width: 14px;
     height: 14px;
     fill: none;
@@ -635,23 +757,34 @@
     stroke-linejoin: round;
   }
 
-  /* A frame too narrow for the words gets the marks. */
-  .tools.small {
-    gap: 4px;
-    padding: 20px 4px 5px;
+  .tools .is svg,
+  .crown.on svg {
+    fill: currentColor;
   }
 
-  .tools.small button {
-    width: 26px;
+  /* A frame too narrow for the words gets the marks. */
+  .tools.small {
+    left: 6px;
+    bottom: 6px;
+    gap: 4px;
+  }
+
+  .tools.small button,
+  .tools.tiny .is {
+    justify-content: center;
+    width: 28px;
     padding: 0;
   }
 
-  .tools.small svg {
-    display: block;
+  .tools.small button span,
+  .tools.tiny .is span {
+    display: none;
   }
 
-  .tools.small span {
-    display: none;
+  /* Only a correction slow enough to notice. */
+  .fixing :is(.tools, .actions) button {
+    opacity: 0.6;
+    transition: opacity 120ms var(--ease) 250ms;
   }
 
   .actions {
@@ -667,6 +800,30 @@
     padding: 0 7px 0 var(--s-4);
     border-radius: var(--r-pill);
     white-space: nowrap;
+  }
+
+  /* Glass takes its colour from what is behind it, and behind these is the pane, which is
+     already dark or already light. They get the ground a control has instead. */
+  .pane :is(.actions, .puck) {
+    --glass-radius: var(--r-pill);
+    background-color: var(--glass-ctl);
+  }
+
+  .actions .count {
+    min-width: 7ch;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .actions .crown {
+    min-width: 116px;
+  }
+
+  .actions .crown.on,
+  .actions .crown.on:hover {
+    background: none;
+    border-color: transparent;
+    cursor: default;
   }
 
   /* As wide as the longest date, so the buttons hold still while one is fetched, and in
@@ -718,6 +875,16 @@
     text-align: center;
   }
 
+  /* And the count goes in front of the date. */
+  .actions.narrow .count {
+    position: absolute;
+    bottom: 100%;
+    left: 4px;
+    min-width: 0;
+    font-size: var(--fs-200);
+    line-height: 20px;
+  }
+
   .actions.narrow .reset {
     position: absolute;
     right: 0;
@@ -727,8 +894,8 @@
     font-size: var(--fs-200);
   }
 
-  .actions.narrow:has(.reset) .when {
-    left: 4px;
+  .actions.narrow:has(.count) .when {
+    left: 64px;
     text-align: left;
   }
 
@@ -775,7 +942,7 @@
      controls use. The `.pane` in front is specificity: `button:hover:not(...)`
      is three classes and an element, so three classes alone would lose to it. */
   .pane .puck:hover:not(:disabled) {
-    background-color: color-mix(in srgb, var(--glass-ink) 10%, var(--glass-tint));
+    background-color: color-mix(in srgb, var(--glass-ink) 14%, var(--glass-ctl));
   }
 
   .puck svg {
@@ -791,7 +958,7 @@
   /* Gone while the pointer is still, back the moment it moves. A photograph
      being looked at is not flanked by furniture; a reader reaching for the
      furniture has already moved the pointer by the time they need it. */
-  .pane.resting .lane:not(.close) .puck {
+  .pane.resting .lane:not(.close) .puck:not(:focus-visible) {
     opacity: 0;
   }
 

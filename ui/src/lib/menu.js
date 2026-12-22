@@ -57,3 +57,12 @@ export function pop(node, { duration = 170 } = {}) {
     },
   };
 }
+
+/** The same from below, for what appears at the foot of the window. */
+export function rise(node, { duration = 180 } = {}) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return {
+    duration: still ? 0 : duration,
+    css: (t) => `opacity: ${t}; transform: translateY(${8 * (1 - t) ** 3}px)`,
+  };
+}
