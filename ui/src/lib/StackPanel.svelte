@@ -171,7 +171,7 @@
     font-size: var(--fs-200);
     font-weight: 500;
     line-height: var(--lh-tight);
-    color: color-mix(in srgb, var(--glass-text) 62%, transparent);
+    color: color-mix(in srgb, var(--glass-text) 84%, transparent);
   }
 
   .looks {

@@ -1,7 +1,8 @@
 // Where an arrow lands when the overlay is open.
 //
-// The overlay steps tile to tile and never frame to frame: it already draws all
-// of a tile's frames at once, so "next" is the next tile in the current sort
+// This is tile to tile. Frame to frame is only while one photograph of a stack is
+// large, and is the overlay's own; otherwise it draws all of a tile's frames at
+// once, so "next" is the next tile in the current sort
 // whatever its stack size — the one meaning that holds on a stack of fifty and
 // on a tile that stands alone. That leaves stepping as arithmetic over the two
 // facts the sheet already reports: how many tiles it has read, and whether that

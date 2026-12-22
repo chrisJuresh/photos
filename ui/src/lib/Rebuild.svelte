@@ -17,10 +17,10 @@
   import { api } from "./api.js";
 
   const STEPS = {
-    snapshot: "snapshot the triage state",
-    tiles: "rebuild the tiles",
-    stacks: "gather the stacks",
-    pack: "ready them for scrolling",
+    snapshot: "Back up your decisions",
+    tiles: "Rebuild the grid",
+    stacks: "Group the stacks",
+    pack: "Prepare thumbnails",
   };
 
   let { oncomplete } = $props();
@@ -28,6 +28,8 @@
   let status = $state(null);
   let open = $state(false);
   let failed = $state(null);
+  // A native modal, for Escape, focus kept inside and focus handed back.
+  let dialog = $state(null);
   // The `started_at` of the last completed run this tab has refreshed itself
   // for. Keyed on the run rather than on watching the transition, because the
   // transition is the case this misses: leaving triage unmounts this component,
@@ -43,6 +45,13 @@
   // regenerated, and `photolib.restore_state` refuses to run while this server
   // is up.
   const snapshotName = $derived(status?.snapshot ? status.snapshot.split(/[\\/]/).pop() : null);
+  const stopped = $derived(status?.steps.find((step) => step.state === "failed"));
+
+  $effect(() => {
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    else if (!open && dialog.open) dialog.close();
+  });
 
   async function poll() {
     try {
@@ -83,200 +92,246 @@
       failed = String(err);
     }
   }
-
-  function onkeydown(event) {
-    if (event.key === "Escape") open = false;
-  }
 </script>
 
-<svelte:window {onkeydown} />
-
-<div class="apply">
+<section class="apply">
   <button class="go" onclick={start} disabled={running}>
-    {running ? "applying…" : "Apply to grid"}
+    {running ? "Applying…" : "Apply to grid"}
   </button>
-  <button class="link" onclick={() => (open = true)} disabled={!status || status.state === "idle"}>
-    last run
-  </button>
-  <p class="muted note">
-    Snapshots the triage state, rebuilds the tiles, and drops the counts this
-    server cached. Nothing leaves the grid until this runs.
-  </p>
-</div>
+  {#if status && status.state !== "idle"}
+    <button class="link" class:bad={status.state === "failed"} onclick={() => (open = true)}>
+      {running ? "Show progress" : status.state === "failed" ? "It failed. Details" : "Last run"}
+    </button>
+  {/if}
+  <p class="note">Excluded files leave the grid only when you apply. Your files are not touched.</p>
+</section>
 
-{#if open}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scrim" onclick={() => (open = false)}></div>
-  <div class="popup" role="dialog" aria-label="Apply triage to the grid">
-    <div class="top">
-      <strong>Apply triage to the grid</strong>
-      <span class="spacer"></span>
-      <span class="muted">{status?.seconds ?? 0}s</span>
-      <button class="link" onclick={() => (open = false)}>close</button>
-    </div>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<dialog
+  bind:this={dialog}
+  aria-labelledby="apply-title"
+  onclose={() => (open = false)}
+  onclick={(event) => event.target === dialog && (open = false)}
+>
+  <div class="body">
+    <h2 id="apply-title">
+      {status?.state === "done"
+        ? "Applied"
+        : status?.state === "failed"
+          ? "Could not apply"
+          : "Applying to the grid"}
+    </h2>
 
     {#if failed}
       <p class="bad">{failed}</p>
     {/if}
 
-    {#each status?.steps ?? [] as step}
-      <div class="step" class:on={step.state === "running"} class:bad={step.state === "failed"}>
-        <div class="row">
-          <span class="mark">
-            {#if step.state === "done"}✓{:else if step.state === "failed"}✕{:else if step.state === "running"}·{:else}&nbsp;{/if}
-          </span>
-          <span class="name">
-            {STEPS[step.name] ?? step.name}
-          </span>
-          <span class="spacer"></span>
-          <span class="muted">{step.seconds === null ? "" : step.seconds + "s"}</span>
-        </div>
-        {#if step.log.length}
-          <pre>{step.log.join("\n")}</pre>
-        {/if}
-      </div>
-    {/each}
-
+    <p aria-live="polite">
+      {#if status?.state === "failed"}
+        {stopped ? `Stopped at “${STEPS[stopped.name] ?? stopped.name}”.` : "Nothing was run."}
+        Your rules and decisions are safe.
+      {:else if status?.state === "done"}
+        The grid now matches your rules.
+      {:else if running}
+        This can take a few minutes. You can close this and it carries on.
+      {/if}
+    </p>
     {#if status?.state === "failed"}
-      <p class="bad">{status.error}</p>
-      <p class="muted">
-        Nothing was lost. The tiles are whatever the last complete rebuild left,
-        and the snapshot above — if it got that far — still stands.
-      </p>
-    {:else if status?.state === "done"}
-      <p>Done. The grid is showing the tile set your rules and overrides describe.</p>
-    {:else if running}
-      <p class="muted">
-        Safe to close — this runs in the server, not in this tab.
-      </p>
+      <p class="muted">{status.error}</p>
     {/if}
 
+    <ol>
+      {#each status?.steps ?? [] as step}
+        <li class={step.state}>
+          <span class="mark">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              {#if step.state === "done"}
+                <path d="m3 8.5 3.2 3L13 4.5" />
+              {:else if step.state === "failed"}
+                <path d="m4 4 8 8M12 4l-8 8" />
+              {:else}
+                <circle cx="8" cy="8" r={step.state === "running" ? 4 : 2} />
+              {/if}
+            </svg>
+          </span>
+          <span>{STEPS[step.name] ?? step.name}<span class="hide">, {step.state}</span></span>
+          <span class="time">{step.seconds === null ? "" : step.seconds + " s"}</span>
+          {#if step.log.length}
+            <details open={step.state === "failed"}>
+              <summary>Output</summary>
+              <pre>{step.log.join("\n")}</pre>
+            </details>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+
     {#if snapshotName}
-      <div class="rollback">
-        <div class="head">roll back to before this run</div>
+      <details class="rollback">
+        <summary>How to undo</summary>
         <p class="muted">
-          That snapshot is the state this run applied. To undo a triage session,
-          restore the one <em>before</em> it — stop the grid first, the command
-          refuses while it is up.
+          This run saved your decisions as they were when it started. To undo a sorting session,
+          restore the backup <em>before</em> it. Close the photo server first.
         </p>
         <pre>python -m photolib.restore_state --list</pre>
         <pre>python -m photolib.restore_state {snapshotName}</pre>
-      </div>
+      </details>
     {/if}
+
+    <div class="foot">
+      <span class="muted">{status?.seconds ?? 0} s</span>
+      <!-- svelte-ignore a11y_autofocus -->
+      <button autofocus onclick={() => (open = false)}>Close</button>
+    </div>
   </div>
-{/if}
+</dialog>
 
 <style>
+  /* Stays at the foot of the sidebar however long the lists above it grow. */
   .apply {
-    margin-top: var(--s-4);
-    border-top: 1px solid var(--line);
-    padding-top: var(--s-3);
+    position: sticky;
+    bottom: calc(-1 * var(--s-4));
+    z-index: 2;
     display: flex;
     flex-wrap: wrap;
     gap: var(--s-2);
     align-items: center;
+    margin: var(--s-4) calc(-1 * var(--s-4)) calc(-1 * var(--s-4));
+    padding: var(--s-3) var(--s-4);
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+
+  button {
+    border-radius: var(--r-pill);
   }
 
   .go {
+    padding: 0 var(--s-4);
     font-weight: 600;
   }
 
-  .note {
-    font-size: var(--fs-100);
-    line-height: var(--lh);
-    margin: 0;
-    flex-basis: 100%;
+  .go:not(:disabled),
+  .go:hover:not(:disabled) {
+    color: var(--accent-ink);
+    background: var(--accent);
+    border-color: transparent;
   }
 
   .link {
-    min-height: 0;
-    padding: 1px 6px;
-    font-size: var(--fs-100);
     background: none;
     border-color: transparent;
-    color: var(--dim);
+    color: var(--text-2);
   }
 
-  .link:hover:not(:disabled) {
-    background: var(--raised);
-    border-color: var(--line);
-    color: var(--text);
+  .note {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: var(--fs-200);
+    color: var(--text-2);
   }
 
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: 50;
-  }
-
-  .popup {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    translate: -50% -50%;
-    z-index: 51;
-    width: min(680px, calc(100vw - var(--s-6)));
+  dialog {
+    width: min(520px, calc(100vw - var(--s-6)));
     max-height: min(80vh, 760px);
-    overflow-y: auto;
-    padding: var(--s-4);
+    padding: 0;
+    color: var(--text);
     background: var(--panel);
     border: 1px solid var(--line-strong);
     border-radius: var(--r-3);
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
-    font-size: var(--fs-200);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
   }
 
-  .top {
-    display: flex;
+  dialog::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+  }
+
+  /* Fills the dialog, so a click that reaches the dialog itself was on the backdrop. */
+  .body {
+    padding: var(--s-5);
+  }
+
+  /* Over app.css's `.side h2`: the dialog sits in the sidebar but is not a section of it. */
+  .body h2 {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font-size: var(--fs-400);
+  }
+
+  p {
+    margin: var(--s-2) 0 0;
+    line-height: var(--lh);
+  }
+
+  ol {
+    list-style: none;
+    margin: var(--s-4) 0 0;
+    padding: 0;
+  }
+
+  li {
+    display: grid;
+    grid-template-columns: 16px 1fr auto;
+    gap: 0 var(--s-2);
     align-items: center;
-    gap: var(--s-2);
-    margin-bottom: var(--s-3);
+    padding: var(--s-2) 0;
+    border-top: 1px solid var(--line-soft);
   }
 
-  .step {
-    border-left: 2px solid var(--line-strong);
-    padding: var(--s-1) 0 var(--s-1) var(--s-2);
-    margin-bottom: var(--s-2);
-  }
-
-  .step.on {
-    border-left-color: var(--accent);
-  }
-
-  .step.bad {
-    border-left-color: var(--drop);
-  }
-
-  .row {
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
+  li.pending {
+    color: var(--text-2);
   }
 
   .mark {
-    width: 1em;
-    color: var(--dim);
+    display: flex;
   }
 
-  .step.on .mark {
+  .running .mark {
     color: var(--accent);
   }
 
-  .step.bad .mark {
+  .done .mark {
+    color: var(--keep);
+  }
+
+  .failed .mark {
     color: var(--drop);
   }
 
-  .name {
-    font-weight: 600;
+  svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .time {
+    font-size: var(--fs-200);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  li details {
+    grid-column: 2 / -1;
+  }
+
+  summary {
+    cursor: pointer;
+    font-size: var(--fs-200);
+    color: var(--text-2);
   }
 
   pre {
     font-family: var(--mono);
     font-size: var(--fs-100);
-    line-height: var(--lh);
     white-space: pre-wrap;
     word-break: break-word;
+    max-height: 12em;
+    overflow: auto;
     background: var(--sunken);
     border-radius: var(--r-1);
     padding: var(--s-2);
@@ -285,34 +340,30 @@
   }
 
   .rollback {
+    margin-top: var(--s-3);
+  }
+
+  .foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     margin-top: var(--s-4);
-    border-top: 1px solid var(--line);
-    padding-top: var(--s-3);
-  }
-
-  .rollback .head {
-    font-size: var(--fs-100);
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
-    margin-bottom: var(--s-2);
-  }
-
-  .spacer {
-    flex: 1;
   }
 
   .muted {
-    color: var(--dim);
+    color: var(--text-2);
   }
 
-  .bad {
+  .bad,
+  .link.bad {
     color: var(--error);
   }
 
-  p {
-    margin: var(--s-2) 0 0;
-    line-height: var(--lh);
+  .hide {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 </style>

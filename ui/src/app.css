@@ -97,14 +97,14 @@
   --header-top: 14px;
   --header-side: 650px;
   /* The bar never gets narrower than one row of pills at its widest: the longest sort,
-     "Worst quality" of the ten, with a two-figure filter count beside it, and some room
-     to spare. A floor that only fits the default gives way to a sort. Past it the side
-     margin gives way instead, which keeps the shipped 650 from collapsing the header on a
-     window under about 2000px.
+     "Worst quality" of the ten, with a two-figure filter count beside it and stacks off,
+     or a day between its arrows, and some room to spare. A floor that only fits the default
+     gives way to a sort. Past it the side margin gives way instead, which keeps the shipped
+     650 from collapsing the header on a window under about 2000px.
 
      The filter chips are not in it: they take a row of their own under the pills until the
      window is wide enough to hold them beside one another. */
-  --bar-min: 680px;
+  --bar-min: 624px;
   /* The gap between the header's bottom edge and the first row of tiles. The
      same 14 as the inset below, so what the grid keeps under the header is what
      it keeps from every other edge of the window. */
@@ -576,7 +576,7 @@ code,
 
 .popover .item .n {
   font-size: var(--fs-200);
-  color: color-mix(in srgb, var(--glass-text) 52%, transparent);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
 }
 
 .popover .item.on {
@@ -628,7 +628,7 @@ code,
 
 .popover .quiet {
   font-size: var(--fs-200);
-  color: color-mix(in srgb, var(--glass-text) 60%, transparent);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
 }
 
 .badge {
@@ -690,6 +690,15 @@ code,
   border-right: 1px solid var(--line);
   padding: var(--s-4);
   z-index: 10;
+}
+
+/* Every section of the sidebar opens the same way. */
+.side h2 {
+  margin: var(--s-4) 0 var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-300);
+  font-weight: 600;
 }
 
 .main {
@@ -798,6 +807,11 @@ code,
 .print.in {
   opacity: 1;
   transform: var(--rest);
+}
+
+/* Shown while the sheet was moving: in its place at once. Pointing at it still opens it. */
+.tile:not(:hover) .print.prompt {
+  transition: none;
 }
 
 /* Depth: the further back the card, the less light reaches it. `--deep` is 1 for the
@@ -978,7 +992,8 @@ code,
   font-family: var(--mono);
   font-size: 10px;
   line-height: 1.35;
-  color: var(--text-2);
+  /* Its own ground is dark in both themes, so its ink is too. */
+  color: #e6e7ec;
   background: linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.82));
   word-break: break-all;
   max-height: 100%;
@@ -997,45 +1012,85 @@ code,
 
 /* The two corner chips. One decides this file and the other decides the
    directory it is in, so they sit in opposite corners and cannot be reached by
-   the same mis-click. */
+   the same mis-click. Their faces are drawn here over sheet.js's short words. */
 .chip,
 .dirchip {
   position: absolute;
   top: 5px;
-  min-height: 0;
-  padding: 2px 7px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.4;
-  border-radius: var(--r-1);
-  color: var(--text-2);
+  min-width: var(--ctl-sm);
+  min-height: var(--ctl-sm);
+  padding: 0 5px;
+  font-size: 0;
+  border-radius: var(--r-pill);
+  color: #fff;
   background: rgba(0, 0, 0, 0.68);
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(6px);
+}
+
+.chip:hover:not(:disabled),
+.dirchip:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.88);
+  border-color: #fff;
 }
 
 .chip {
   right: 5px;
-  min-width: 22px;
 }
 
 .dirchip {
   left: 5px;
 }
 
-.chip[data-state="include"] {
+/* Unset: a minus in a ring for the file, the same on a folder for the directory. */
+.chip[data-state="none"]::before,
+.dirchip::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='M5 8h6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.dirchip::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 12.5v-9h4l1.5 2h7.5v7zM5.5 9h5'/%3E%3C/svg%3E");
+}
+
+.chip[data-state="include"]::before {
+  content: "Kept";
+  font: 600 var(--fs-100) / 1 var(--font);
+}
+
+.chip[data-state="exclude"]::before {
+  content: "Excluded";
+  font: 600 var(--fs-100) / 1 var(--font);
+}
+
+.chip[data-state="include"],
+.chip[data-state="include"]:hover {
   background: var(--keep);
   color: #fff;
   border-color: var(--keep);
 }
 
+/* Narrow enough to clear the folder chip on a tall tile. */
+.chip:not([data-state="none"]) {
+  padding: 0 4px;
+}
+
 /* Red means the saved rules already exclude that folder, which is also when it
    is disabled. */
 .chip[data-state="exclude"],
+.chip[data-state="exclude"]:hover,
 .dirchip[data-state="exclude"] {
   background: var(--drop);
   color: #fff;
   border-color: var(--drop);
+}
+
+.dirchip[data-state="exclude"]:disabled {
+  opacity: 1;
 }
 
 /* The grid's tickbox. Present on every tile ever created and shown only while
@@ -1149,22 +1204,44 @@ h1 {
   max-width: 78ch;
 }
 
-.status {
-  position: fixed;
-  left: calc(var(--side) + var(--s-3));
-  bottom: var(--s-3);
-  max-width: calc(100vw - var(--side) - var(--s-6));
-  padding: var(--s-2) var(--s-3);
-  font-weight: 500;
-  background: var(--error);
-  color: #fff;
-  border-radius: var(--r-2);
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.7);
-  z-index: 20;
+/* The menus' frost with the page's own ground laid in it: these lines come up over
+   whatever photograph is at the foot of the window, a white sky included. */
+.glass.foot {
+  background-color: var(--glass-tint-sheet);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--bg) 30%, transparent) 0 0
+  );
+  backdrop-filter: var(--glass-pre, ) blur(var(--glass-blur-sheet))
+    saturate(var(--glass-saturate, 130%)) brightness(var(--glass-bright-sheet))
+    var(--glass-post, );
 }
 
-/* No sidebar to clear in grid mode. */
-.status.bare {
-  left: var(--page-inset);
-  max-width: calc(100vw - var(--page-inset) * 2 - var(--s-4));
+/* What was just done, and what went wrong: over an open photograph, and clear of the bar
+   of actions that shares the foot of the window with it. */
+.status {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 20px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  pointer-events: none;
+  transition: bottom 180ms var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status {
+    transition: none;
+  }
+}
+
+.status.above {
+  bottom: 76px;
+}
+
+.status.beside {
+  left: var(--side);
 }

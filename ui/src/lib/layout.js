@@ -84,9 +84,7 @@ export function packRows(source, from, avail, atEnd, emit, look) {
 // width it was packed against. Returns one {index, x, w, dy} per tile in the row, `dy`
 // being how far below the row's top its cover starts.
 //
-// (`Overlay.svelte` packs the fanned-out sheet with a third solution of the same
-// relation -- fixed box, height gives -- which is the dual problem and stays
-// where it is.)
+// (An open stack is packed by `frames.js`: there the window is fixed and the height gives.)
 export function rowBoxes(row, items, avail, look) {
   const boxes = [];
   let x = 0;

@@ -2,7 +2,7 @@
   // One screen's aggregate rows. Clicking a row is what builds the candidate
   // predicate and loads the contact sheet for it.
   import { bytes, count } from "./api.js";
-  import { decisionOf } from "./screens.js";
+  import { decisionOf, sentence } from "./screens.js";
 
   let {
     rows = [],
@@ -21,6 +21,9 @@
   const boxes = $derived(screen.rule !== false);
 
   function label(row) {
+    // The first screen's rows are the rules, keyed by their literal form.
+    const term = screen.id === 0 && rules.find((rule) => rule.predicate === row.key)?.term;
+    if (term) return sentence(term);
     return screen.label ? screen.label(row) : row.key;
   }
 
@@ -38,10 +41,9 @@
     ),
   );
 
-  const MARK = { exclude: "✕", include: "✓" };
   const TITLE = {
-    exclude: "a saved rule excludes this item",
-    include: "a saved rule keeps this item",
+    exclude: "Excluded by a rule",
+    include: "Kept by a rule",
   };
 </script>
 
@@ -51,8 +53,8 @@
       <tr>
         {#if boxes}<th class="box"><span class="hide">select</span></th>{/if}
         <th>{screen.heading[0] ?? ""}</th>
-        <th class="num">paths</th>
-        <th class="num">bytes</th>
+        <th class="num">files</th>
+        <th class="num">size</th>
         {#if screen.heading[1]}<th class="num">{screen.heading[1]}</th>{/if}
       </tr>
     </thead>
@@ -68,38 +70,40 @@
           {#if boxes}
             {@const on = checked.has(row.key)}
             <td class="box">
-              <!-- A button with role=checkbox rather than <input type=checkbox>.
-                   An input's `checked` attribute only writes defaultChecked, and
-                   once the box has been clicked its dirty flag means the
-                   attribute no longer drives what is painted — so the tick never
-                   appeared even though the ticked set was correct. A class and a
-                   glyph are written unconditionally and cannot desynchronise.
-                   stopPropagation keeps the row click — which builds a single
-                   candidate — out of the way. -->
+              <!-- A button with role=checkbox rather than <input type=checkbox>, whose `checked`
+                   attribute stops driving what is painted once it has been clicked.
+                   Not `tick`: app.css's global `.tick` is the grid's, and pulls it out of the row.
+                   stopPropagation keeps the row click out of the way. -->
               <button
                 type="button"
-                class="tick"
+                class="check"
                 class:on
                 role="checkbox"
                 aria-checked={on}
-                aria-label="select {label(row)}"
-                title="Select for a bulk exclude. Shift-click to extend from the last box you clicked."
+                aria-label="Tick {label(row)}"
+                title="Tick to exclude several at once. Shift-click ticks a range."
                 onclick={(event) => {
                   event.stopPropagation();
                   oncheck(row, i, event.shiftKey);
-                }}>{on ? "✓" : ""}</button
+                }}
               >
+                {#if on}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8.5 3.2 3L13 4.5" /></svg>{/if}
+              </button>
             </td>
           {/if}
           <td class="key">
-            <span
-              class="mark"
-              class:exclude={mark === "exclude"}
-              class:include={mark === "include"}
-              title={TITLE[mark] ?? ""}>{MARK[mark] ?? ""}</span
-            >{label(row)}
-            {#if row.scope === "whole inventory"}
-              <span class="scope" title="From the survey-time rollup over the whole inventory. It does not move as you edit — re-costing it live is 1.9-3.2 s.">whole inventory</span>
+            <span class="mark {mark ?? ''}" title={TITLE[mark] ?? ""}>
+              {#if mark}
+                <svg viewBox="0 0 16 16" role="img" aria-label={TITLE[mark]}>
+                  <path d={mark === "exclude" ? "m4 4 8 8M12 4l-8 8" : "m3 8.5 3.2 3L13 4.5"} />
+                </svg>
+              {/if}
+            </span>
+            <!-- A button so a row can be picked from the keyboard; its click reaches the row. -->
+            {#if screen.sheet !== false}
+              <button type="button" class="pick" aria-pressed={picked === row.key}>{label(row)}</button>
+            {:else}
+              {label(row)}
             {/if}
           </td>
           <td class="num">{count(row.paths)}</td>
@@ -121,21 +125,24 @@
   th {
     text-align: left;
     font-size: var(--fs-100);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--dim);
+    font-weight: 500;
+    color: var(--text-2);
     border-bottom: 1px solid var(--line);
     padding: var(--s-1) 5px;
     position: sticky;
-    top: 0;
+    top: calc(-1 * var(--s-4));
     background: var(--panel);
   }
 
+  th::first-letter {
+    text-transform: uppercase;
+  }
+
   td {
-    padding: 3px 5px;
+    height: 28px;
+    padding: 2px 5px;
     border-bottom: 1px solid var(--line-soft);
-    vertical-align: top;
+    vertical-align: middle;
   }
 
   .num {
@@ -143,46 +150,64 @@
     white-space: nowrap;
   }
 
-  /* The row's identity is a literal string — a path, an extension, a segment —
-     so it is set in the mono face like every other literal here. */
+  th.num {
+    text-align: right;
+  }
+
   .key {
-    font-family: var(--mono);
-    word-break: break-all;
+    word-break: break-word;
   }
 
   .box {
-    width: 20px;
+    width: 24px;
     padding-right: 0;
-    text-align: center;
   }
 
-  /* Sized and coloured here in full: app.css's `button` rule is for the chrome,
-     and its padding would make this 60px wide. */
-  .tick {
-    display: block;
-    width: 14px;
-    height: 14px;
+  /* Sized in full: app.css's `button` rule is for the chrome. */
+  .check {
+    display: flex;
+    width: 16px;
+    height: 16px;
     min-height: 0;
     padding: 0;
-    margin: 2px 0 0;
-    font: 600 10px/12px var(--font);
-    text-align: center;
-    color: transparent;
+    color: var(--accent-ink);
     background: var(--sunken);
-    border: 1px solid var(--line-strong);
-    border-radius: 3px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 5px;
   }
 
-  .tick.on,
-  .tick.on:hover {
-    color: var(--accent-ink);
+  .check:hover:not(:disabled) {
+    background: var(--sunken);
+    border-color: var(--accent);
+  }
+
+  .check.on,
+  .check.on:hover:not(:disabled) {
     background: var(--accent);
     border-color: var(--accent);
   }
 
-  .tick:hover {
-    background: var(--sunken);
-    border-color: var(--accent);
+  .pick,
+  .pick:hover:not(:disabled),
+  .pick:active:not(:disabled) {
+    min-height: 0;
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    justify-content: flex-start;
+    background: none;
+    border: 0;
+    border-radius: 3px;
+  }
+
+  svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   /* The header cell needs a name for the screen reader and no width from it. */
@@ -194,11 +219,11 @@
     clip-path: inset(50%);
   }
 
-  /* Empty when no rule names the item, and still 1.2em wide: the marker column
-     is what lets you read down the list, so it cannot appear and disappear. */
+  /* Keeps its width when empty, so the names stay in one column. */
   .mark {
     display: inline-block;
-    width: 1.2em;
+    width: 1.4em;
+    vertical-align: -1px;
   }
 
   .mark.exclude {
@@ -221,20 +246,4 @@
     background: var(--picked);
   }
 
-  /* The scope badge is not decoration. Screen 1's leaderboard is costed over
-     the whole inventory at survey time, so its numbers do not respond to the
-     rules you are editing; the live number is the candidate's, next to the
-     rule. Saying which is which on the row is the whole point. */
-  .scope {
-    display: inline-block;
-    margin-left: 6px;
-    padding: 0 5px;
-    font-family: var(--font);
-    font-size: 10px;
-    line-height: 15px;
-    color: var(--dim);
-    border: 1px solid var(--line);
-    border-radius: var(--r-1);
-    white-space: nowrap;
-  }
 </style>

@@ -11,7 +11,9 @@
   import { PHOTOS_ROOT, SCREENS, decisionOf, folderOf, isUnder } from "./lib/screens.js";
   import Counts from "./lib/Counts.svelte";
   import ContextMenu from "./lib/ContextMenu.svelte";
+  import { dayLabel } from "./lib/day.js";
   import Header from "./lib/Header.svelte";
+  import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
   import Probe from "./lib/Probe.svelte";
   import Rebuild from "./lib/Rebuild.svelte";
@@ -31,6 +33,7 @@
   import { photoRect, printRects } from "./lib/sheet.js";
   import { params as stackParams, remember, restore, settle } from "./lib/stack.js";
   import Table from "./lib/Table.svelte";
+  import Toast from "./lib/Toast.svelte";
   import Tree from "./lib/Tree.svelte";
   import Tuner from "./lib/Tuner.svelte";
   import * as fixes from "./lib/fixes.js";
@@ -55,6 +58,8 @@
   let checked = $state(new Set());
   let anchor = $state(null);
   let counts = $state(null);
+  // The candidate `counts` was asked about, so a preview never shows another rule's figures.
+  let counted = $state(null);
   let files = $state(null);
   let filesAt = $state(null);
   let filesStale = $state(false);
@@ -64,7 +69,11 @@
   // `total` is the rows the answer holds — covers while stacking is on — and
   // `tiles` the ones behind them, null when a row is already a tile.
   let sheet = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null, stacked: null });
+  // `{text, retries}`, `retries` being what Try again runs: more than one load can fail
+  // for the same reason.
   let failed = $state(null);
+  // `{text, undo}`: what was just done, which leaves by itself.
+  let notice = $state(null);
   // Bumped by every write that changes the rule set, which is the tree's signal
   // to re-cost every node it has open. A counter rather than a reload call so the
   // tree keeps its own expansion state and App does not have to know it.
@@ -168,6 +177,7 @@
     void grouped;
     untrack(() => {
       selected = [];
+      if (notice?.undo) notice = null; // it would bring back stacks that are gone
     });
   });
 
@@ -220,18 +230,47 @@
 
   const runCounts = sequencer();
 
-  function fail(err) {
-    failed = String(err);
+  // `retry` is for a load that can simply be asked for again.
+  function fail(err, retry = null) {
+    const { text, again } = explain(err);
+    const retries = new Set(failed?.retries);
+    if (retry && again) retries.add(retry);
+    failed = { text, retries };
   }
 
-  async function guard(work) {
+  function retryFailed() {
+    const { retries } = failed;
+    failed = null;
+    for (const retry of retries) retry();
+  }
+
+  async function guard(work, retry = null) {
     try {
-      failed = null;
+      if (!failed?.retries.size) failed = null;
       return await work();
     } catch (err) {
-      fail(err);
+      fail(err, retry);
       return null;
     }
+  }
+
+  function notify(text, { undo = null } = {}) {
+    notice = { text, undo };
+  }
+
+  // The front sheet's pages. One that fails leaves the sheet as it was, so asking again is
+  // a refresh; one that arrives, on a scroll say, has answered the complaint.
+  const reload = () => front?.refresh();
+
+  async function readPage(work) {
+    const body = await work;
+    if (failed?.retries.has(reload)) failed = null;
+    return body;
+  }
+
+  function sheetState({ error, ...state }) {
+    if (error) fail(error, reload);
+    return state;
   }
 
   // --- the numbers ---------------------------------------------------------
@@ -242,9 +281,13 @@
   const recount = debounce(() => {
     busy = true;
     guard(async () => {
-      const at = candidate?.at === "end" || candidate?.at === undefined ? undefined : 0;
-      const { stale, value } = await runCounts(() => api.counts(candidate, at));
-      if (!stale) counts = value;
+      const asked = candidate;
+      const at = asked?.at === "end" || asked?.at === undefined ? undefined : 0;
+      const { stale, value } = await runCounts(() => api.counts(asked, at));
+      if (!stale) {
+        counts = value;
+        counted = asked;
+      }
     }).finally(() => {
       busy = false;
     });
@@ -327,11 +370,13 @@
   // library's shape, so nothing the reader does here can change it. Cheap enough
   // to fetch even if triage is where you end up — the server built it before it
   // began serving.
-  onMount(() => {
-    guard(async () => {
+  async function loadFacets() {
+    await guard(async () => {
       facets = await api.facets();
-    });
-  });
+    }, loadFacets);
+  }
+
+  onMount(loadFacets);
 
   // A remembered level outlives the server that offered it. No `levels` at all is a
   // server that has no such choice, and then none is sent.
@@ -358,6 +403,7 @@
       picked = row.key;
       candidate = { ...screen.toRule(row, null), decision: "exclude", at: "end" };
       root = row.key;
+      recount();
       return;
     }
     picked = row.key;
@@ -548,7 +594,9 @@
     const view = sheetKey;
     // No `kind` unless the reader picked one: the server's default is still
     // photography, which is `image` and `raw_image` both and no video.
-    const body = await api.photos({ limit: 500, ...gridQuery, ...(cursor || {}) });
+    // A small first page is on screen sooner, and the rest are read in fewer goes.
+    const limit = cursor ? 1000 : 200;
+    const body = await readPage(api.photos({ limit, ...gridQuery, ...(cursor || {}) }));
     // A pick survives a filter; what it holds does not, because a filter removes
     // frames from a stack. So every page of the view re-reads the picks it
     // carries, which is what keeps the count and the report describing the view
@@ -613,7 +661,7 @@
       at,
       // sha256s taken out while it has been open, so a reset can bring them back.
       taken: [],
-      // Whether this is the same stack redrawn, which has already arrived.
+      // Whether the overlay is already up, so nothing has to arrive.
       still: false,
     };
   }
@@ -650,6 +698,26 @@
     selectAnchor = null;
   }
 
+  // One picked by hand is one click to pick again; more than that can be brought back.
+  function clearSelection() {
+    const was = selected;
+    deselectAll();
+    if (was.length < 2) return;
+    notify("Selection cleared", {
+      undo: () => {
+        selecting = true;
+        selected = was;
+      },
+    });
+  }
+
+  // Selects, and turns selecting on where it was off.
+  function pickTile(item, at) {
+    selecting = true;
+    selected = toggle(selected, stackOf(item));
+    selectAnchor = at;
+  }
+
   // Whether there is a tile that way. `step` is the whole of it: the sheet's
   // count and its `exhausted` are what say where the view really ends, as
   // against where the pages read so far happen to stop.
@@ -662,8 +730,9 @@
 
   // One step of the walk. The sheet scrolls to the tile — paging for it if the
   // reader has run off the end of what is loaded — and the overlay is re-opened
-  // on what it landed on, which is what gives every step a rect to fly out of
-  // and leaves the grid where the walk ended.
+  // on what it landed on, which is what gives closing a rect to fly back to
+  // and leaves the grid where the walk ended. The photograph itself is just there:
+  // flying each one out of its tile emptied the pane at every press.
   //
   // Two gates, both here so a press has one place that decides its fate.
   // `walking` drops one that arrives while a step is still resolving: a step
@@ -688,10 +757,25 @@
       const landed = await front?.walkTo(next);
       if (!landed || !opened) return;
       open(landed.item, landed.tile, next);
+      opened.still = true;
     } finally {
       walking = false;
     }
   }
+
+  // The covers either side of the open tile, read before they are stepped to. After a
+  // moment, so holding an arrow down does not ask for every photograph it passes.
+  $effect(() => {
+    const at = opened?.at;
+    if (at === undefined) return;
+    const timer = setTimeout(() => {
+      for (const near of [at + 1, at - 1]) {
+        const item = near >= 0 && near < shown.count ? front?.tileAt(near)?.item : null;
+        if (item) new Image().src = `/d/${item.s}.webp`;
+      }
+    }, 200);
+    return () => clearTimeout(timer);
+  });
 
   // What the overlay asks for once its own way out has played — the cover is
   // back in its tile by the time this runs, which is why the overlay owns the
@@ -707,10 +791,7 @@
     if (at !== null) front?.focusTile(at);
   }
 
-  // The second press: a frame inside the open overlay. The overlay closes
-  // itself on the way out, because the reveal was the thing it was opened to do
-  // — and closes the same way Escape closes it, so the reader comes back from
-  // Explorer to the tile they left rather than to the one they started at.
+  // From the open tile or from the menu. What was open stays open behind Explorer.
   function revealFrame(frame) {
     guard(() => api.revealPhoto(frame.id));
   }
@@ -746,7 +827,9 @@
         : action === "remove"
           ? fixes.remove(frame)
           : fixes.reset(frames, taken);
-    if (!(await correct(fix)) || !opened) return;
+    if (!(await correct(fix))) return;
+    notify(action === "reset" && frames.length === 1 ? "Put back in its stack" : CORRECTED[action]);
+    if (!opened) return;
     const left = action === "remove" ? frames.filter((one) => one.id !== frame.id) : frames;
     const keep = action === "cover" ? frame : (left.find((one) => one.id === cover) ?? left[0]);
     const at = (await front?.indexOf(keep.id)) ?? -1;
@@ -761,10 +844,19 @@
     opened.taken = action === "remove" ? [...taken, frame.s] : action === "reset" ? [] : taken;
   }
 
+  const CORRECTED = {
+    cover: "Cover changed",
+    remove: "Taken out of the stack",
+    reset: "Stack reset",
+  };
+
   async function stackSelected() {
     const [first] = selected[0].ids;
+    const { photos } = selectedTally;
     if (!(await correct(fixes.join(selected)))) return;
     deselectAll();
+    // No Undo: the server keeps no record of the corrections this one replaced.
+    notify(`Stacked ${count(photos)} photos`);
     const at = (await sheetView?.indexOf(first)) ?? -1;
     if (at >= 0) sheetView.flash(at);
   }
@@ -783,9 +875,12 @@
   // Bound to the photograph it opened on, because choosing closes the menu first.
   function actionsOn({ item, tile, at }) {
     return [
-      { label: "Open", run: () => open(item, tile, at) },
+      { label: item.m?.length > 1 ? "Open stack" : "Open", run: () => open(item, tile, at) },
       ...(day ? [] : [{ label: "Same day", run: () => openDay(item.id, at) }]),
       { label: "Show in folder", run: () => revealFrame(item) },
+      ...(day
+        ? []
+        : [{ label: isSelected(item) ? "Deselect" : "Select", run: () => pickTile(item, at) }]),
     ];
   }
 
@@ -800,9 +895,9 @@
 
   const dayUrl = (value) => location.pathname + (value ? `?day=${value}` : "");
 
-  async function loadDay(request) {
-    const found = await guard(() => api.day({ ...request, ...dayKinds }));
-    if (found && !found.day) fail("That photo has no date, so it is not in any day.");
+  async function loadDay(request, retry) {
+    const found = await guard(() => api.day({ ...request, ...dayKinds }), retry);
+    if (found && !found.day) notify("That photo has no date, so it is not in any day");
     return found?.day ? found : null;
   }
 
@@ -810,7 +905,7 @@
   let leftAt = null;
 
   async function openDay(photo, at) {
-    const found = await loadDay({ photo });
+    const found = await loadDay({ photo }, () => openDay(photo, at));
     if (!found || day) return;
     opened = null;
     leftAt = at;
@@ -819,7 +914,7 @@
   }
 
   async function stepDay(value) {
-    const found = await loadDay({ day: value });
+    const found = await loadDay({ day: value }, () => stepDay(value));
     if (!found || !day) return;
     history.replaceState({ ...history.state, photo: null }, "", dayUrl(found.day));
     day = { ...found, photo: null };
@@ -848,7 +943,7 @@
   // The address bar decides: the day it names, or the grid.
   async function followUrl() {
     const wanted = new URLSearchParams(location.search).get("day");
-    const found = wanted ? await loadDay({ day: wanted }) : null;
+    const found = wanted ? await loadDay({ day: wanted }, followUrl) : null;
     if (!found) {
       showGrid();
       return;
@@ -874,18 +969,43 @@
     });
   });
 
-  const fetchDay = (cursor) => api.photos({ limit: 500, ...dayQuery, ...(cursor || {}) });
+  const fetchDay = (cursor) =>
+    readPage(api.photos({ limit: 500, ...dayQuery, ...(cursor || {}) }));
 
   // The selected set as the report it exists to produce. Nothing leaves the
   // machine: this is the system clipboard, there is no endpoint behind it, and
   // the conditions line is what stops the reader being asked which grouping they
   // were looking at.
-  function share() {
-    guard(() => navigator.clipboard.writeText(shareText({ stacking, sort, filters }, selected)));
+  async function copyIds() {
+    const { photos } = selectedTally;
+    try {
+      await navigator.clipboard.writeText(shareText({ stacking, sort, filters }, selected));
+      notify(`Copied the ${photos === 1 ? "id" : "ids"} of ${count(photos)} ${photos === 1 ? "photo" : "photos"}`);
+    } catch {
+      failed = { text: "Nothing was copied. Click the page, then try again.", retries: new Set() };
+    }
   }
+
+  // Escape goes back one step at a time. Captured, so a menu or an open photograph that
+  // the same press is about to close is still there to be seen.
+  function onkeydowncapture(event) {
+    if (event.key !== "Escape" || mode !== "grid" || opened || menu) return;
+    if (document.querySelector(".popover")) return;
+    if (day) leaveDay();
+    else if (selected.length) clearSelection();
+    else selecting = false;
+  }
+
+  $effect(() => {
+    document.title = day
+      ? `${dayLabel(day.day)} · Photos`
+      : mode === "triage"
+        ? "Triage · Photos"
+        : "Photos";
+  });
 </script>
 
-<svelte:window onpopstate={followUrl} />
+<svelte:window onpopstate={followUrl} {onkeydowncapture} />
 
 {#if mode === "grid"}
   <Header
@@ -908,12 +1028,12 @@
     onclear={() => (filters = {})}
     onselecting={(next) => {
       selecting = next;
-      if (!next) deselectAll();
+      if (!next) clearSelection();
     }}
-    onshare={share}
+    oncopy={copyIds}
     onstackthese={stacking.on && selected.length > 1 ? stackSelected : null}
     {fixing}
-    ondeselect={deselectAll}
+    ondeselect={clearSelection}
     ontriage={() => (mode = "triage")}
   />
 {/if}
@@ -927,31 +1047,46 @@
     <aside class="side">
       <!-- The sidebar only exists in triage, so it needs one control: the way
            back. Going the other way is the header's Triage button. -->
-      <div class="modes">
-        <button onclick={() => (mode = "grid")}>← grid</button>
-      </div>
+      <button class="back" onclick={() => (mode = "grid")}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+        Photos
+      </button>
 
+      <h2>Sort out by</h2>
       <nav>
         {#each SCREENS as entry, i}
-          <button class="nav" class:on={i === index} onclick={() => (index = i)}>
+          <button
+            class="nav"
+            class:on={i === index}
+            aria-current={i === index ? "page" : undefined}
+            onclick={() => (index = i)}
+          >
             <span class="n">{entry.id}</span>{entry.title}
           </button>
         {/each}
       </nav>
 
+      {#if screen.picker}<h2>{screen.picker}</h2>{/if}
+
       {#if showTable}
-        <div class="tablehead">
+        {#if (screen.drill && root) || screen.relive}
+          <div class="tablehead">
             {#if screen.drill && root}
-            <button onclick={clearCandidate.bind(null, true)}>← all roots</button>
-            <span class="muted">inside {root}</span>
-          {:else if screen.relive}
-            <button onclick={() => loadRows(true)} title="Costs 1.9-3.2 s: the top 50 segments span 1,953,553 of the 2,894,845 rows in the segment index.">
-              {screen.relive}
-            </button>
-          {/if}
-        </div>
+              <button onclick={clearCandidate.bind(null, true)}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+                All folders
+              </button>
+              <span class="muted">in {root}</span>
+            {:else}
+              <button onclick={() => loadRows(true)} title="Takes a few seconds">{screen.relive}</button>
+              {#if rows[0]?.scope === "whole inventory"}
+                <span class="muted">These include files already excluded.</span>
+              {/if}
+            {/if}
+          </div>
+        {/if}
         {#if loadingRows}
-          <div class="muted pad">loading…</div>
+          <div class="muted pad">Loading…</div>
         {/if}
         <Table
           {rows}
@@ -992,32 +1127,32 @@
 
   <div class="main">
     {#if mode === "triage"}
-      <h1>{screen.id} · {screen.title}</h1>
+      <h1>{screen.title}</h1>
       <p class="blurb">{screen.blurb}</p>
-      {#if screen.note}<p class="blurb">{screen.note}</p>{/if}
+
+      <Counts {counts} {files} {filesAt} stale={filesStale} {busy} onfiles={recountFiles} />
 
       {#if screen.name === "dimensions"}
-        <Probe {screen} />
+        <Probe />
       {/if}
-
-      <Counts {counts} {files} {filesAt} stale={filesStale} {candidate} {busy} onfiles={recountFiles} />
 
       {#if checked.size}
         <div class="bulkbar">
           <strong>{count(checked.size)} ticked</strong>
-          <button onclick={excludeChecked} disabled={saving || !pending.length}>
-            {saving ? "saving…" : `Exclude ${count(pending.length)}`}
-          </button>
-          <button onclick={clearChecked} disabled={saving}>Clear</button>
-          <span class="muted">
+          <span>
             {#if !pending.length}
-              already excluded — nothing left to write
+              Already excluded.
             {:else}
-              one exclude rule each, at the end of the order{pending.length < checked.size
-                ? ` · ${count(checked.size - pending.length)} already excluded, skipped`
+              Saves {count(pending.length)} exclude {pending.length === 1 ? "rule" : "rules"}. Delete
+              a rule to undo it.{pending.length < checked.size
+                ? ` ${count(checked.size - pending.length)} already excluded.`
                 : ""}
             {/if}
           </span>
+          <button class="go" onclick={excludeChecked} disabled={saving || !pending.length}>
+            {saving ? "Saving…" : `Exclude ${count(pending.length)}`}
+          </button>
+          <button onclick={clearChecked} disabled={saving}>Clear ticks</button>
         </div>
       {/if}
 
@@ -1025,22 +1160,41 @@
         {candidate}
         {screen}
         {saving}
+        counts={counted === candidate ? counts : null}
+        {busy}
         onedit={edit}
         onconfirm={confirm}
         onclear={clearCandidate}
       />
 
       {#if showSheet}
-        <div class="sheetbar muted">
-          {count(sheet.count)}{sheet.total ? " of " + count(sheet.total) : ""} loaded{sheet.exhausted
-            ? " · all of them"
-            : ""}{sheet.loading ? " · loading…" : ""}
-          <span class="hint">click a tile to reveal it · click the corner chip to override</span>
+        <div class="sheetbar">
+          <span>
+            {#if sheet.exhausted && !sheet.count}
+              No kept files match.
+            {:else}
+              {count(sheet.total ?? sheet.count)} files{sheet.loading ? " · loading…" : ""}
+            {/if}
+          </span>
+          <span class="hint">
+            Click a thumbnail to show it in its folder. Its top left button excludes the whole
+            folder, the top right one excludes or keeps just that file.
+          </span>
         </div>
-      {:else if screen.sheet === false}
-        <p class="muted">
-          No contact sheet here — you cannot look at a .d.ts. This screen is the table.
-        </p>
+      {:else}
+        <div class="empty">
+          {#if screen.sheet === false}
+            <h2>Nothing to look at here</h2>
+            <p>The list on the left shows what each exclude rule takes out.</p>
+          {:else}
+            <h2>{screen.prompt} on the left</h2>
+            <p>
+              Its files appear here{screen.rule === false
+                ? "."
+                : ", with what excluding them would do. Nothing is saved until you say so."}
+            </p>
+          {/if}
+        </div>
       {/if}
     {/if}
 
@@ -1066,14 +1220,17 @@
           onSweepStart={sweepStart}
           onSweepMove={sweepMove}
           onSweepEnd={sweepEnd}
-          onState={(state) => (sheet = { ...sheet, ...state })}
+          onState={(state) => (sheet = { ...sheet, ...sheetState(state) })}
         />
       {/key}
     {/if}
 
     {#if mode === "grid" && shown.total === 0 && !shown.loading}
       <div class="nothing">
-        {#if Object.values(filters).some((values) => values.length) && !day}
+        {#if day}
+          <h2>No photos from this day</h2>
+          <button onclick={leaveDay}>All photos</button>
+        {:else if Object.values(filters).some((values) => values.length)}
           <h2>No photos match these filters</h2>
           <button onclick={() => (filters = {})}>Clear filters</button>
         {:else}
@@ -1091,7 +1248,7 @@
         {look}
         onMenu={openMenu}
         onActivate={activate}
-        onState={(state) => (dayState = { ...dayState, ...state })}
+        onState={(state) => (dayState = { ...dayState, ...sheetState(state) })}
       />
     {/if}
   </div>
@@ -1121,9 +1278,31 @@
   <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu)} onclose={closeMenu} />
 {/if}
 
-{#if failed}
-  <div class="status" class:bare={mode === "grid"}>{failed}</div>
-{/if}
+<!-- Always here, because a live region that arrives with its words is not read out. -->
+<div
+  class="status"
+  class:beside={mode === "triage"}
+  class:above={mode === "grid" && (opened || (selecting && !day))}
+  aria-live="polite"
+>
+  {#if failed}
+    <Toast
+      error
+      text={failed?.text}
+      action={failed?.retries.size ? { label: "Try again", run: retryFailed } : null}
+      onclose={() => (failed = null)}
+    />
+  {/if}
+  {#if notice}
+    {#key notice}
+      <Toast
+        text={notice?.text}
+        action={notice?.undo ? { label: "Undo", run: notice.undo } : null}
+        onclose={() => (notice = null)}
+      />
+    {/key}
+  {/if}
+</div>
 
 <style>
   .nothing {
@@ -1146,22 +1325,38 @@
     border-radius: var(--r-pill);
   }
 
-  .modes {
-    display: flex;
+  svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .back,
+  .tablehead button,
+  .bulkbar button {
+    border-radius: var(--r-pill);
+  }
+
+  .back {
     gap: var(--s-1);
-    margin-bottom: var(--s-4);
+    padding-left: var(--s-2);
   }
 
   nav {
     display: flex;
     flex-direction: column;
     gap: 1px;
-    margin-bottom: var(--s-4);
   }
 
   .nav {
     justify-content: flex-start;
-    gap: 0;
+    gap: var(--s-3);
+    min-height: 28px;
     text-align: left;
     font-weight: 400;
     padding: 0 var(--s-2);
@@ -1170,17 +1365,20 @@
   }
 
   .nav .n {
-    display: inline-block;
-    width: 1.8em;
-    color: var(--dim);
+    width: 1em;
+    text-align: right;
+    color: var(--text-2);
     font-variant-numeric: tabular-nums;
   }
 
-  button.on,
-  button.on:hover {
+  .nav:hover:not(.on) {
+    background: var(--raised);
+  }
+
+  .nav.on,
+  .nav.on:hover {
     background: var(--picked);
     border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-    color: var(--text);
   }
 
   .tablehead {
@@ -1191,34 +1389,58 @@
     flex-wrap: wrap;
   }
 
-  /* Sits with the rule bar rather than by the table, because this is the same
-     kind of thing the rule bar's Confirm is: the write, apart from the browsing.
-     The table scrolls in its own fixed sidebar, so ticking boxes does not move
-     this. */
+  /* The other write beside the rule bar, so it sits with it and not by the ticks. */
   .bulkbar {
     display: flex;
-    gap: var(--s-2);
+    gap: var(--s-3);
     align-items: center;
     flex-wrap: wrap;
+    max-width: 880px;
     padding: var(--s-2) var(--s-3);
-    margin-bottom: var(--s-2);
-    font-size: var(--fs-200);
+    margin-bottom: var(--s-3);
     border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
-    border-radius: var(--r-2);
+    border-radius: var(--r-3);
     background: var(--picked);
+  }
+
+  .bulkbar span {
+    flex: 1;
+  }
+
+  .bulkbar .go:not(:disabled) {
+    color: var(--accent-ink);
+    background: var(--accent);
+    border-color: transparent;
   }
 
   .sheetbar {
     display: flex;
-    gap: var(--s-3);
+    gap: var(--s-4);
     align-items: baseline;
-    padding: var(--s-1) 0 var(--s-2);
-    font-size: var(--fs-100);
+    justify-content: space-between;
     flex-wrap: wrap;
+    padding: var(--s-1) 0 var(--s-2);
+    font-size: var(--fs-200);
   }
 
   .hint {
-    color: var(--faint);
+    color: var(--text-2);
+  }
+
+  .empty {
+    padding: 16vh var(--s-4) 0;
+    text-align: center;
+  }
+
+  .empty h2 {
+    margin: 0 0 var(--s-2);
+    font-size: var(--fs-400);
+    font-weight: 600;
+  }
+
+  .empty p {
+    margin: 0;
+    color: var(--text-2);
   }
 
   .pad {
@@ -1226,6 +1448,6 @@
   }
 
   .muted {
-    color: var(--dim);
+    color: var(--text-2);
   }
 </style>

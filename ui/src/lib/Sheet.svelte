@@ -88,7 +88,7 @@
     const dir = document.createElement("button");
     dir.className = "dirchip";
     dir.type = "button";
-    dir.textContent = "dir";
+    dir.textContent = "Exclude folder"; // read out; app.css draws the icon
     el.appendChild(dir);
   }
 
@@ -105,19 +105,20 @@
       dir.disabled = done;
       dir.dataset.state = done ? "exclude" : "none";
       dir.title = done
-        ? `already excluded: ${folder}`
-        : `exclude everything under ${folder}, subfolders included — one exclude rule at the end of the order`;
+        ? `Already excluded: ${folder}`
+        : `Exclude everything in ${folder}, subfolders too`;
     }
     const chip = el.querySelector(".chip");
     if (chip) {
       chip.dataset.state = item.o || "none";
-      chip.textContent = item.o === "exclude" ? "drop" : item.o === "include" ? "keep" : "·";
+      chip.textContent =
+        item.o === "exclude" ? "Excluded" : item.o === "include" ? "Kept" : "Exclude this file";
       chip.title =
         item.o === "exclude"
-          ? "overridden: excluded — click to keep"
+          ? "You excluded this file. Click to keep it"
           : item.o === "include"
-            ? "overridden: kept — click to clear"
-            : "no override; the rules decide this one — click to drop";
+            ? "You kept this file. Click to let the rules decide"
+            : "The rules decide this file. Click to exclude it";
     }
   }
 

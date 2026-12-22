@@ -60,6 +60,17 @@ export function timeLeft(seconds) {
   return `about ${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
 }
 
+/** A long path without its middle: the end of it is what says which folder it is. */
+export function shortPath(path, most = 46) {
+  if (path.length <= most) return path;
+  const parts = path.split("\\");
+  let tail = parts.pop();
+  while (parts.length > 1 && `${parts[0]}\\…\\${parts.at(-1)}\\${tail}`.length <= most) {
+    tail = `${parts.pop()}\\${tail}`;
+  }
+  return `${parts[0]}\\…\\${tail}`;
+}
+
 export const many = (n, one, more = one + "s") => `${count(n)} ${n === 1 ? one : more}`;
 
 /** `12 photos and 1 video`, or nothing at all. */

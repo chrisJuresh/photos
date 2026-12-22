@@ -56,8 +56,14 @@ const READ_AHEAD_ROWS = 60_000;
 const WARMERS = 2;
 const NEAR_BACK = 200; // tiles above the window fetching starts from when the reader goes up
 
-// Time spent placing tiles per frame once the sheet slows, over the painter's picture.
-const FILL_MS = 4;
+// The same margins where the painter has the pictures. Tiles only sharpen those, so few are
+// needed out of sight, and each one costs style and paint on every frame it is there.
+const BACKED_MARGIN = 0.5;
+
+// Tiles placed per frame once the sheet slows, over the painter's picture: no more rows than
+// this, because styling them afterwards costs more than placing them, nor longer than this.
+const FILL_ROWS = 2;
+const FILL_MS = 2;
 
 const REVIVE_MS = 3000; // after the graphics card was reset
 
@@ -93,6 +99,10 @@ const MAX_CANVAS_PX = 30_000_000;
 const PEEK_SPEED = 1.2;
 const PEEK_REST_MS = 110;
 
+// Speed is averaged over about this long. From one frame to the next, at 280 frames a
+// second, it is mostly noise, and a fling would keep looking as if it had stopped.
+const PACE_MS = 40;
+
 const FLASH_MS = 2200;
 
 // The count's mark: a print with another behind it.
@@ -100,9 +110,6 @@ const STACK_MARK =
   '<svg viewBox="0 0 12 12" aria-hidden="true">' +
   '<rect x="1" y="3.5" width="7.5" height="7.5" rx="1.5"/>' +
   '<path d="M4 1h5.5A1.5 1.5 0 0 1 11 2.5V8"/></svg>';
-
-// Cards an element is made with: as many as the deepest deck draws.
-const MOST = Math.max(...Object.values(DECKS).map((deck) => deck.steps.length));
 
 // A tile's inner elements, by the tile element that owns them.
 const parts = new WeakMap();
@@ -129,6 +136,7 @@ export function createSheet(canvas, sentinel, options) {
   const rows = []; // {top, height, from, to} — immutable once pushed
   const mounted = new Map(); // item index -> element
   const pool = []; // detached tiles, reused
+  const spare = []; // the same, still in the page; empty except while `fill` runs
   const pending = []; // mounted, still owed a ThumbHash placeholder
   let painter = null; // draws the sheet while it moves; null where the browser cannot
 
@@ -212,11 +220,15 @@ export function createSheet(canvas, sentinel, options) {
 
   // ------------------------------------------------------------- tiles
 
-  function acquire() {
-    const tile = pool.pop();
-    if (tile) return tile;
+  // Stacks are drawn by elements that were stacks before: changing over restyles every card.
+  function acquire(stacked) {
+    for (const from of [spare, pool]) {
+      for (let i = from.length - 1; i >= 0; i--) {
+        if (from[i].classList.contains("stacked") === stacked) return from.splice(i, 1)[0];
+      }
+    }
     const el = document.createElement("div");
-    el.className = "tile";
+    el.className = stacked ? "tile stacked" : "tile";
     // Focusable by script but not by Tab: the overlay closes onto whichever
     // tile the reader walked to, and the keyboard has to land somewhere real
     // for the arrow keys they were just using to keep meaning something. Not in
@@ -236,32 +248,43 @@ export function createSheet(canvas, sentinel, options) {
     img.addEventListener("error", () => el.classList.add("missing"));
     photo.appendChild(img);
     el.appendChild(photo);
-    parts.set(el, { img, photo, cards: [], behind: 0, tally: null, asked: false });
+    parts.set(el, { img, photo, cards: [], frames: [], kept: false, w: 0, h: 0, tally: null, asked: false });
     if (options.extend) options.extend(el);
     return el;
   }
 
-  function release(index, el) {
+  // `keep` leaves it in the page for the next `acquire`, already styled. Putting an element
+  // back into the page has the browser style all of it again.
+  function release(index, el, keep = false) {
     const bits = parts.get(el);
-    // Cancels an in-flight request. Without this, fast scrolling queues hundreds
-    // of fetches for tiles nobody will see.
-    bits.img.removeAttribute("src");
-    for (const card of bits.cards) card.firstChild.removeAttribute("src");
+    for (const img of [bits.img, ...bits.cards.map((card) => card.firstChild)]) {
+      // Cancels an in-flight request. Without this, fast scrolling queues hundreds of
+      // fetches for tiles nobody will see. One that is in keeps its `src`, unseen, because
+      // the browser builds an element of its own inside an image that loses it.
+      if (!img.complete) img.removeAttribute("src");
+    }
     bits.asked = false;
     el.classList.remove("loaded", "missing", "error", "found");
     bits.photo.style.backgroundImage = "";
-    el.remove();
     mounted.delete(index);
+    // Never one with the focus in it: a key press would land on another file's buttons.
+    bits.kept = keep && !el.contains(document.activeElement);
+    if (bits.kept) {
+      spare.push(el);
+      return;
+    }
+    el.remove();
     pool.push(el);
   }
 
   // The prints behind the cover and the count on it, made the first time an element
-  // needs them and recycled with it after that.
-  function dress(el) {
+  // needs that many and recycled with it after that.
+  function dress(el, count) {
     const bits = parts.get(el);
-    for (let i = 0; i < MOST; i++) {
+    while (bits.cards.length < count) {
       const card = document.createElement("div");
       card.className = "print";
+      card.hidden = true;
       const img = document.createElement("img");
       img.decoding = "async";
       img.draggable = false;
@@ -272,35 +295,46 @@ export function createSheet(canvas, sentinel, options) {
       card.style.setProperty("--deep", String(bits.cards.length + 1));
       bits.cards.push(card);
     }
+    if (bits.tally) return;
     bits.tally = document.createElement("span");
     bits.tally.className = "tally-chip";
-    bits.tally.innerHTML = STACK_MARK + "<span></span>";
+    bits.tally.innerHTML = STACK_MARK + "<span>0</span>";
     bits.photo.appendChild(bits.tally);
   }
 
-  // Stand the cards behind this item. Only the shape: they stay out of the page until
-  // `askPeeks` wants their pictures, because five invisible cards a tile is most of what a
-  // fling would have the browser style and paint.
-  function bindCards(el, item, w, h) {
+  const framesOf = (item) => (look === "plain" ? [] : peeks(item, DECKS[look].steps.length));
+
+  // Clear away the last stack's cards and count this one. Its own stay out of the page, and
+  // untouched, until `askPeeks` wants them: styling five cards a tile is most of what a
+  // fling would cost.
+  function bindCards(el, item, frames, w, h) {
     const bits = parts.get(el);
-    const frames = look === "plain" ? [] : peeks(item, DECKS[look].steps.length);
-    el.classList.toggle("stacked", frames.length > 0);
-    if (frames.length && !bits.cards.length) dress(el);
-    bits.behind = frames.length;
-    const spec = frames.length ? cards(look, frames.length, w, h) : [];
-    bits.cards.forEach((card, i) => {
-      card.classList.remove("in");
+    if (frames.length) dress(el, frames.length);
+    bits.frames = frames;
+    bits.w = w;
+    bits.h = h;
+    for (const card of bits.cards) {
+      if (card.hidden) continue;
       card.hidden = true;
-      if (i >= frames.length) return;
-      card.dataset.id = String(frames[i].id);
-      card.dataset.src = "/t/" + frames[i].s + ".webp";
+      card.className = "print";
+    }
+    if (bits.tally) bits.tally.lastChild.firstChild.data = String(item.n);
+  }
+
+  // `still` is whether the sheet is: a card rises into place then, and is simply there when
+  // the sheet is moving, because every card on its way is styled again every frame. So is one
+  // on a tile that never left the page, which would set off from where the last stack had it.
+  function showCards(bits, still) {
+    const spec = cards(look, bits.frames.length, bits.w, bits.h);
+    bits.frames.forEach((frame, i) => {
+      const card = bits.cards[i];
+      card.dataset.id = String(frame.id);
+      card.className = still ? "print" : "print prompt";
       card.style.setProperty("--rest", place(spec[i].rest));
       card.style.setProperty("--open", place(spec[i].open));
+      card.hidden = false;
+      card.firstChild.src = "/t/" + frame.s + ".webp";
     });
-    if (bits.tally) {
-      bits.tally.hidden = !frames.length;
-      bits.tally.lastChild.textContent = String(item.n);
-    }
   }
 
   const place = ({ y, s }) => `translateY(${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
@@ -319,10 +353,7 @@ export function createSheet(canvas, sentinel, options) {
       const bits = parts.get(mounted.get(index));
       if (!bits || bits.asked) continue;
       bits.asked = true;
-      for (const card of bits.cards.slice(0, bits.behind)) {
-        card.hidden = false;
-        card.firstChild.src = card.dataset.src;
-      }
+      if (bits.frames.length) showCards(bits, speed === 0 && !bits.kept && inView.has(index));
     }
   }
 
@@ -333,7 +364,10 @@ export function createSheet(canvas, sentinel, options) {
     if (speed < PEEK_SPEED) askPeeks(top);
     else {
       clearTimeout(peekTimer);
-      peekTimer = setTimeout(() => askPeeks(), PEEK_REST_MS);
+      peekTimer = setTimeout(() => {
+        speed = 0;
+        askPeeks();
+      }, PEEK_REST_MS);
     }
   }
 
@@ -341,10 +375,11 @@ export function createSheet(canvas, sentinel, options) {
     let el = mounted.get(index);
     const item = items[index];
     if (!el) {
-      el = acquire();
+      const frames = framesOf(item);
+      el = acquire(frames.length > 0);
       el.dataset.index = String(index);
       const img = parts.get(el).img;
-      bindCards(el, item, w, h);
+      bindCards(el, item, frames, w, h);
       // Before the src, because the hint is read when the request is created and
       // ignored afterwards — which also means it only ever decides the order
       // *within* a freshly built window: a reset, a screen change, a first paint,
@@ -353,6 +388,8 @@ export function createSheet(canvas, sentinel, options) {
       // through the prefetch band and they are all "low", which is the same
       // ordering they would have had anyway.
       img.fetchPriority = urgent ? "high" : "low";
+      // The last picture's `load` may have come after the tile was released.
+      el.classList.remove("loaded", "missing");
       img.src = "/t/" + item.s + ".webp";
       // The painter's picture shows through until the photograph is in. Without one, a
       // placeholder, deliberately not decoded here. See drainPlaceholders.
@@ -360,7 +397,7 @@ export function createSheet(canvas, sentinel, options) {
       el.classList.toggle("backed", backed);
       if (!backed) pending.push(index);
       if (options.fill) options.fill(el, item);
-      canvas.appendChild(el);
+      if (!el.isConnected) canvas.appendChild(el);
       mounted.set(index, el);
     }
     el.style.width = w + "px";
@@ -433,18 +470,23 @@ export function createSheet(canvas, sentinel, options) {
       for (let i = rows[r].from; i < rows[r].to; i++) inView.add(i);
     }
     let late = false;
+    let placed = 0;
     const bare = !painted(y, vh); // nothing to look at until the tiles in the window are up
     for (const r of order) {
       const row = rows[r];
       if (mounted.has(row.from) && mounted.has(row.to - 1)) continue; // rows never change
-      if (!(bare && crosses(row)) && (late = performance.now() > until)) break;
+      if (!(bare && crosses(row)) && until < Infinity) {
+        if ((late = placed++ >= FILL_ROWS || performance.now() > until)) break;
+      }
       // Their elements are wanted again on the next line.
       for (let i = row.from; i < row.to && gone.length; i++) {
         const index = gone.pop();
-        release(index, mounted.get(index));
+        release(index, mounted.get(index), true);
       }
       placeRow(row, crosses(row));
     }
+    for (const el of spare) el.remove();
+    pool.push(...spare.splice(0));
     while (gone.length && !(late ||= performance.now() > until)) {
       const index = gone.pop();
       release(index, mounted.get(index));
@@ -474,7 +516,8 @@ export function createSheet(canvas, sentinel, options) {
     const now = performance.now();
     if (y !== lastY) {
       upward = y > 0 && y < lastY;
-      speed = Math.abs(y - lastY) / Math.max(1, now - lastAt);
+      const took = Math.max(1, now - lastAt);
+      speed += (Math.abs(y - lastY) / took - speed) * (1 - Math.exp(-took / PACE_MS));
       lastY = savedY = y;
       lastAt = now;
     } else if (now - lastAt >= PEEK_REST_MS) speed = 0;
@@ -482,8 +525,9 @@ export function createSheet(canvas, sentinel, options) {
       rows, items, width, look, top, upward, vh, whole: nextTop,
       between: (a, b) => visibleRows(rows, a, b),
     });
-    const above = upward ? AHEAD : BEHIND;
-    const below = upward ? BEHIND : AHEAD;
+    const seen = painted(top, vh);
+    const above = seen ? BACKED_MARGIN : upward ? AHEAD : BEHIND;
+    const below = seen ? BACKED_MARGIN : upward ? BEHIND : AHEAD;
     const span = visibleRows(rows, top - vh * above, top + vh * (1 + below));
     if (!span) return;
     if (y !== nearFrom) {
@@ -491,7 +535,8 @@ export function createSheet(canvas, sentinel, options) {
       nearAt = upward ? Math.max(0, rows[span[0]].from - NEAR_BACK) : rows[span[0]].from;
     }
     clearTimeout(settling);
-    if (!whole && speed >= PEEK_SPEED && painted(top, vh)) {
+    if (!whole && speed >= PEEK_SPEED && seen) {
+      clearTimeout(peekTimer);
       settling = setTimeout(render, PEEK_REST_MS);
       return;
     }
@@ -897,6 +942,13 @@ export function createSheet(canvas, sentinel, options) {
 
   canvas.addEventListener("click", onClick);
 
+  // A deck that was put up at once still eases open and shut under the pointer.
+  function onOver(event) {
+    const bits = parts.get(event.target.closest(".tile"));
+    for (const card of bits?.cards ?? []) card.classList.remove("prompt");
+  }
+  canvas.addEventListener("pointerover", onOver);
+
   function onMenu(event) {
     const tile = options.menu && tileUnder(event);
     if (!tile) return;
@@ -1087,6 +1139,7 @@ export function createSheet(canvas, sentinel, options) {
       generation++;
       active = false;
       canvas.removeEventListener("click", onClick);
+      canvas.removeEventListener("pointerover", onOver);
       canvas.removeEventListener("contextmenu", onMenu);
       clearTimeout(peekTimer);
       canvas.removeEventListener("pointerdown", onPointerDown);
