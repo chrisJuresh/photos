@@ -42,12 +42,10 @@
   const stopped = $derived(error || "This was interrupted. Everything done so far is kept.");
 </script>
 
-<Card title={adding ? "Adding your photos" : "Looking for new photos"}>
+<Card title={running === "drop" ? "Cancelling the import…" : adding ? "Adding your photos" : "Looking for new photos"}>
   <p class="source dim" title={batch?.source}>{batch ? shortPath(batch.source, 72) : ""}&nbsp;</p>
 
-  {#if running === "drop"}
-    <p>Cancelling…</p>
-  {:else}
+  {#if running !== "drop"}
     {#key at}
       <div
         class="track"
