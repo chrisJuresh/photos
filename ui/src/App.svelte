@@ -654,7 +654,7 @@
       at,
       // sha256s taken out while it has been open, so a reset can bring them back.
       taken: [],
-      // Whether this is the same stack redrawn, which has already arrived.
+      // Whether the overlay is already up, so nothing has to arrive.
       still: false,
     };
   }
@@ -723,8 +723,9 @@
 
   // One step of the walk. The sheet scrolls to the tile — paging for it if the
   // reader has run off the end of what is loaded — and the overlay is re-opened
-  // on what it landed on, which is what gives every step a rect to fly out of
-  // and leaves the grid where the walk ended.
+  // on what it landed on, which is what gives closing a rect to fly back to
+  // and leaves the grid where the walk ended. The photograph itself is just there:
+  // flying each one out of its tile emptied the pane at every press.
   //
   // Two gates, both here so a press has one place that decides its fate.
   // `walking` drops one that arrives while a step is still resolving: a step
@@ -749,10 +750,25 @@
       const landed = await front?.walkTo(next);
       if (!landed || !opened) return;
       open(landed.item, landed.tile, next);
+      opened.still = true;
     } finally {
       walking = false;
     }
   }
+
+  // The covers either side of the open tile, read before they are stepped to. After a
+  // moment, so holding an arrow down does not ask for every photograph it passes.
+  $effect(() => {
+    const at = opened?.at;
+    if (at === undefined) return;
+    const timer = setTimeout(() => {
+      for (const near of [at + 1, at - 1]) {
+        const item = near >= 0 && near < shown.count ? front?.tileAt(near)?.item : null;
+        if (item) new Image().src = `/d/${item.s}.webp`;
+      }
+    }, 200);
+    return () => clearTimeout(timer);
+  });
 
   // What the overlay asks for once its own way out has played — the cover is
   // back in its tile by the time this runs, which is why the overlay owns the
@@ -768,10 +784,7 @@
     if (at !== null) front?.focusTile(at);
   }
 
-  // The second press: a frame inside the open overlay. The overlay closes
-  // itself on the way out, because the reveal was the thing it was opened to do
-  // — and closes the same way Escape closes it, so the reader comes back from
-  // Explorer to the tile they left rather than to the one they started at.
+  // From the open tile or from the menu. What was open stays open behind Explorer.
   function revealFrame(frame) {
     guard(() => api.revealPhoto(frame.id));
   }
@@ -1216,15 +1229,12 @@
   <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu)} onclose={() => (menu = null)} />
 {/if}
 
-<!-- Always here, because a live region that arrives with its words is not read out. The
-     press stops at it: one that got as far as the window would close an open photograph. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- Always here, because a live region that arrives with its words is not read out. -->
 <div
   class="status"
   class:beside={mode === "triage"}
   class:above={mode === "grid" && (opened || (selecting && !day))}
   aria-live="polite"
-  onpointerdown={(event) => event.stopPropagation()}
 >
   {#if failed}
     <Toast
