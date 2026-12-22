@@ -17,22 +17,21 @@ export const MAX_H = 340; // ...but the final ragged row must not become a billb
 // Each shows a little over half of what the one in front does, as if seen going away.
 // `lean` is how far a card draws in at each side for every pixel it stands above the cover.
 export const DECKS = {
-  solitaire: { steps: [22, 12, 7, 4], lean: 0 },
-  framed: { steps: [22, 13, 8], lean: 0 },
-  deck: { steps: [17, 10, 6, 4, 2], lean: 0.5 },
+  deck: { steps: [13, 8, 5, 3, 2], lean: 0.5 },
+  solitaire: { steps: [14, 8, 5, 3], lean: 0 },
+  framed: { steps: [14, 9, 6], lean: 0 },
 };
 
-// How much higher the furthest card stands when its deck is pointed at, in px.
-const OPEN = 8;
+// How much higher the furthest card stands when its deck is pointed at, in px. Less than
+// `GAP`, so it never reaches the row above.
+const OPEN = 3;
 
-// The room round each photograph, in px. The deck stands in the gap above its row, and
-// that gap is the same for every tile, stacked or not, which keeps a row's edges level.
-// `lead` is the space above the first row.
-export function spacing(look) {
-  const deck = DECKS[look];
-  if (!deck) return { row: GAP, lead: 0 };
-  const strip = deck.steps.reduce((sum, step) => sum + step, 0);
-  return { row: strip + OPEN + GAP, lead: strip };
+/** How much of its tile's height a stack's deck stands in. The cover gets the rest, so a
+ * stack is as tall as the photographs beside it and rows need no room between them. */
+export function strip(look, item) {
+  const behind = (item.m?.length ?? 1) - 1;
+  const steps = DECKS[look]?.steps.slice(0, Math.max(0, behind)) ?? [];
+  return steps.reduce((sum, step) => sum + step, 0);
 }
 
 export function aspect(item) {
@@ -47,16 +46,22 @@ export function aspect(item) {
 // full — the trailing partial row waits for the next page — so rows[k] never
 // changes after being pushed and nothing already on screen can move. That is
 // the whole of "no layout shift"; there is no measuring step anywhere.
-export function packRows(source, from, avail, atEnd, emit) {
+//
+// `look` is how stacks are drawn. A stack's cover is shorter than its row by its deck's
+// strip and so takes less of the width, which the row equation gives back as height: no
+// photograph is cropped to make room for the cards.
+export function packRows(source, from, avail, atEnd, emit, look) {
   let start = from;
   while (start < source.length) {
     let end = start;
     let sum = 0;
+    let spare = 0; // width the strips do not take
     let height = Infinity;
     while (end < source.length) {
       sum += aspect(source[end]);
+      spare += aspect(source[end]) * strip(look, source[end]);
       end++;
-      height = (avail - GAP * (end - start - 1)) / sum;
+      height = (avail - GAP * (end - start - 1) + spare) / sum;
       if (height <= TARGET_H) break;
     }
     if (height > TARGET_H && !atEnd) break; // incomplete: hold it back
@@ -75,20 +80,22 @@ export function packRows(source, from, avail, atEnd, emit) {
 //
 // Plain data in, plain data out: `row` is one of the {top, height, from, to}
 // records `packRows` emitted, `items` the array it packed, `avail` the canvas
-// width it was packed against. Returns one {index, x, w} per tile in the row.
+// width it was packed against. Returns one {index, x, w, dy} per tile in the row, `dy`
+// being how far below the row's top its cover starts.
 //
 // (`Overlay.svelte` packs the fanned-out sheet with a third solution of the same
 // relation -- fixed box, height gives -- which is the dual problem and stays
 // where it is.)
-export function rowBoxes(row, items, avail) {
+export function rowBoxes(row, items, avail, look) {
   const boxes = [];
   let x = 0;
   for (let i = row.from; i < row.to; i++) {
     // The last tile takes the remainder, so a row is exactly `avail` wide and
     // rounding never accumulates into a ragged right edge.
     const last = i === row.to - 1;
-    const w = last ? avail - x : Math.round(aspect(items[i]) * row.height);
-    boxes.push({ index: i, x, w });
+    const dy = strip(look, items[i]);
+    const w = last ? avail - x : Math.round(aspect(items[i]) * (row.height - dy));
+    boxes.push({ index: i, x, w, dy });
     x += w + GAP;
   }
   return boxes;
@@ -135,7 +142,7 @@ export function cards(look, count, w, h) {
 // way round; the drag is what knows which of its two corners came first. Both
 // ends are inclusive, because the reader cannot see which pixel they pressed.
 //
-// A tile is its cover: the deck standing in the gap above it is not swept.
+// A tile is its cover: the deck standing above it is not swept.
 //
 // The row span comes from the same binary search the renderer windows with, so
 // this is O(log rows + tiles in the box) rather than a walk of a sheet that
@@ -143,14 +150,15 @@ export function cards(look, count, w, h) {
 // than reporting an empty span, so each end is checked against its own row here:
 // a box dragged into the reserved height below the last packed row is over
 // nothing, and clamping alone would call that the last row.
-export function tilesIn(rows, items, avail, rect) {
+export function tilesIn(rows, items, avail, rect, look) {
   const span = visibleRows(rows, rect.top, rect.bottom);
   if (!span) return [];
   const hits = [];
   for (let r = span[0]; r <= span[1]; r++) {
     const row = rows[r];
     if (row.top > rect.bottom || row.top + row.height < rect.top) continue;
-    for (const box of rowBoxes(row, items, avail)) {
+    for (const box of rowBoxes(row, items, avail, look)) {
+      if (row.top + box.dy > rect.bottom) continue;
       if (box.x <= rect.right && box.x + box.w >= rect.left) hits.push(box.index);
     }
   }

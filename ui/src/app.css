@@ -166,8 +166,9 @@
   /* A print's cut edge catching the light, and the shadow it drops on the one below.
      Only a few pixels of each print show, so on black the shadow stays tight: a wide one
      covers the whole strip and hides the photograph. The edge does most of the work. */
-  --print-edge: 0 0 0 1px rgba(255, 255, 255, 0.5);
-  --print-shadow: 0 0 5px rgba(0, 0, 0, 0.5);
+  --print-edge: 0 0 0 1px rgba(0, 0, 0, 0.6);
+  --print-shadow: 0 -1px 7px rgba(0, 0, 0, 0.55);
+  --print-light: inset 0 1px 0 rgba(255, 255, 255, 0.2);
   --print-dim: 0.1;
 }
 
@@ -221,6 +222,7 @@
   --glass-text-tally: var(--glass-text-tally-light, #1c1c1c);
 
   --print-edge: 0 0 0 1px rgba(255, 255, 255, 0.9);
+  --print-light: none;
   --print-shadow: 0 1px 2px rgba(20, 20, 40, 0.28), 0 6px 16px rgba(20, 20, 40, 0.2);
   --print-dim: 0.07;
 }
@@ -786,6 +788,17 @@ code,
   background: #000;
   opacity: calc(var(--print-dim) * var(--deep));
   transition: opacity 380ms var(--settle);
+}
+
+/* On a dark ground cards are told apart by shadow, and this is the light along the top. */
+.print::before,
+.tile.stacked .tile-photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--print-light);
+  pointer-events: none;
 }
 
 .tile.stacked .tile-photo,

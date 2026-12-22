@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+
 import pytest
 
-from client_js import call, needs_node
+from client_js import ROOT, call, needs_node
 
 LAYOUT = "ui/src/lib/layout.js"
+GAP = 4  # layout.js's, between rows as between tiles
 LOOKS = {"deck": 5, "solitaire": 4, "framed": 3}  # and the most cards each draws
 
 
@@ -48,9 +52,8 @@ def test_a_large_stack_shows_three_spread_through_it():
 @needs_node
 @pytest.mark.parametrize("look", LOOKS)
 @pytest.mark.parametrize("w, h", [(110, 165), (260, 175), (900, 180)])
-def test_cards_show_only_above_their_cover_and_inside_the_gap(look, w, h):
+def test_cards_show_only_above_their_cover_and_inside_their_own_tile(look, w, h):
     """So a deck never covers the photograph beside it or the row above."""
-    room = call(LAYOUT, "spacing", look)
     cards = call(LAYOUT, "cards", look, LOOKS[look], w, h)
     assert len(cards) == LOOKS[look]
     above, shown = 0, float("inf")
@@ -59,18 +62,20 @@ def test_cards_show_only_above_their_cover_and_inside_the_gap(look, w, h):
         assert 0 < -top - above < shown  # a strip above the one in front, and a thinner one
         assert bottom <= h and 0 <= inset <= w * 0.1 + 1e-6
         above, shown = -top, -top - above
-    assert above <= room["lead"] + 1e-6 < room["row"]
+    assert above == pytest.approx(call(LAYOUT, "strip", look, tile(LOOKS[look] + 1)))
 
 
 @needs_node
 @pytest.mark.parametrize("look", LOOKS)
 @pytest.mark.parametrize("count", [1, 3, 5])
 def test_pointing_at_a_deck_spreads_it_without_touching_the_row_above(look, count):
+    count = min(count, LOOKS[look])
+    room = call(LAYOUT, "strip", look, tile(count + 1)) + GAP
     risen = 0
     for card in call(LAYOUT, "cards", look, count, 260, 175):
         assert card["rest"]["y"] - card["open"]["y"] > risen  # further back, further up
         risen = card["rest"]["y"] - card["open"]["y"]
-        assert -edges(card["open"], 260, 175)[0] <= call(LAYOUT, "spacing", look)["row"] - 4 + 1e-6
+        assert -edges(card["open"], 260, 175)[0] < room
 
 
 @needs_node
@@ -79,5 +84,31 @@ def test_a_stack_of_two_draws_one_card():
 
 
 @needs_node
-def test_with_stacking_off_rows_sit_as_close_as_tiles():
-    assert call(LAYOUT, "spacing", "plain") == {"row": 4, "lead": 0}
+def test_only_a_stack_gives_up_height_and_only_for_the_cards_it_draws():
+    assert call(LAYOUT, "strip", "plain", tile(5)) == 0  # stacking off
+    assert call(LAYOUT, "strip", "deck", {"id": 1, "w": 3, "h": 2}) == 0
+    assert 0 < call(LAYOUT, "strip", "deck", tile(2)) < call(LAYOUT, "strip", "deck", tile(4))
+    assert call(LAYOUT, "strip", "deck", tile(6)) == call(LAYOUT, "strip", "deck", tile(137))
+
+
+@needs_node
+@pytest.mark.parametrize("look", LOOKS)
+def test_a_row_with_stacks_is_full_and_crops_nothing(look):
+    """Every tile in it ends on the same line, and each cover keeps its photograph's shape."""
+    items = [tile(size) for size in (1, 5, 2, 1, 137, 3, 1, 1, 12, 1)]
+    script = f"""
+      import {{ packRows, rowBoxes }} from {json.dumps((ROOT / LAYOUT).as_uri())};
+      const items = {json.dumps(items)}, rows = [];
+      packRows(items, 0, 1250, false, (from, to, height) =>
+        rows.push({{ top: 0, height, from, to }}), {json.dumps(look)});
+      console.log(JSON.stringify(rows.map((row) =>
+        [row.height, rowBoxes(row, items, 1250, {json.dumps(look)})])));
+    """
+    done = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True,
+                          text=True, stdin=subprocess.DEVNULL, timeout=60, check=True)
+    rows = json.loads(done.stdout)
+    assert rows
+    for height, boxes in rows:
+        assert boxes[-1]["x"] + boxes[-1]["w"] == 1250
+        for box in boxes:
+            assert box["w"] / (height - box["dy"]) == pytest.approx(3 / 2, rel=0.02)
