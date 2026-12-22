@@ -57,7 +57,8 @@
       </tr>
     </thead>
     <tbody>
-      {#each rows as row, i (row.key)}
+      <!-- Not keyed: a rule can be in the set twice, and Svelte stops at a repeated key. -->
+      {#each rows as row, i}
         {@const mark = marks.get(row.key)}
         <tr
           class:picked={picked === row.key}
