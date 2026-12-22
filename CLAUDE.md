@@ -81,6 +81,10 @@ CSP blocks it. Use classes or `style:` directives.
 4. No media, databases, derivatives, logs or screenshots of real photos in git.
 5. Test a migration on a copy first, and never migrate while anything is writing.
 6. `G:` and `F:` are one slow USB disk. Run one heavy job at a time and leave it alone.
+7. Only the gallery (`photo_member`) goes to a server: no original, preview or blur of a photograph
+   that was triaged out.
+8. No photograph goes anywhere on a server that can be seen without a password: no public share,
+   web folder or open link.
 
 Keep changes small and do only what was asked. Validate at the boundaries (user input, files,
 subprocesses, HTTP) and not for things that cannot happen.

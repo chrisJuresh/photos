@@ -9,6 +9,9 @@
 
 Only what the target lacks is sent, in batches, so an interrupted run costs one
 batch and a re-run carries on. Photographs are never deleted from the target.
+
+Only the gallery goes: no original, preview or blur of a photograph that was triaged
+out. What does go is readable there by the account that sent it and nobody else.
 `RESTORE` below is the layout, and is written there as RESTORE.md.
 
 The API key in `.env` is never sent. This reads the vault on `G:`; leave the drive
@@ -72,7 +75,8 @@ RESTORE = """\
 
 Plain files; nothing here needs photolib to be read.
 
-- `vault/<aa>/<bb>/<sha256><ext>` - every original. The name is its SHA-256.
+- `vault/<aa>/<bb>/<sha256><ext>` - every original in the gallery. The name is its SHA-256.
+  Photographs that were triaged out are not here. `state` still knows which they were.
 - `by-day/YYYY/YYYY-MM-DD/` - the same files under their camera names (hardlinks, no extra space).
 - `data/<name>-<UTC time>` - database snapshots, `origins.jsonl` (every original path) and `config.toml`.
   `state` is the triage decisions, `labels` the labelling answers: neither can be made again.
@@ -163,26 +167,39 @@ class Progress:
 # --- what there is to back up ------------------------------------------------
 
 
-def _tree(root: Path, below: str) -> list[Item]:
-    """The `<aa>/<sha256>.webp` files of one generated tree."""
+def _gallery(conn: sqlite3.Connection) -> set[str]:
+    """What was not triaged out. No picture of anything else may be sent."""
+    return {sha for (sha,) in conn.execute("SELECT sha256 FROM photo_member")}
+
+
+def _tree(root: Path, below: str, gallery: set[str]) -> list[Item]:
+    """The `<aa>/<sha256>.webp` files of one generated tree, for what is in the gallery."""
     found = []
     for shard in sorted(p for p in root.glob("[0-9a-f][0-9a-f]") if p.is_dir()):
         for entry in sorted(os.scandir(shard), key=lambda e: e.name):
-            if re.fullmatch(r"[0-9a-f]{64}\.webp", entry.name):
+            named = re.fullmatch(r"([0-9a-f]{64})\.webp", entry.name)
+            if named and named[1] in gallery:
                 rel = f"{below}/{shard.name}/{entry.name}"
                 found.append(Item(rel, Path(entry.path), entry.stat().st_size))
     return found
 
 
 def _photos(conn: sqlite3.Connection, vault_root: Path) -> list[Item]:
-    """Every published original, visible or not. Listed from the catalog, not by walking `G:`."""
+    """Every original in the gallery. Listed from the catalog, not by walking `G:`."""
     return [
         Item("vault/" + safe_rel(rel.replace("\\", "/")), vault_root / rel, size, sha)
         for sha, size, rel in conn.execute(
             "SELECT sha256, size, vault_relpath FROM file "
-            "WHERE state = 'published' AND vault_relpath IS NOT NULL ORDER BY vault_relpath"
+            "WHERE state = 'published' AND vault_relpath IS NOT NULL "
+            "AND sha256 IN (SELECT sha256 FROM photo_member) ORDER BY vault_relpath"
         )
     ]
+
+
+def _pictured(rel: str) -> str | None:
+    """The photograph a file on the target is of, if it is of one."""
+    named = re.fullmatch(r"(?:vault/..|thumb|substrate)/../([0-9a-f]{64})(\.[^/]*)?", rel)
+    return named and named[1]
 
 
 def hub_dir() -> Path:
@@ -246,6 +263,20 @@ def snapshot(source: Path, dest: Path) -> dict[str, int]:
         copy.close()
         live.close()
     return _check_database(dest)
+
+
+def _blank_triaged_out(catalog: Path) -> None:
+    """Remove from a snapshot the blurred placeholders of what is not in the gallery."""
+    conn = sqlite3.connect(catalog, isolation_level=None)
+    try:
+        conn.execute(
+            "UPDATE file SET thumbhash = NULL WHERE thumbhash IS NOT NULL "
+            "AND sha256 NOT IN (SELECT sha256 FROM photo_member)"
+        )
+        conn.execute("UPDATE import_file SET thumbhash = NULL")  # not decided on yet
+        conn.execute("VACUUM")  # what was removed is still in the file until this
+    finally:
+        conn.close()
 
 
 def _sha256(path: Path) -> str:
@@ -348,6 +379,9 @@ def _send_data(sender: Sender, sources: dict[str, Path], manifest: dict) -> None
                 path = Path(scratch) / f"{name}.sqlite3"
                 try:
                     entry["rows"] = snapshot(source, path)
+                    if name == "catalog":
+                        _blank_triaged_out(path)
+                        entry["rows"] = _check_database(path)
                 except sqlite3.Error as exc:
                     problems.append(f"not backed up, {source}: {exc}")
                     continue
@@ -398,13 +432,14 @@ def backup(
     report = sender.report
     conn = db.connect(config.catalog_db, config.state_db, read_only=True)
     try:
+        gallery = _gallery(conn)
         files: dict[str, list[Item]] = {}
         if "photos" in groups:
             files["photos"] = _photos(conn, config.vault_root)
         if "thumbs" in groups:
-            files["thumbs"] = _tree(config.thumb_root, "thumb")
+            files["thumbs"] = _tree(config.thumb_root, "thumb", gallery)
         if "substrates" in groups:
-            files["substrates"] = _tree(config.substrate_root, "substrate")
+            files["substrates"] = _tree(config.substrate_root, "substrate", gallery)
         if "models" in groups:
             files["models"] = _models(hub or hub_dir(), report.problems)
         links = []
@@ -424,6 +459,8 @@ def backup(
         size = sum(item.size for item in owed)
         owed_bytes += size
         _say(f"{label}: {len(items):,} files, {len(owed):,} to send ({size / 1e9:,.2f} GB)")
+    if left := sum(sha not in gallery for sha in map(_pictured, remote) if sha):
+        _say(f"{left:,} files there are of photographs triaged out since; nothing here deletes them")
     if dry_run:
         for name, path in sources.items():
             if path.is_file():
