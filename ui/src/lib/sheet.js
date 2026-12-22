@@ -35,6 +35,7 @@ import {
   rowBoxes,
   spacing,
   tilesIn,
+  tucked,
   visibleRows,
 } from "./layout.js";
 
@@ -137,7 +138,7 @@ export function createSheet(canvas, sentinel, options) {
     packed = packRows(items, packed, width, atEnd, (from, to, height) => {
       rows.push({ top: nextTop, height, from, to });
       nextTop += height + spaced.row;
-    });
+    }, spaced.gap, (item) => tucked(look, item));
     stretch();
   }
 
@@ -353,8 +354,8 @@ export function createSheet(canvas, sentinel, options) {
   }
 
   function placeRow(row, urgent) {
-    for (const box of rowBoxes(row, items, width)) {
-      mount(box.index, box.x, row.top, box.w, row.height, urgent);
+    for (const box of rowBoxes(row, items, width, spaced.gap, (item) => tucked(look, item))) {
+      mount(box.index, box.x, row.top + box.dy, box.w, row.height - box.dy, urgent);
     }
   }
 

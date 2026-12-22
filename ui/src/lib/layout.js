@@ -21,6 +21,11 @@ export const DECKS = {
   framed: { steps: [22, 13, 8], lean: 0 },
   deck: { steps: [17, 10, 6, 4, 2], lean: 0.5 },
 };
+const V = globalThis.localStorage?.getItem("photos.variant");
+if (V === "slim") DECKS.deck = { steps: [6, 4, 2, 1], lean: 0.8, open: 3 };
+if (V === "tuck") DECKS.deck = { steps: [13, 8, 5, 3, 2], lean: 0.5, tuck: true, open: 3 };
+if (V === "even") DECKS.deck = { steps: [5, 3, 2], lean: 0.9, gap: 14, open: 3 };
+
 
 // How much higher the furthest card stands when its deck is pointed at, in px.
 const OPEN = 8;
@@ -30,9 +35,18 @@ const OPEN = 8;
 // `lead` is the space above the first row.
 export function spacing(look) {
   const deck = DECKS[look];
-  if (!deck) return { row: GAP, lead: 0 };
+  if (!deck) return { gap: GAP, row: GAP, lead: 0 };
   const strip = deck.steps.reduce((sum, step) => sum + step, 0);
-  return { row: strip + OPEN + GAP, lead: strip };
+  const gap = deck.gap ?? GAP;
+  if (deck.tuck) return { gap, row: gap, lead: 0 };
+  return { gap, row: Math.max(gap, strip + (deck.open ?? OPEN) + 2), lead: strip };
+}
+
+/** How much of a tile's own height its deck stands in, when the look tucks it there. */
+export function tucked(look, item) {
+  const deck = DECKS[look];
+  if (!deck?.tuck) return 0;
+  return deck.steps.slice(0, Math.max(0, (item.m?.length ?? 0) - 1)).reduce((a, b) => a + b, 0);
 }
 
 export function aspect(item) {
@@ -47,16 +61,18 @@ export function aspect(item) {
 // full — the trailing partial row waits for the next page — so rows[k] never
 // changes after being pushed and nothing already on screen can move. That is
 // the whole of "no layout shift"; there is no measuring step anywhere.
-export function packRows(source, from, avail, atEnd, emit) {
+export function packRows(source, from, avail, atEnd, emit, gap = GAP, strip = () => 0) {
   let start = from;
   while (start < source.length) {
     let end = start;
     let sum = 0;
+    let spare = 0; // the width the decks' strips would have taken
     let height = Infinity;
     while (end < source.length) {
       sum += aspect(source[end]);
+      spare += aspect(source[end]) * strip(source[end]);
       end++;
-      height = (avail - GAP * (end - start - 1)) / sum;
+      height = (avail - gap * (end - start - 1) + spare) / sum;
       if (height <= TARGET_H) break;
     }
     if (height > TARGET_H && !atEnd) break; // incomplete: hold it back
@@ -80,16 +96,17 @@ export function packRows(source, from, avail, atEnd, emit) {
 // (`Overlay.svelte` packs the fanned-out sheet with a third solution of the same
 // relation -- fixed box, height gives -- which is the dual problem and stays
 // where it is.)
-export function rowBoxes(row, items, avail) {
+export function rowBoxes(row, items, avail, gap = GAP, strip = () => 0) {
   const boxes = [];
   let x = 0;
   for (let i = row.from; i < row.to; i++) {
     // The last tile takes the remainder, so a row is exactly `avail` wide and
     // rounding never accumulates into a ragged right edge.
     const last = i === row.to - 1;
-    const w = last ? avail - x : Math.round(aspect(items[i]) * row.height);
-    boxes.push({ index: i, x, w });
-    x += w + GAP;
+    const dy = strip(items[i]);
+    const w = last ? avail - x : Math.round(aspect(items[i]) * (row.height - dy));
+    boxes.push({ index: i, x, w, dy });
+    x += w + gap;
   }
   return boxes;
 }
@@ -109,7 +126,7 @@ export function peeks(item, most) {
  * far as the row above.
  */
 export function cards(look, count, w, h) {
-  const { steps, lean } = DECKS[look];
+  const { steps, lean, open = OPEN } = DECKS[look];
   // Capped by the width, so a narrow portrait's deck does not become a wedge.
   const drawn = Math.min(lean, (w * 0.1) / steps.reduce((sum, step) => sum + step, 0));
   let above = 0;
@@ -117,7 +134,7 @@ export function cards(look, count, w, h) {
     above += step;
     const scale = 1 - (2 * above * drawn) / w;
     const lift = (rise) => ({ y: -rise - (h * (1 - scale)) / 2, s: scale });
-    return { rest: lift(above), open: lift(above + (OPEN * (i + 1)) / count) };
+    return { rest: lift(above), open: lift(above + (open * (i + 1)) / count) };
   });
 }
 
