@@ -1229,15 +1229,12 @@
   <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu)} onclose={() => (menu = null)} />
 {/if}
 
-<!-- Always here, because a live region that arrives with its words is not read out. The
-     press stops at it: one that got as far as the window would close an open photograph. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- Always here, because a live region that arrives with its words is not read out. -->
 <div
   class="status"
   class:beside={mode === "triage"}
   class:above={mode === "grid" && (opened || (selecting && !day))}
   aria-live="polite"
-  onpointerdown={(event) => event.stopPropagation()}
 >
   {#if failed}
     <Toast
