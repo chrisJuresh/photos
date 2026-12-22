@@ -657,9 +657,17 @@
     }
   }
 
+  /* Over the photograph: an outline is painted under what the button holds. */
   .picture:focus-visible {
-    outline: 3px solid var(--accent);
-    outline-offset: -3px;
+    outline: none;
+  }
+
+  .picture:focus-visible::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 3px solid var(--accent);
+    border-radius: inherit;
   }
 
   /* Absolute, because the cover carries two of these: the thumbnail it flies
