@@ -52,6 +52,7 @@
   let trigger = $state(null);
 
   const photos = $derived(tiles ?? total);
+  const stacks = $derived(stacking.on ? (stacked ?? 0) : 0);
   // One with nothing to choose from is left out, unless the view is filtered by it.
   const dimensions = $derived(
     (facets?.dimensions ?? []).filter(
@@ -148,7 +149,7 @@
     {:else if name === "filters"}
       Filters{#if active}<span class="badge">{active}</span>{/if}
     {:else}
-      Stacks{#if stacking.on && stacked}<span class="badge">{count(stacked)}</span>{/if}
+      Stacks
     {/if}
     <svg class="caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
   </button>
@@ -156,11 +157,16 @@
 
 <div class="topbar" bind:this={row}>
   <!-- An answer rather than a control, on ground of its own beside the bar.
-       It counts photographs whether or not they are stacked. -->
+       It counts photographs whether or not they are stacked, and then the stacks. -->
   <div class="panes">
-    <div class="glass lifts tally" class:loading aria-busy={loading} use:refract>
+    <div class="glass lifts tally" class:paired={stacks > 0} class:loading aria-busy={loading} use:refract>
       <strong>{photos === null ? "…" : count(photos)}</strong>
       <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
+      {#if stacks}
+        <span class="muted">·</span>
+        <strong>{count(stacks)}</strong>
+        <span class="muted">{stacks === 1 ? "stack" : "stacks"}</span>
+      {/if}
     </div>
   </div>
 
@@ -364,7 +370,7 @@
   }
 
   /* No room beside the bar: it goes under, and the photographs start lower. */
-  @media (max-width: 860px) {
+  @media (max-width: 940px) {
     .topbar {
       flex-direction: column;
       align-items: center;
@@ -400,6 +406,10 @@
     gap: 6px;
     min-width: 126px;
     padding: 0 var(--s-4);
+  }
+
+  .tally.paired {
+    min-width: 216px;
   }
 
   .selected {
