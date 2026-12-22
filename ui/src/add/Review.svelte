@@ -5,9 +5,9 @@
   import { bytes, count } from "../lib/api.js";
   import { refract } from "../lib/glass.js";
   import ContextMenu from "../lib/ContextMenu.svelte";
-  import { heading, imports, things } from "./api.js";
+  import { heading, imports, shortPath, things } from "./api.js";
   import Ask from "./Ask.svelte";
-  import { bestOf, groupsOf, inView, lay, move, VIEWS } from "./review.js";
+  import { apart, bestOf, groupsOf, inView, lay, leap, move, VIEWS } from "./review.js";
   import Shot from "./Shot.svelte";
   import TopBar from "./TopBar.svelte";
   import Viewer from "./Viewer.svelte";
@@ -23,8 +23,9 @@
   let view = $state("all");
   // Chosen with the view and then left alone, so a photograph never vanishes on a key press.
   let members = $state.raw([]);
-  let cursor = $state(0);
-  let moved = $state(false); // no ring until a key has been used
+  let cursor = $state(0); // what a key acts on
+  let ring = $state(false); // drawn round it once a key has been used
+  let aimed = false; // whether the pointer or a key has chosen it yet
   let large = $state(false);
   let asking = $state(""); // "add", "cancel" or "keys"
   let undos = $state.raw([]);
@@ -56,27 +57,48 @@
   });
   const keeping = $derived(things(totals.keeping - totals.videos, totals.videos));
   const tallies = $derived(
-    Object.keys(VIEWS).map((key) => [key, inView(key, shots, kept).length]),
+    Object.keys(VIEWS).map((key) => [
+      key,
+      shots.reduce((sum, shot) => sum + (VIEWS[key].has(shot, groups, kept) ? 1 : 0), 0),
+    ]),
   );
 
   async function load() {
     try {
-      shots = (await imports.shots()).shots;
+      shots = apart((await imports.shots()).shots);
       kept = Object.fromEntries(shots.map((shot) => [shot.s, shot.keep]));
-      show(view);
+      if (loaded) members = inView(view, shots, kept);
+      else await show(places.view ?? view);
       loaded = true;
     } catch (err) {
       failed = err.message;
     }
   }
-  onMount(load);
 
-  function show(next) {
+  // How far down each view was left, so that looking at another, or at the library, does
+  // not lose the place in a long card.
+  const PLACES = "photos.import.places";
+  let places = {};
+  const leave = () => {
+    if (!loaded) return;
+    places = { ...places, of: batch.created_at, view, [view]: scrollY };
+    sessionStorage.setItem(PLACES, JSON.stringify(places));
+  };
+  onMount(() => {
+    const saved = JSON.parse(sessionStorage.getItem(PLACES) ?? "{}");
+    if (saved.of === batch.created_at) places = saved;
+    load();
+  });
+
+  async function show(next) {
+    leave();
+    const top = next === view && loaded ? 0 : (places[next] ?? 0);
     view = next;
-    members = inView(next, shots, kept);
+    members = inView(next, shots, kept, groups);
     cursor = 0;
-    moved = false;
-    scrollTo(0, 0);
+    ring = aimed = false;
+    await tick();
+    scrollTo(0, top);
   }
 
   // One at a time and in order, so an undo cannot overtake what it undoes.
@@ -119,11 +141,17 @@
   function onlyBest(g) {
     const winner = bestOf(groups.get(g));
     decide(groups.get(g).map((shot) => [shot, shot === winner]));
+    if (large && members.includes(winner)) go(members.indexOf(winner));
+  }
+
+  function open(index) {
+    cursor = index;
+    aimed = large = true;
   }
 
   function actionsOn(shot) {
     const one = [
-      { label: "Open", run: () => (large = true) },
+      { label: "Open", run: () => open(members.indexOf(shot)) },
       { label: kept[shot.s] ? "Discard" : "Keep", run: () => decide([[shot, !kept[shot.s]]]) },
     ];
     if (groups.get(shot.g).length < 2) return one;
@@ -137,15 +165,36 @@
 
   async function go(index) {
     cursor = Math.min(Math.max(index, 0), members.length - 1);
-    moved = true;
+    ring = aimed = true;
+    if (!large) /** @type {HTMLElement} */ (document.activeElement)?.blur(); // one place at a time
     await tick();
-    const row = plan.rows.find((line) => line.tiles?.some((tile) => tile.index === cursor));
+    const row = rowOf(cursor);
     if (!row) return;
     const top = head + 30;
     if (row.top < scrollY) scrollTo({ top: row.top - 12 });
     else if (row.top + row.height + top > scrollY + innerHeight - 90) {
       scrollTo({ top: row.top + row.height + top - innerHeight + 90 });
     }
+  }
+
+  const rowOf = (index) => plan.rows.find((line) => line.tiles?.some((tile) => tile.index === index));
+
+  /** Whether a key would act on something that can be seen. */
+  function seen() {
+    const row = rowOf(cursor);
+    const top = row && row.top + head + 30 - scrollY;
+    return aimed && row && top + row.height > head && top < innerHeight;
+  }
+
+  /** The photograph pointed at is the one the keys mean, until an arrow moves on from it. A
+   * page scrolling under a still pointer is not pointing. */
+  function point(event) {
+    if (!event.movementX && !event.movementY) return;
+    const shot = event.target.closest("[data-shot]");
+    if (!shot) return;
+    cursor = Number(shot.dataset.at);
+    aimed = true;
+    ring = false;
   }
 
   function press(event) {
@@ -155,17 +204,20 @@
     if (event.ctrlKey) {
       if (key !== "z") return;
       undo();
-    } else if (key.startsWith("Arrow")) {
-      if (large && (key === "ArrowUp" || key === "ArrowDown")) return;
-      if (!moved && !large) go(firstOnScreen());
-      else go(move(plan.rows, cursor, key));
-    } else if (key === "Enter" || key === " ") {
-      if (event.target.closest?.("button, a") && !large) return;
-      large = !large;
-      moved = true;
     } else if (key === "Escape") large = false;
     else if (key === "?") asking = "keys";
     else if (key === "u") undo();
+    else if ((key === "Enter" || key === " ") && event.target.closest?.("button:focus-visible:not([data-shot] *)")) {
+      return; // the button it is on
+    } else if (!KEYS.has(key)) return;
+    else if (!large && !seen()) go(firstOnScreen());
+    else if (large && (key === "ArrowUp" || key === "ArrowDown")) {
+      go(leap(members, cursor, key === "ArrowDown" ? 1 : -1));
+    } else if (key.startsWith("Arrow")) go(move(plan.rows, cursor, key));
+    else if (key === "Enter" || key === " ") {
+      large = !large;
+      ring = true;
+    }
     else if (key === "a") all(shot.g, true);
     else if (key === "b") onlyBest(shot.g);
     else if (key === "k") decide([[shot, true]]);
@@ -174,9 +226,11 @@
       const out = kept[shot.s];
       decide([[shot, !out]]);
       if (out && large) go(cursor + 1);
-    } else return;
+    }
+    if (!large && !event.ctrlKey && key.length === 1) ring = aimed;
     event.preventDefault();
   }
+  const KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " ", "a", "b", "k", "x", "Delete"]);
 
   function countOf(indices) {
     const videos = indices.filter((index) => members[index].k === "video").length;
@@ -188,19 +242,29 @@
     return row?.tiles.find((t) => t.index !== undefined).index ?? 0;
   }
 
-  const label = (panel) => {
-    const twin = groups.get(panel.g).some((shot) => shot.twin);
-    if (panel.size === 1) return "Like one you have";
-    return `${panel.size} alike${twin ? ", and like one you have" : ""}`;
-  };
+  /** What a panel says of its look-alikes, and which of its buttons would change nothing. */
+  function about(panel) {
+    const group = groups.get(panel.g);
+    const keeping = group.filter((shot) => kept[shot.s]);
+    const some = panel.size < group.length ? `${panel.size} of ${group.length} alike` : `${group.length} alike`;
+    return {
+      several: group.length > 1,
+      says: group.length > 1 ? some : "Like one you have",
+      twin: group.length > 1 && group.some((shot) => shot.twin) ? "and like one you have" : "",
+      keeping: keeping.length < group.length ? `keeping ${keeping.length ? count(keeping.length) : "none"}` : "",
+      best: keeping.length === 1 && keeping[0] === bestOf(group),
+      all: keeping.length === group.length,
+      none: !keeping.length,
+    };
+  }
 </script>
 
-<svelte:window bind:scrollY={scroll} bind:innerHeight={tall} onkeydown={press} />
+<svelte:window bind:scrollY={scroll} bind:innerHeight={tall} onkeydown={press} onpagehide={leave} />
 
 <TopBar wide bind:height={head}>
   {#each tallies as [key, size] (key)}
     {#if size || key === "all" || key === view}
-      <button class="menu" class:on={view === key} onclick={() => show(key)}>
+      <button class="menu" class:on={view === key} aria-pressed={view === key} onclick={() => show(key)}>
         {VIEWS[key].label} <span class="size">{count(size)}</span>
       </button>
     {/if}
@@ -208,18 +272,36 @@
 </TopBar>
 
 <main style:padding-top="{head + 30}px">
-  <div class="canvas" bind:clientWidth={width} style:height="{plan.height}px">
+  <div class="canvas" role="presentation" onpointermove={point} bind:clientWidth={width} style:height="{plan.height}px">
     {#each rows as row (row.top)}
       {#if row.tiles}
         <div class="row" style:top="{row.top}px" style:height="{row.height}px">
           {#each row.panels as panel (panel.x)}
-            <div class="panel" style:left="{panel.x}px" style:width="{panel.w}px" style:height="{panel.h}px">
+            <div
+              class="panel"
+              class:first={panel.label}
+              class:last={panel.last}
+              style:left="{panel.x}px"
+              style:width="{panel.w}px"
+              style:height="{panel.h}px"
+            >
               {#if panel.label}
-                <span class="label">{label(panel)}</span>
-                {#if panel.size > 1}
-                  <button onclick={() => onlyBest(panel.g)}>Keep best</button>
-                  <button onclick={() => all(panel.g, true)}>Keep all</button>
-                  <button onclick={() => all(panel.g, false)}>Discard all</button>
+                {@const group = about(panel)}
+                <span class="label">
+                  <strong>{group.says}</strong>
+                  {#if panel.w > 480}{[group.twin, group.keeping].filter(Boolean).join(", ")}{/if}
+                </span>
+                {#if group.several}
+                  <button
+                    class="best"
+                    title="Keep the sharpest and best exposed, and discard the rest (B)"
+                    disabled={group.best}
+                    onclick={() => onlyBest(panel.g)}>Keep best</button
+                  >
+                  <button title="Keep all (A)" disabled={group.all} onclick={() => all(panel.g, true)}>Keep all</button>
+                  <button title="Discard all (Shift X)" disabled={group.none} onclick={() => all(panel.g, false)}
+                    >Discard all</button
+                  >
                 {/if}
               {/if}
             </div>
@@ -237,11 +319,8 @@
                 {box}
                 kept={kept[shot.s]}
                 best={best.has(shot.s)}
-                focused={moved && cursor === box.index}
-                onopen={() => {
-                  cursor = box.index;
-                  large = true;
-                }}
+                focused={ring && cursor === box.index}
+                onopen={() => open(box.index)}
                 onflip={() => decide([[shot, !kept[shot.s]]])}
                 onmenu={(event) => {
                   event.preventDefault();
@@ -267,34 +346,37 @@
   {/if}
 </main>
 
+{#if loaded || failed}
 <div class="tray">
   {#if failed || error}<p class="error" role="alert">{failed || error}</p>{/if}
   <div class="glass popover bar" use:refract>
-    <p class="tally" aria-live="polite">
+    <p class="tally" aria-live="polite" style:--digits="{count(shots.length).length}ch">
       Keeping <strong>{count(totals.keeping)}</strong>
       <span class="dot">·</span>
       Discarding <strong class:some={totals.discarding}>{count(totals.discarding)}</strong>
     </p>
-    <button class="menu" onclick={undo} disabled={!undos.length}>Undo</button>
-    <button class="menu" onclick={() => (asking = "keys")}>Keys</button>
-    <button class="menu" onclick={() => (asking = "cancel")}>Cancel import</button>
+    <button class="menu plain" onclick={() => (asking = "cancel")}>Cancel import</button>
+    <button class="menu plain" title="Keyboard shortcuts (?)" onclick={() => (asking = "keys")}>Keys</button>
+    <button class="menu" title="Undo (U)" onclick={undo} disabled={!undos.length}>Undo</button>
     <button class="menu go" onclick={() => (asking = "add")} disabled={!loaded}>
       {keeping ? `Add ${keeping}` : "Finish"}
     </button>
   </div>
 </div>
+{/if}
 
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu.shot)} onclose={() => (menu = null)} />
 {/if}
 
 {#if large && members[cursor]}
+  {@const group = groups.get(members[cursor].g)}
   <Viewer
     {members}
     index={cursor}
     {kept}
     best={best.has(members[cursor].s)}
-    groupSize={groups.get(members[cursor].g).length}
+    {group}
     ongo={(by) => go(cursor + by)}
     onflip={() => decide([[members[cursor], !kept[members[cursor].s]]])}
     onbest={() => onlyBest(members[cursor].g)}
@@ -305,7 +387,7 @@
 {#if asking === "add"}
   <Ask
     title={keeping ? `Add ${keeping}?` : "Finish without adding any?"}
-    yes={keeping ? "Add to library" : "Finish"}
+    yes={keeping ? `Add ${keeping}` : "Finish"}
     onno={() => (asking = "")}
     onyes={async () => {
       asking = "";
@@ -313,26 +395,27 @@
       onadd();
     }}
   >
-    <p>
-      {#if keeping}{bytes(totals.bytes)} will be copied into the library.{/if}
+    <ul>
+      {#if keeping}<li>{bytes(totals.bytes)} will be copied into the library.</li>{/if}
       {#if totals.discarding}
-        The {count(totals.discarding)} discarded will be remembered as turned down.
+        <li>The {count(totals.discarding)} discarded will be remembered as turned down.</li>
       {/if}
-      Nothing in <span class="mono">{batch.source}</span> is changed.
-    </p>
+      <li>Nothing in <span title={batch.source}>{shortPath(batch.source)}</span> is changed.</li>
+    </ul>
   </Ask>
 {:else if asking === "cancel"}
-  <Ask title="Cancel this import?" yes="Cancel import" onno={() => (asking = "")} onyes={oncancel}>
+  <Ask title="Cancel this import?" yes="Cancel import" lasting onno={() => (asking = "")} onyes={oncancel}>
     <p>What you decided here is forgotten. The library and the photos stay as they are.</p>
   </Ask>
 {:else if asking === "keys"}
-  <Ask title="Keys" yes="Got it" back={false} onno={() => (asking = "")} onyes={() => (asking = "")}>
+  <Ask title="Keys" yes="Got it" no="" onno={() => (asking = "")} onyes={() => (asking = "")}>
     <dl>
-      {#each [["Arrows", "move"], ["Enter", "open or close the large view"], ["X", "discard, or take it back"], ["K", "keep"], ["B", "keep only the best of the look-alikes"], ["A", "keep all of the look-alikes"], ["Shift X", "discard all of the look-alikes"], ["U", "undo"]] as [key, does] (key)}
+      {#each [["Arrows", "move"], ["Enter", "open or close the large view"], ["↑ ↓", "in the large view, the last or next set of look-alikes"], ["X", "discard, or take it back"], ["K", "keep"], ["B", "keep only the best of the look-alikes"], ["A", "keep all of the look-alikes"], ["Shift X", "discard all of the look-alikes"], ["U", "undo"]] as [key, does] (key)}
         <dt>{#each key.split(" ") as cap (cap)}<kbd>{cap}</kbd>{/each}</dt>
         <dd>{does}</dd>
       {/each}
     </dl>
+    <p class="hint">They act on the photo you are pointing at, or the one with the ring.</p>
   </Ask>
 {/if}
 
@@ -374,46 +457,73 @@
     display: flex;
     align-items: center;
     align-content: flex-start;
-    gap: 2px;
-    height: 38px;
+    gap: var(--s-1);
     padding: 0 6px 0 12px;
     overflow: hidden;
     background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 12px;
+    border: solid var(--line);
+    border-width: 0 1px;
     white-space: nowrap;
+  }
+
+  /* A group too long for one row is one panel all the same, drawn a row at a time. */
+  .panel.first {
+    border-top-width: 1px;
+    border-top-left-radius: var(--r-3);
+    border-top-right-radius: var(--r-3);
+  }
+
+  .panel.last {
+    border-bottom-width: 1px;
+    border-bottom-left-radius: var(--r-3);
+    border-bottom-right-radius: var(--r-3);
   }
 
   .panel > * {
     align-self: flex-start;
-    height: 36px;
-    line-height: 36px;
+    height: 40px;
+    line-height: 40px;
   }
 
   .label {
     flex: 1;
     overflow: hidden;
-    font-weight: 500;
+    font-variant-numeric: tabular-nums;
     color: var(--text-2);
     text-overflow: ellipsis;
   }
 
+  .label strong {
+    margin-right: var(--s-1);
+    font-weight: 600;
+    color: var(--text);
+  }
+
   .panel button {
-    height: 26px;
-    min-height: 0;
+    height: 30px;
     margin-top: 5px;
-    padding: 0 9px;
+    padding: 0 var(--s-3);
     font-size: var(--fs-200);
-    line-height: 26px;
+    line-height: 1;
     color: var(--text-2);
     background: none;
-    border: 0;
+    border-color: transparent;
     border-radius: var(--r-pill);
   }
 
-  .panel button:hover {
+  .panel button.best {
+    color: var(--text);
+    background: var(--raised);
+    border-color: var(--line-strong);
+  }
+
+  .panel button:hover:not(:disabled) {
     color: var(--text);
     background: var(--btn-hover);
+  }
+
+  .panel button:focus-visible {
+    outline-offset: -2px;
   }
 
   figure {
@@ -464,11 +574,15 @@
     flex-direction: column;
     align-items: center;
     gap: var(--s-2);
+    width: max-content;
+    max-width: calc(100% - 2 * var(--page-inset));
   }
 
   .bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: center;
     gap: var(--s-2);
     padding: 10px 10px 10px 22px;
     white-space: nowrap;
@@ -477,6 +591,12 @@
   .tally {
     margin: 0 var(--s-4) 0 0;
     font-size: var(--fs-400);
+  }
+
+  /* Room for the most it can say, so the buttons hold still while it counts. */
+  .tally strong {
+    display: inline-block;
+    min-width: var(--digits);
   }
 
   .tally .some {
@@ -488,10 +608,27 @@
     opacity: 0.5;
   }
 
-  .bar .go {
+  .bar button {
     min-height: 38px;
+    padding: 0 var(--s-4);
+  }
+
+  .bar .go {
     padding: 0 var(--s-5);
     font-size: var(--fs-400);
+  }
+
+  .glass.bar .plain {
+    padding: 0 var(--s-3);
+    font-weight: 400;
+    color: color-mix(in srgb, var(--glass-text) 84%, transparent);
+    background: none;
+    border-color: transparent;
+  }
+
+  .glass.bar .plain:hover {
+    color: var(--glass-text);
+    background: color-mix(in srgb, var(--glass-ink) 10%, transparent);
   }
 
   .error {
@@ -500,6 +637,24 @@
     color: #fff;
     background: #b23a24;
     border-radius: var(--r-pill);
+  }
+
+  ul {
+    display: grid;
+    gap: var(--s-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  ul,
+  .hint {
+    color: color-mix(in srgb, var(--glass-text) 80%, transparent);
+  }
+
+  .hint {
+    margin: var(--s-4) 0 0;
+    font-size: var(--fs-200);
   }
 
   dl {
