@@ -12,7 +12,7 @@ Pure in, pure out, so it is asserted here rather than through a browser.
 
 The fixture below is three rows of three squares at 668px, which is exactly
 three 220px tiles and two 4px gaps. Every number in the expectations is
-arithmetic from `GAP`, `DECK_H` and `ROW_GAP`.
+arithmetic from `GAP`, `LEAD` and `ROW_GAP`.
 """
 
 from __future__ import annotations
@@ -22,15 +22,15 @@ from client_js import call, needs_node
 LAYOUT = "ui/src/lib/layout.js"
 
 GAP = 4  # layout.js's, restated so the boxes below are readable as arithmetic
-DECK_H = 12
-ROW_GAP = GAP + DECK_H
+LEAD = 12  # room above the first row and between rows, so the two are told apart
+ROW_GAP = GAP + LEAD
 H = 220
 AVAIL = H * 3 + GAP * 2  # 668
 
 # x: 0..220, 224..444, 448..668 in every row
 ITEMS = [{"w": 100, "h": 100} for _ in range(9)]
 ROWS = [
-    {"top": DECK_H + r * (H + ROW_GAP), "height": H, "from": r * 3, "to": r * 3 + 3}
+    {"top": LEAD + r * (H + ROW_GAP), "height": H, "from": r * 3, "to": r * 3 + 3}
     for r in range(3)
 ]
 # rows span y 12..232, 248..468, 484..704
@@ -84,7 +84,7 @@ def test_a_box_running_off_the_bottom_still_catches_the_last_row():
 
 @needs_node
 def test_a_box_above_the_first_row_catches_nothing():
-    """The sheet leaves `DECK_H` above row 0 so every row has the same room for
+    """The sheet leaves `LEAD` above row 0 so every row has the same room for
     a deck above it. Nothing is drawn in it."""
     assert swept(0, 0, AVAIL, 8) == []
 
@@ -117,5 +117,20 @@ def test_the_last_tile_of_a_row_reaches_the_right_edge():
     """`rowBoxes` hands the rounding remainder to the last tile, so the row is
     exactly `avail` wide. The hit-test inherits that by sharing the walk."""
     items = [{"w": 3, "h": 2}, {"w": 4, "h": 5}, {"w": 1, "h": 1}]
-    rows = [{"top": 0, "height": 137, "from": 0, "to": 3}]
+    rows = [{"top": 0, "height": 433, "from": 0, "to": 3}]  # (1440 - 8) / 3.3, rounded down
     assert swept(1439, 0, 1440, 100, rows=rows, items=items, avail=1440) == [2]
+
+
+@needs_node
+def test_a_deck_above_its_cover_is_not_part_of_the_tile():
+    stack = {"id": 0, "w": 100, "h": 100, "m": [{"id": 0}, {"id": 1}, {"id": 2}]}
+    items = [stack, *ITEMS[1:]]
+    cover = call(LAYOUT, "strip", "deck", stack)
+    assert cover > 8
+
+    def caught(top, bottom):
+        rect = {"left": 10, "top": top, "right": 50, "bottom": bottom}
+        return call(LAYOUT, "tilesIn", ROWS, items, AVAIL, rect, "deck")
+
+    assert caught(LEAD + 2, LEAD + 8) == []
+    assert caught(LEAD + 2, LEAD + cover + 2) == [0]

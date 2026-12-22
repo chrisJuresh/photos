@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,7 +16,8 @@ from conftest import file_version, table_names
 
 from photolib import db, migrate
 
-LATEST = 11
+LATEST = 16
+STATE_TABLES = {"schema_version", "triage_rule", "triage_override", "stack_fix", "stack_cover", "import_choice"}
 
 
 def test_applies_from_empty(pair):
@@ -20,18 +25,8 @@ def test_applies_from_empty(pair):
 
     assert migrate.apply(catalog, state) == LATEST
 
-    # The gate: version 2 in both files, each read on its own.
     assert file_version(catalog) == LATEST
     assert file_version(state) == LATEST
-    # The catalog holds the three product tables, the triage survey -- derived and
-    # regenerable, so it belongs on this side -- Phase 4's promotion ledger, which
-    # is machine-produced and would otherwise bloat the one irreplaceable file,
-    # Phase 5's grouping, which is derived from all of them, the fingerprints the
-    # match pass screens with, which are re-derivable from the substrates, the
-    # candidate pairs it screens, which are re-derivable from those, the Matches it
-    # verifies the survivors with, likewise, and the stack each tile is assigned to,
-    # which is a reading of those Matches at one setting.
-    # Decisions stay in state, and migrations 005 to 011 add nothing there.
     assert table_names(catalog) == {
         "schema_version",
         "origin",
@@ -46,15 +41,17 @@ def test_applies_from_empty(pair):
         "triage_path",
         "promotion",
         "photo_member",
+        "import_batch",
+        "import_item",
+        "import_file",
         "pair_key",
         "near_dup",
         "near_band",
         "fingerprint",
-        "candidate_pair",
-        "pair_match",
-        "stack_member",
+        "look",
+        "stack",
     }
-    assert table_names(state) == {"schema_version", "triage_rule", "triage_override"}
+    assert table_names(state) == STATE_TABLES
 
 
 def test_creates_every_index(conn):
@@ -79,6 +76,7 @@ def test_creates_every_index(conn):
         "promotion_status",
         "photo_member_photo",
         "pair_key_sha",
+        "import_item_sha",
         "near_dup_group",
     }
 
@@ -145,7 +143,7 @@ def test_a_refused_migration_leaves_the_sequence_resumable(pair, tmp_path):
     assert table_names(catalog) == {"schema_version", "origin", "file", "photo"}
 
     assert migrate.apply(catalog, state) == LATEST
-    assert table_names(state) == {"schema_version", "triage_rule", "triage_override"}
+    assert table_names(state) == STATE_TABLES
 
 
 def test_refuses_a_database_ahead_of_the_files(pair, tmp_path):
@@ -160,6 +158,38 @@ def test_refuses_a_database_ahead_of_the_files(pair, tmp_path):
         migrate.apply(catalog, state, migrations_dir=older)
 
 
+def test_the_stack_rewrite_keeps_fingerprints_and_every_decision(pair, tmp_path):
+    """015 from the version the live catalog was at: what it drops is derived, and
+    nothing the owner decided or that took hours to embed goes with it."""
+    catalog, state = pair
+    before = tmp_path / "before"
+    before.mkdir()
+    for _, path in migrate.discover()[:13]:
+        shutil.copy(path, before)
+    assert migrate.apply(catalog, state, migrations_dir=before) == 13
+
+    conn = db.connect(catalog, state)
+    try:
+        conn.execute("INSERT INTO file (sha256, size, ext, kind, state, feature_ver)"
+                     " VALUES ('a', 1, '.jpg', 'image', 'published', '{}')")
+        conn.execute("INSERT INTO fingerprint (model, version, sha256, vector) VALUES ('m', '1', 'a', x'00')")
+        conn.execute("INSERT INTO stack_member (method, version, strictness, linkage, ceiling, sha256, stack)"
+                     " VALUES ('sift', '1', 10, 'neighbour', 3600, 'a', 'a')")
+        conn.execute("INSERT INTO state.triage_override VALUES ('a', 'exclude', 'now')")
+    finally:
+        conn.close()
+
+    assert migrate.apply(catalog, state) == LATEST
+
+    conn = db.connect(catalog, state)
+    try:
+        assert conn.execute("SELECT sha256 FROM fingerprint").fetchall() == [("a",)]
+        assert conn.execute("SELECT sha256, decision FROM state.triage_override").fetchall() == [("a", "exclude")]
+        assert conn.execute("SELECT count(*) FROM stack").fetchone() == (0,)
+    finally:
+        conn.close()
+
+
 def test_refuses_gapped_numbering(tmp_path: Path):
     gapped = tmp_path / "gapped"
     gapped.mkdir()
@@ -168,3 +198,17 @@ def test_refuses_gapped_numbering(tmp_path: Path):
 
     with pytest.raises(migrate.MigrationRefused, match="no gaps"):
         migrate.discover(gapped)
+
+
+@pytest.mark.parametrize("option", ["--help", "--dry-run"])
+def test_an_option_never_migrates(tmp_path: Path, option):
+    names = ("catalog", "state")
+    config = (Path(__file__).parent.parent / "config.toml").read_text("utf-8")
+    for name in names:
+        config = re.sub(rf"(?m)^{name}_db .*$", f"{name}_db = '{(tmp_path / name).as_posix()}'", config)
+    (tmp_path / "config.toml").write_text(config, "utf-8")
+    subprocess.run(
+        [sys.executable, "-m", "photolib.migrate", option], capture_output=True, stdin=subprocess.DEVNULL,
+        env={**os.environ, "PHOTOLIB_CONFIG": str(tmp_path / "config.toml")},
+    )
+    assert not any((tmp_path / name).exists() for name in names)

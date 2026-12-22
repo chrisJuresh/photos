@@ -515,6 +515,37 @@ def test_filters_select_over_http(grid):
     assert len(both["photos"]) == len(portrait["photos"]) + len(square["photos"])
 
 
+def test_the_day_route_finds_a_photos_day_and_steps_to_the_next(grid):
+    photo, key = next((row[0], row[3]) for row in grid.rows if row[2] == "image")
+    body = get_json(grid.port, f"/api/day?photo={photo}")
+    assert body["day"] == key[:10]
+    page = get_json(grid.port, f"/api/photos?sort=oldest&day={body['day']}")
+    assert body["count"] == page["total"] == len(page["photos"])
+    assert photo in [one["id"] for one in page["photos"]]
+    beyond = get_json(grid.port, f"/api/day?day={body['next']}")
+    assert beyond["previous"] == body["day"]
+
+
+def test_an_undated_photo_was_taken_on_no_day(make_grid):
+    grid = make_grid(count=2)
+    conn = sqlite3.connect(grid.roots.catalog_db)
+    conn.execute("UPDATE photo SET sort_key = ? WHERE id = 1", (synthetic.UNDATED,))
+    conn.commit()
+    conn.close()
+    assert get_json(grid.port, "/api/day?photo=1") == {
+        "day": None, "count": 0, "previous": None, "next": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "query, status",
+    [("", 400), ("day=soon", 400), ("photo=x", 400), ("photo=-1", 400), ("photo=99999", 404),
+     ("day=2025-01-01&kind=nope", 400)],
+)
+def test_a_malformed_day_request_is_refused(grid, query, status):
+    assert http_request(grid.port, "GET", f"/api/day?{query}")[0] == status
+
+
 def test_the_total_follows_the_whole_filter_set(grid):
     """Not just `kind`: a scrollbar sized for the unfiltered library under a
     filter that removes four fifths of it is a bar that lies."""
@@ -613,19 +644,12 @@ def expected_stacks(rows) -> dict[str, list[int]]:
 
 
 def expected_covers(rows) -> dict[str, int]:
-    """The member each stack must be drawn as, read off `synthetic.BURST_PLAN`.
-
-    Named by where the frame sits in the plan rather than by re-running the rule
-    the endpoint is being tested for: the bracket's middle exposure, the pair's
-    sharper frame, and -- in the bursts whose brightest frame has no quality
-    scalars at all -- the darker of the two that can still be ranked.
-    """
-    covers = {}
-    for stack, members in expected_stacks(rows).items():
-        group, name = stack.split(":", 1)
-        bracketed = name == "bracket" and not synthetic.brightest_failed(int(group))
-        covers[stack] = members[1] if bracketed else members[0]
-    return covers
+    """The best-scoring member of each stack in `synthetic.BURST_PLAN`: a bracket's
+    middle exposure, a pair's sharper frame, a lone frame itself."""
+    return {
+        stack: members[1] if stack.endswith(":bracket") else members[0]
+        for stack, members in expected_stacks(rows).items()
+    }
 
 
 def walk_stacked(port: int, query: str, limit: int = 500):
@@ -860,65 +884,24 @@ def test_a_pair_that_shares_an_exposure_is_drawn_as_its_sharper_frame(stacked):
     assert 5 not in covers
 
 
-def test_a_frame_whose_quality_pass_failed_is_not_drawn_over_one_that_can_be_ranked(
-    stacked,
-):
-    """Burst 3's brightest frame carries `{"error": ...}` and no scalars, and it
-    is the sharpest of its bracket. It cannot be ranked, so it cannot win -- the
-    bracket falls to the darker of the two that can, and the page still serves.
-    """
+def test_a_frame_that_scored_worst_is_not_the_cover(stacked):
     failed = [row for row in stacked.rows if row[7] is None]
     assert [row[5] for row in failed] == ["3:bracket", "8:bracket"]
-
     covers = dict(walk_stacked(stacked.port, "stack=on"))
     for row in failed:
         bracket = expected_stacks(stacked.rows)[row[5]]
         assert row[0] not in covers
-        assert covers[bracket[0]] == len(bracket) == 3
+        assert covers[bracket[1]] == len(bracket) == 3
 
 
-def test_filtering_out_a_cover_promotes_the_frame_the_rule_names_next(stacked):
-    """The cover is resolved against the members the view left, which is the half
-    of the ticket that survives membership being stored: narrowing cannot split a
-    stack and can still change which frame it is drawn as. Burst 1's bracket is
-    drawn as its middle exposure (2), which is also the only square frame in it:
-    removing the squares leaves 1 and 3, still one stack, and the rule names 1 --
-    the darker of the two, and not the sharper.
-    """
+def test_filtering_out_a_cover_promotes_the_next_best(stacked):
+    """Burst 1's cover (2) is its only square frame. Without squares the stack is still
+    one stack, drawn as the better of the two that are left."""
     assert dict(walk_stacked(stacked.port, "stack=on"))[2] == 3
 
     covers = dict(walk_stacked(stacked.port, "stack=on&orient=landscape,portrait"))
-    assert covers[1] == 2
-    assert 2 not in covers and 3 not in covers
-
-
-@pytest.mark.parametrize("sort", ["newest", "largest"])
-def test_a_page_reads_the_quality_of_its_own_members_and_nothing_else(stacked, sort,
-                                                                      monkeypatch):
-    """The cost the whole design turns on. Ranking reads two values out of a
-    JSON column, which is ~50 ms over the tile set, so it is asked only about
-    the members of the stacks being served -- and not about the stacks of one,
-    which have nothing to choose between.
-    """
-    read: list[list[int]] = []
-    original = grid_module._scalars
-
-    def spy(conn, ids):
-        read.append(list(ids))
-        return original(conn, ids)
-
-    monkeypatch.setattr(grid_module, "_scalars", spy)
-    body = get_json(stacked.port, f"/api/photos?limit=3&stack=on&sort={sort}")
-
-    groups = expected_stacks(stacked.rows)
-    holds = {photo_id: stack for stack, ids in groups.items() for photo_id in ids}
-    served = {holds[photo["id"]] for photo in body["photos"]}
-    wanted = [photo_id for stack in served for photo_id in groups[stack]
-              if len(groups[stack]) > 1]
-
-    assert len(read) == 1
-    assert sorted(read[0]) == sorted(wanted)
-    assert len(read[0]) < len(stacked.rows)
+    assert covers[3] == 2
+    assert 1 not in covers and 2 not in covers
 
 
 def test_a_guessed_date_is_never_stacked(stacked):
@@ -959,10 +942,10 @@ def expected_names(rows) -> dict[str, str]:
     """Each named set's stored name: its earliest member's sha256, off the plan.
 
     `expected_stacks` already holds the members in capture order, so the name is
-    the first of them — one rule for both kinds of stack. `synthetic.store_membership`
+    the first of them — one rule for both kinds of stack. `synthetic.store_stacks`
     names a stack after the first of the sequence it is handed, and the mtime-dated
     frames membership never placed are named by themselves, which is what the
-    endpoint's `coalesce(sm.stack, f.sha256)` says with no row to read.
+    endpoint's `coalesce(st.stack, f.sha256)` says with no row to read.
     """
     sha = {row[0]: row[1] for row in rows}
     return {
@@ -971,7 +954,7 @@ def expected_names(rows) -> dict[str, str]:
 
 
 def test_a_stacked_page_names_the_stack_each_cover_stands_for(stacked):
-    """`k` is `stack_member`'s own name — the earliest member's sha256 — and it is
+    """`k` is the stored name — the earliest member's sha256 — and it is
     not the cover's hash. The cover is the sharpest frame of the middle-exposure
     third and is resolved per query; the name is a property of the photographs, and
     so is the thing a reader's selection can still point at after a filter change.
@@ -1027,7 +1010,10 @@ def test_a_stacked_page_carries_both_of_the_count_panes_numbers(stacked):
     assert first["stacks"] == 38
     assert first["total"] == 74
     assert len(first["photos"]) < first["stacks"]
-    assert len(walk_stacked(stacked.port, "stack=on")) == first["stacks"]
+    rows = walk_stacked(stacked.port, "stack=on")
+    assert len(rows) == first["stacks"]
+    assert first["stacked"] == sum(size > 1 for _, size in rows)
+    assert 0 < first["stacked"] < first["stacks"]
 
     filtered = get_json(stacked.port, "/api/photos?limit=1000&stack=on&orient=portrait")
     assert filtered["stacks"] == len(filtered["photos"])
@@ -1055,144 +1041,58 @@ def test_stacking_off_returns_what_it_returned_before_stacking_existed(stacked):
     assert len(body["photos"]) == body["total"] == len(stacked.rows)
 
 
-# -- the reader's two knobs ----------------------------------------------
+# -- levels and corrections ----------------------------------------------
 
 
-STRICTER = {"strictness": 40, "linkage": browse.DEFAULT_LINKAGE}
-
-
-def place_stricter(grid: Grid) -> dict[str, list[int]]:
-    """Write a second assignment of the same frames and return what it groups them
-    into: every stack loses its last member to a stack of its own.
-
-    A second population and not a replacement, exactly as moving a knob leaves the
-    real table -- so the corpus can be asked the one question that matters here,
-    which is whether the grid reads the assignment it was asked for. Written before
-    the first request, because the settings are read once with the facets.
-    """
-    stacks = expected_stacks(grid.rows)
-    shas = {row[0]: row[1] for row in grid.rows}
-    stricter: dict[str, list[int]] = {}
-    for name, members in stacks.items():
-        stricter[name] = members[:-1] if len(members) > 1 else list(members)
-        if len(members) > 1:
-            stricter[f"{name}:last"] = [members[-1]]
-
-    conn = sqlite3.connect(grid.roots.catalog_db)
-    conn.execute("BEGIN")
-    synthetic.store_membership(
-        conn, [[shas[member] for member in members] for members in stricter.values()], **STRICTER
-    )
-    conn.execute("COMMIT")
-    conn.close()
-    return stricter
-
-
-def test_the_facets_route_offers_the_assignments_that_exist(stacked):
-    """What the Stacks panel may show. The corpus has run one pass, so one setting
-    is offered, labelled in the words CONTEXT.md settles the rules in -- the header
-    names no vocabulary of its own."""
-    place_stricter(stacked)
+def test_the_panel_is_offered_every_level(stacked):
     stacking = get_json(stacked.port, "/api/facets")["stacking"]
-    assert stacking["default"] == {"strictness": 20, "linkage": "majority"}
-    assert stacking["settings"] == [
-        {"strictness": 20, "linkage": "majority", "label": "matches most members"},
-        {"strictness": 40, "linkage": "majority", "label": "matches most members"},
-    ]
+    assert stacking["default"] == browse.DEFAULT_LEVEL
+    assert [level["value"] for level in stacking["levels"]] == list(browse.LEVELS)
+    for level in browse.LEVELS:
+        body = get_json(stacked.port, f"/api/photos?limit=1&stack=on&level={level}")
+        assert body["level"] == level
 
 
-def test_the_facets_route_offers_no_setting_when_no_pass_has_run(grid):
-    """A clean checkout. The panel shows the pill and no knobs, rather than knobs
-    whose every position would draw a page of stacks of one."""
-    assert get_json(grid.port, "/api/facets")["stacking"]["settings"] == []
+def test_an_unknown_level_is_refused_by_name(stacked):
+    status, _, body = http_request(stacked.port, "GET", "/api/photos?stack=on&level=huge")
+    assert (status, json.loads(body)) == (400, {"error": "level"})
 
 
-def test_a_page_is_grouped_at_the_setting_the_reader_asked_for(stacked):
-    """The knob end to end: the same 74 tiles, grouped the way the pass at that
-    strictness grouped them, and the envelope says which assignment it is a slice
-    of."""
-    stricter = place_stricter(stacked)
-    body = get_json(stacked.port, "/api/photos?limit=1000&stack=on&strictness=40")
-
-    assert (body["strictness"], body["linkage"]) == (40, "majority")
-    assert body["total"] == len(stacked.rows)  # the knob groups tiles, never hides them
-    assert body["stacks"] == len(body["photos"]) == len(stricter) > 38
-    assert sum(photo["n"] for photo in body["photos"]) == len(stacked.rows)
-
-    at_default = get_json(stacked.port, "/api/photos?limit=1000&stack=on")
-    assert (at_default["strictness"], at_default["linkage"]) == (20, "majority")
-    assert at_default["stacks"] == 38
-
-
-def test_a_setting_nobody_wrote_is_refused_rather_than_drawn(stacked):
-    """The whole reason the panel offers what exists: read at a setting with no
-    rows, the LEFT JOIN answers every tile as its own stack, which is a page a
-    reader cannot tell from a library that brackets nothing."""
-    for query, field in (
-        ("strictness=40", "strictness"),
-        ("linkage=neighbour", "linkage"),
-        ("strictness=40&linkage=complete", "linkage"),
-    ):
-        status, _, body = http_request(
-            stacked.port, "GET", f"/api/photos?limit=10&stack=on&{query}"
-        )
-        assert status == 400, query
-        assert json.loads(body) == {"error": field}
-
-
-def test_the_knobs_key_the_assignment_and_not_the_tile_count(stacked):
-    """Two settings are two assignments, so a memo that mixed them would answer
-    about one and be read as the other. A tile count is the same number for all of
-    them, so it stays one entry."""
-    place_stricter(stacked)
-    for url in (
-        "/api/photos?limit=5&stack=on",
-        "/api/photos?limit=5&stack=on&strictness=40",
-        "/api/photos?limit=5&stack=on&strictness=40",  # the same one, again
-    ):
-        get_json(stacked.port, url)
-    assert sorted(
-        (key.strictness, key.linkage) for key in stacked.server._assignments
-    ) == [(20, "majority"), (40, "majority")]
-    assert len(stacked.server._totals) == 1
-    assert all(
-        (key.strictness, key.linkage) == (20, "majority") for key in stacked.server._totals
-    )
-
-
-def test_the_panel_and_the_refusal_read_one_list(stacked):
-    """A knob the panel offered is never a 400 and a setting it did not is never
-    served, because both come off the same memoised read."""
-    place_stricter(stacked)
-    offered = get_json(stacked.port, "/api/facets")["stacking"]["settings"]
-    assert stacked.server.settings() == tuple(
-        {"strictness": entry["strictness"], "linkage": entry["linkage"]} for entry in offered
-    )
-    for entry in offered:
-        body = get_json(
-            stacked.port,
-            "/api/photos?limit=1&stack=on"
-            f"&strictness={entry['strictness']}&linkage={entry['linkage']}",
-        )
-        assert (body["strictness"], body["linkage"]) == (entry["strictness"], entry["linkage"])
-
-
-@pytest.mark.parametrize("value", ["-1", "20.5", "twenty", "", "%3Cscript%3E"])
-def test_a_malformed_strictness_is_refused_by_name(stacked, value):
+def correct(grid: Grid, payload: dict, origin: str | None = None) -> tuple[int, bytes]:
     status, _, body = http_request(
-        stacked.port, "GET", f"/api/photos?stack=on&strictness={value}"
+        grid.port, "POST", "/api/stack", body=json.dumps(payload).encode(),
+        headers=(("Origin", origin or f"http://127.0.0.1:{grid.port}"),
+                 ("Content-Type", "application/json")),
     )
-    assert status == 400
-    assert json.loads(body) == {"error": "strictness"}
-    assert b"script" not in body
+    return status, body
 
 
-@pytest.mark.parametrize("value", ["chain", "Majority", "", "%3Cscript%3E"])
-def test_a_malformed_linkage_is_refused_by_name(stacked, value):
-    status, _, body = http_request(stacked.port, "GET", f"/api/photos?stack=on&linkage={value}")
-    assert status == 400
-    assert json.loads(body) == {"error": "linkage"}
-    assert b"script" not in body
+def test_a_correction_shows_on_the_very_next_page(stacked):
+    """The view was already memoised, so this fails if a correction forgets to drop it."""
+    before = dict(walk_stacked(stacked.port, "stack=on"))
+    assert before[2] == 3
+    sha = {row[0]: row[1] for row in stacked.rows}
+
+    assert correct(stacked, {"action": "remove", "photos": [sha[2]]})[0] == 204
+    after = dict(walk_stacked(stacked.port, "stack=on"))
+    assert after[2] == 1
+    assert sum(after.values()) == sum(before.values())
+
+
+def test_a_chosen_cover_beats_the_best_one_until_a_filter_hides_it(stacked):
+    sha = {row[0]: row[1] for row in stacked.rows}
+    bracket = [sha[1], sha[2], sha[3]]
+    assert correct(stacked, {"action": "cover", "photos": [sha[1]], "over": bracket})[0] == 204
+    assert dict(walk_stacked(stacked.port, "stack=on"))[1] == 3
+
+
+def test_a_correction_from_another_origin_or_malformed_changes_nothing(stacked):
+    sha = stacked.rows[0][1]
+    good = {"action": "remove", "photos": [sha]}
+    assert correct(stacked, good, origin="http://evil.example")[0] == 403
+    assert correct(stacked, {"action": "erase", "photos": [sha]}) == (400, b'{"error":"action"}')
+    assert http_request(stacked.port, "GET", "/api/stack")[0] == 405
+    assert dict(walk_stacked(stacked.port, "stack=on"))[2] == 3
 
 
 @pytest.mark.parametrize("value", ["4", "0", "11", "-1", "4.5", "four", "", "%3Cscript%3E"])
@@ -1218,16 +1118,14 @@ def test_an_unstacked_page_still_pages_on_the_index(planner):
 def test_the_assignment_reads_membership_by_key_and_does_not_sort_the_library(planner):
     """What the one pass per view is allowed to cost. The default sort's order
     is `photo_sort`'s, so the assignment must not build a temp b-tree to produce
-    it, and membership must be a lookup per tile rather than a scan of the table --
-    a plan that scanned `stack_member` would read every setting's rows to answer
-    about one.
+    it, and the stack must be a lookup per tile rather than a scan of the table.
     """
     for params in ({"stack": "on"}, {"stack": "on", "orient": "portrait"},
                    {"stack": "on", "sort": "oldest"}):
         plan = plan_of(planner, *assignment_sql(view(**params)))
         assert "photo_sort" in plan, plan
         assert "TEMP B-TREE" not in plan, plan
-        assert "SCAN stack_member" not in plan, plan
+        assert "SCAN st" not in plan, plan
 
 
 def test_every_stacked_page_reads_the_assignment_and_an_unstacked_one_never_does(stacked):
@@ -1652,7 +1550,7 @@ def paired(make_grid):
     `synthetic.corpus` writes no `photo_member` rows at all, which is the
     pre-007 shape and the reason every other reveal test here still reveals one
     file. This fixture is the case the pairing was built for, assembled the way
-    `archive.pipeline.group` assembles one: both members recorded, the
+    `photolib.pipeline.group` assembles one: both members recorded, the
     representative among them, and the JPEG picked as the representative — which
     is the direction 13,700 of the real corpus's 13,840 pairs fall.
     """
@@ -1994,7 +1892,7 @@ def test_the_rebuild_status_is_readable_before_anything_has_run(grid):
     status = get_json(grid.port, "/api/triage/rebuild")
 
     assert status["state"] == "idle"
-    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles"]
+    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks"]
 
 
 def test_a_server_on_temporary_databases_may_not_rebuild(grid):
@@ -2066,8 +1964,9 @@ def test_the_rebuild_reports_each_steps_output(make_grid):
     status = wait_for_rebuild(grid)
 
     assert [step["log"] for step in status["steps"]] == [
-        ["ran archive.pipeline.backup_state"],
-        ["ran archive.pipeline.group"],
+        ["ran photolib.pipeline.backup_state"],
+        ["ran photolib.pipeline.group"],
+        ["ran photolib.stacks"],
     ]
 
 

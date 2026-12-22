@@ -1,21 +1,4 @@
-"""Tests for Phase 5: the kept-set filter, RAW+JPEG pairing, and incrementality.
-
-Three of these carry the step.
-
-`test_only_published_files_become_tiles` is the hole nobody owned: `photo` used
-to be `INSERT ... SELECT sha256 FROM file` with no predicate, so a file in state
-`excluded` or `pending` became a grid tile.
-
-`test_incremental_work_is_proportional_to_the_batch` is the "adding a folder is
-fast" requirement, stated in rows read rather than seconds: 100 new photos into a
-30,000-photo catalog must cost the batch, not the corpus.
-
-`test_extend_matches_a_rebuild` is what makes the first two safe together -- the
-incremental path is only worth having if it lands on the grouping a rebuild
-would.
-
-Everything runs against a temporary database pair. No media, no config.toml.
-"""
+"""Tiles from files: what is eligible, RAW+JPEG pairing, and `extend` against `rebuild`."""
 
 from __future__ import annotations
 
@@ -24,15 +7,14 @@ import sqlite3
 
 import pytest
 
-from archive.pipeline.capture_time import SORT_KEY_UNDATED
-from archive.pipeline.group import (
+from photolib.pipeline.group import (
     NEAR_BAND_BITS,
     NEAR_BANDS,
     NEAR_MAX_DISTANCE,
+    SORT_KEY_UNDATED,
     Components,
     GroupRefused,
     Kept,
-    Work,
     distance,
     extend,
     pair_key,
@@ -47,11 +29,8 @@ def sha_of(seed: str) -> str:
 
 
 def phash_of(seed: str) -> int:
-    """A 64-bit value that spreads across the bands the way a real pHash does.
-
-    A counter would not: 0..29,999 all share their top 48 bits, which puts the
-    whole corpus in three chunks and measures the wrong thing. Signed, because
-    that is how SQLite stores a 64-bit integer and how `features.phash` arrives.
+    """A 64-bit value that spreads across the bands as a real pHash does; a counter would put
+    the whole corpus in three chunks. Signed, as SQLite stores it.
     """
     return int.from_bytes(hashlib.sha256(seed.encode()).digest()[:8], "big", signed=True)
 
@@ -144,7 +123,6 @@ def grouping(conn: sqlite3.Connection) -> set[frozenset[str]]:
 
 
 def test_only_published_files_become_tiles(conn: sqlite3.Connection) -> None:
-    """A file in state 'excluded' or 'pending' is never a tile. The whole hole."""
     kept = add(conn, "kept", paths=("dcim\\IMG_0001.JPG",))
     excluded = add(conn, "junk", paths=("node_modules\\a.js",), state="excluded", ext=".js")
     pending = add(conn, "unseen", paths=("elsewhere\\b.png",), state="pending", ext=".png")
@@ -166,7 +144,6 @@ def override(conn: sqlite3.Connection, sha256: str, decision: str = "exclude") -
 
 
 def test_an_override_excluded_published_file_is_not_a_tile(conn: sqlite3.Connection) -> None:
-    """The post-promotion decision: Phase 4 will never revisit a published row."""
     kept = add(conn, "kept", paths=("dcim\\IMG_0001.JPG",))
     condemned = add(conn, "condemned", paths=("dcim\\IMG_0002.JPG",))
     override(conn, condemned)
@@ -229,7 +206,6 @@ def test_extend_will_not_group_an_override_excluded_file(conn: sqlite3.Connectio
 
 
 def test_rebuild_refuses_a_kept_set_every_override_excludes(conn: sqlite3.Connection) -> None:
-    """An empty grid because of a decision is a different refusal from an unrun Phase 4."""
     only = add(conn, "kept", paths=("dcim\\IMG_0001.JPG",))
     override(conn, only)
 
@@ -238,14 +214,12 @@ def test_rebuild_refuses_a_kept_set_every_override_excludes(conn: sqlite3.Connec
 
 
 def test_rebuild_refuses_an_empty_kept_set(conn: sqlite3.Connection) -> None:
-    """Nothing published means Phase 4 has not run, not that the grid is empty."""
     add(conn, "junk", paths=("node_modules\\a.js",), state="excluded", ext=".js")
     with pytest.raises(GroupRefused):
         rebuild(conn)
 
 
 def test_rebuild_replaces_a_stale_photo_table(conn: sqlite3.Connection) -> None:
-    """The 146,034 rows on record today are one per file, and go."""
     kept = add(conn, "kept", paths=("dcim\\IMG_0001.JPG",))
     stale = add(conn, "stale", paths=("x\\y.js",), state="excluded", ext=".js")
     conn.execute("INSERT INTO photo (id, rep_sha256, sort_key) VALUES (9, ?, 'z')", (stale,))
@@ -311,7 +285,7 @@ def test_a_missing_exif_date_does_not_refuse_the_pair(conn: sqlite3.Connection) 
 
 
 def test_an_mtime_date_is_not_exif_corroboration(conn: sqlite3.Connection) -> None:
-    """`mtime` on this corpus is a copy date up to 26 years late. It cannot refuse."""
+    """An mtime is often a copy date, so it cannot refuse a pair."""
     add(
         conn,
         "a",
@@ -532,20 +506,15 @@ def test_extend_matches_a_rebuild(conn: sqlite3.Connection) -> None:
     } == near_incremental
 
 
-# The whole-corpus rebuild reads, per file, its `file` row and its `origin` rows.
-# The incremental path reads that plus the components it touches, and nothing
-# else. 40 rows per new photo is generous for a corpus whose largest genuine
-# component is a handful of files -- and it is three orders of magnitude below
-# the corpus, which is the property being asserted.
+# Generous for components of a handful of files, and far below the corpus.
 ROWS_PER_NEW_PHOTO = 40
 
 
 def test_incremental_work_is_proportional_to_the_batch(conn: sqlite3.Connection) -> None:
-    """Adding 100 photos to a 30,000-photo catalog costs the 100, not the 30,100.
+    """Adding 100 photos to a 30,000-photo catalog costs the 100.
 
-    This is the test that keeps "adding a folder is fast" true once features
-    exist. It is stated in rows read rather than seconds, because a wall clock
-    cannot tell a batch-sized pass from a corpus-sized one on a fast disk.
+    Stated in rows read, because a wall clock cannot tell a batch-sized pass from a
+    corpus-sized one on a fast disk.
     """
     existing = [
         (
@@ -632,14 +601,6 @@ def test_components_root_does_not_depend_on_edge_order() -> None:
 
 
 def test_near_threshold_is_what_the_bands_can_prove() -> None:
-    """N bands are complete only up to Hamming N-1, and must cover all 64 bits.
-
-    Raising the threshold without adding bands starts missing pairs silently, so
-    the pigeonhole argument is asserted rather than left in a comment.
-    """
+    """N bands are complete only up to Hamming N-1, and must cover all 64 bits."""
     assert NEAR_MAX_DISTANCE == NEAR_BANDS - 1
     assert NEAR_BANDS * NEAR_BAND_BITS == 64
-
-
-def test_work_starts_at_zero() -> None:
-    assert Work().examined == 0

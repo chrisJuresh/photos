@@ -10,6 +10,7 @@
   import { api, count, debounce, sequencer } from "./lib/api.js";
   import { PHOTOS_ROOT, SCREENS, decisionOf, folderOf, isUnder } from "./lib/screens.js";
   import Counts from "./lib/Counts.svelte";
+  import ContextMenu from "./lib/ContextMenu.svelte";
   import Header from "./lib/Header.svelte";
   import Overlay from "./lib/Overlay.svelte";
   import Probe from "./lib/Probe.svelte";
@@ -27,11 +28,12 @@
     toggle,
   } from "./lib/select.js";
   import Sheet from "./lib/Sheet.svelte";
-  import { photoRect } from "./lib/sheet.js";
-  import { remember, restore, settle } from "./lib/stack.js";
+  import { photoRect, printRects } from "./lib/sheet.js";
+  import { params as stackParams, remember, restore, settle } from "./lib/stack.js";
   import Table from "./lib/Table.svelte";
   import Tree from "./lib/Tree.svelte";
   import Tuner from "./lib/Tuner.svelte";
+  import * as fixes from "./lib/fixes.js";
   import { step } from "./lib/walk.js";
 
   // `/tune` is the grid with the material's controls bolted on: the same header
@@ -61,7 +63,7 @@
   let loadingRows = $state(false);
   // `total` is the rows the answer holds — covers while stacking is on — and
   // `tiles` the ones behind them, null when a row is already a tile.
-  let sheet = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null });
+  let sheet = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null, stacked: null });
   let failed = $state(null);
   // Bumped by every write that changes the rule set, which is the tree's signal
   // to re-cost every node it has open. A counter rather than a reload call so the
@@ -75,6 +77,7 @@
   // dimension name -> the values it filters on. A dimension absent from here is
   // one nobody has touched, which is not the same as one narrowed to nothing —
   // and both mean "do not send it", so an untouched filter never reaches the URL.
+  /** @type {Record<string, string[]>} */
   let filters = $state({});
   let sort = $state("newest");
   // Whether the frames verified to be the same photograph are drawn as one tile.
@@ -88,8 +91,18 @@
   // the sheet is not what is open: the overlay floats above it and leaves its
   // rows exactly as packed. The index is what the arrows walk along.
   let opened = $state(null);
-  // The sheet component, for the two things the overlay asks of it by index.
   let sheetView = $state(null);
+  // The day being looked at — `{day, count, previous, next, photo}`, `photo` being the
+  // one it was opened from — or null. A day is a second sheet laid over the first, which
+  // is hidden rather than emptied: going back is showing it again, where it was.
+  let day = $state(null);
+  let daySheet = $state(null);
+  let dayState = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null, stacked: null });
+  // The sheet on screen, and what it holds.
+  const front = $derived(day ? daySheet : sheetView);
+  const shown = $derived(day ? dayState : sheet);
+  // The right-click menu: `{item, tile, at, x, y}` or null.
+  let menu = $state(null);
   // Select mode, and the tiles selected in it as `{key, ids}` in the order they
   // were selected. Held here rather than in the sheet for the same reason the
   // overrides are: a tile is recycled and the selection is not, so a tile cannot
@@ -121,28 +134,25 @@
   // once so the sheet key and the request cannot disagree about the view: the
   // key IS the request, so a filter that changes the answer always resets the
   // sheet and one that does not never does.
-  // `stack` is in it only while stacking is on, so turning it off leaves a query
-  // string with no `stack` in it at all rather than one the server has to read as
-  // "off" — and the sheet key below then says the two are different answers, which
-  // they are.
-  // The two knobs ride with the mode, and only when the reader has moved one: null
-  // means whichever assignment the server is pointed at, and a client that spelled
-  // that out would be writing down a number ADR 0003 settled and `photolib.browse`
-  // owns. Both or neither, because a setting is a pair.
   const gridQuery = $derived({
     sort,
-    ...(stacking.on
-      ? {
-          stack: "on",
-          ...(stacking.strictness === null
-            ? {}
-            : { strictness: String(stacking.strictness), linkage: stacking.linkage }),
-        }
-      : {}),
+    ...stackParams(stacking),
     ...Object.fromEntries(
       Object.entries(filters).filter(([, values]) => values.length > 0),
     ),
   });
+
+  // A day is the whole day whatever the grid is filtered to, except that a view of video
+  // stays one: the server's default is stills.
+  const dayKinds = $derived(filters.kind?.length ? { kind: filters.kind } : {});
+  const dayQuery = $derived({
+    sort: "oldest",
+    day: day?.day,
+    ...stackParams(stacking),
+    ...dayKinds,
+  });
+
+  const look = $derived(stacking.on ? stacking.look : "plain");
 
   // What the sheet needs to draw the tickboxes, and what the header's pane
   // reads. Derived rather than tracked alongside `selected`, so there is one
@@ -150,12 +160,8 @@
   const selectedKeys = $derived(selected.map((entry) => entry.key));
   const selectedTally = $derived(tally(selected));
 
-  // What a selection is a claim about. A filter or a sort changes the *view*:
-  // those are still the tiles the reader picked, still grouped the way the grid
-  // grouped them, and a pick is keyed on the stack's name, which the view cannot
-  // move. The toggle and the two knobs change the *grouping*, and then the stacks
-  // the picks named do not exist. One string rather than three variables watched
-  // together, and the same one the report's conditions line carries.
+  // A filter or a sort leaves a selection standing; regrouping does not, because the
+  // stacks it named are gone.
   const grouped = $derived(grouping(stacking));
 
   $effect(() => {
@@ -327,16 +333,13 @@
     });
   });
 
-  // The remembered setting outlives the table it names: the assignments come with
-  // the vocabulary, so this is the first moment the client can tell whether the one
-  // it restored is still there. The server refuses a setting nobody wrote — this is
-  // why a reader who rebuilt the catalog reopens the grid at the default rather than
-  // on that refusal, and it runs again after a rebuild for the same reason.
+  // A remembered level outlives the server that offered it. No `levels` at all is a
+  // server that has no such choice, and then none is sent.
   $effect(() => {
-    const offered = facets?.stacking?.settings;
-    if (!offered) return;
+    if (!facets) return;
+    const levels = facets.stacking?.levels ?? [];
     untrack(() => {
-      const settled = settle(stacking, offered);
+      const settled = settle(stacking, levels);
       if (settled !== stacking) stacking = remember(settled);
     });
   });
@@ -577,7 +580,7 @@
       // reveal. A cover carries its whole stack, which is what makes the export
       // say how the grid had grouped things rather than only which photographs
       // were picked.
-      if (selecting) {
+      if (selecting && !day) {
         // Shift extends from the last tile touched to this one, in the order
         // the sheet holds them — which is the sort the grid is under — and
         // applies *this* click's outcome across the range: select from an
@@ -592,17 +595,27 @@
         selectAnchor = at;
         return;
       }
-      // The photograph's rect and not the tile's: a stacked tile's element is
-      // taller than its picture by the deck above it, and the overlay has to
-      // fly out of the picture.
-      //
-      // The tile's own id is the cover's — a stacked page's row is the drawn
-      // member — so this says which of the frames the reader had been looking
-      // at, and it says it the same way for a tile that is its own only frame.
-      opened = { frames: framesOf(item), cover: item.id, origin: photoRect(tile), at };
+      open(item, tile, at);
       return;
     }
     guard(() => api.revealOrigin(item.id));
+  }
+
+  // The tile's own id is its cover's, so `cover` says which frame was being looked at.
+  // `tile` is null for one that is off screen, and then nothing has anywhere to fly from.
+  function open(item, tile, at) {
+    opened = {
+      name: item.k ?? null,
+      frames: framesOf(item),
+      cover: item.id,
+      origin: tile && photoRect(tile),
+      prints: tile ? printRects(tile) : new Map(),
+      at,
+      // sha256s taken out while it has been open, so a reset can bring them back.
+      taken: [],
+      // Whether this is the same stack redrawn, which has already arrived.
+      still: false,
+    };
   }
 
   const isSelected = (item) => selected.some((entry) => entry.key === nameOf(item));
@@ -641,10 +654,10 @@
   // count and its `exhausted` are what say where the view really ends, as
   // against where the pages read so far happen to stop.
   const canStepBack = $derived(
-    opened !== null && step(opened.at, -1, sheet.count, sheet.exhausted) !== null,
+    opened !== null && step(opened.at, -1, shown.count, shown.exhausted) !== null,
   );
   const canStepOn = $derived(
-    opened !== null && step(opened.at, 1, sheet.count, sheet.exhausted) !== null,
+    opened !== null && step(opened.at, 1, shown.count, shown.exhausted) !== null,
   );
 
   // One step of the walk. The sheet scrolls to the tile — paging for it if the
@@ -667,19 +680,14 @@
   async function walk(delta, held = false) {
     const now = performance.now();
     if (!opened || walking || (held && now - stepped < STEP_MS)) return;
-    const next = step(opened.at, delta, sheet.count, sheet.exhausted);
+    const next = step(opened.at, delta, shown.count, shown.exhausted);
     if (next === null) return;
     stepped = now;
     walking = true;
     try {
-      const landed = await sheetView?.walkTo(next);
+      const landed = await front?.walkTo(next);
       if (!landed || !opened) return;
-      opened = {
-        frames: framesOf(landed.item),
-        cover: landed.item.id,
-        origin: photoRect(landed.tile),
-        at: next,
-      };
+      open(landed.item, landed.tile, next);
     } finally {
       walking = false;
     }
@@ -696,7 +704,7 @@
     const at = opened?.at ?? null;
     opened = null;
     await tick();
-    if (at !== null) sheetView?.focusTile(at);
+    if (at !== null) front?.focusTile(at);
   }
 
   // The second press: a frame inside the open overlay. The overlay closes
@@ -707,6 +715,160 @@
     guard(() => api.revealPhoto(frame.id));
   }
 
+  // --- correcting a stack ---------------------------------------------------
+
+  let fixing = $state(false);
+
+  // Send one correction and show its result where the reader is. False if it failed.
+  async function correct(fix) {
+    if (fixing) return false;
+    fixing = true;
+    try {
+      const done = await guard(async () => {
+        await api.fixStack(fix);
+        return true;
+      });
+      if (!done) return false;
+      if (day) sheetView?.refresh(); // hidden, so it waits until it is shown
+      await front?.refresh();
+      return true;
+    } finally {
+      fixing = false;
+    }
+  }
+
+  // The same, from the open stack, which stays open on what is left of it.
+  async function correctOpened(action, frame) {
+    const { frames, cover, taken } = opened;
+    const fix =
+      action === "cover"
+        ? fixes.cover(frames, frame)
+        : action === "remove"
+          ? fixes.remove(frame)
+          : fixes.reset(frames, taken);
+    if (!(await correct(fix)) || !opened) return;
+    const left = action === "remove" ? frames.filter((one) => one.id !== frame.id) : frames;
+    const keep = action === "cover" ? frame : (left.find((one) => one.id === cover) ?? left[0]);
+    const at = (await front?.indexOf(keep.id)) ?? -1;
+    if (!opened) return;
+    if (at < 0) {
+      opened = null;
+      return;
+    }
+    const { item, tile } = front.tileAt(at);
+    open(item, tile, at);
+    opened.still = true;
+    opened.taken = action === "remove" ? [...taken, frame.s] : action === "reset" ? [] : taken;
+  }
+
+  async function stackSelected() {
+    const [first] = selected[0].ids;
+    if (!(await correct(fixes.join(selected)))) return;
+    deselectAll();
+    const at = (await sheetView?.indexOf(first)) ?? -1;
+    if (at >= 0) sheetView.flash(at);
+  }
+
+  function openMenu(item, tile, at, x, y) {
+    menu = { item, tile, at, x, y };
+  }
+
+  // Bound to the photograph it opened on, because choosing closes the menu first.
+  function actionsOn({ item, tile, at }) {
+    return [
+      { label: "Open", run: () => open(item, tile, at) },
+      ...(day ? [] : [{ label: "Same day", run: () => openDay(item.id, at) }]),
+      { label: "Show in folder", run: () => revealFrame(item) },
+    ];
+  }
+
+  // The date under an open photograph. A failure is only a missing caption.
+  const loadCaption = (id) => api.day({ photo: id, ...dayKinds }).catch(() => null);
+
+  // --- one day -------------------------------------------------------------
+  //
+  // A day is a history entry of its own, so the browser's Back leaves it the way the
+  // button does. Stepping to another day replaces that entry: however many days are
+  // walked, one press goes back to the grid.
+
+  const dayUrl = (value) => location.pathname + (value ? `?day=${value}` : "");
+
+  async function loadDay(request) {
+    const found = await guard(() => api.day({ ...request, ...dayKinds }));
+    if (found && !found.day) fail("That photo has no date, so it is not in any day.");
+    return found?.day ? found : null;
+  }
+
+  // Where in the grid the day was entered from, to point at on the way back.
+  let leftAt = null;
+
+  async function openDay(photo, at) {
+    const found = await loadDay({ photo });
+    if (!found || day) return;
+    opened = null;
+    leftAt = at;
+    history.pushState({ photo, entered: true }, "", dayUrl(found.day));
+    day = { ...found, photo };
+  }
+
+  async function stepDay(value) {
+    const found = await loadDay({ day: value });
+    if (!found || !day) return;
+    history.replaceState({ ...history.state, photo: null }, "", dayUrl(found.day));
+    day = { ...found, photo: null };
+  }
+
+  function leaveDay() {
+    if (history.state?.entered) {
+      history.back();
+      return;
+    }
+    // Opened from a link, so there is no grid behind it to go back to.
+    history.replaceState(null, "", dayUrl(null));
+    showGrid();
+  }
+
+  async function showGrid() {
+    opened = null;
+    menu = null;
+    if (!day) return;
+    day = null;
+    await tick();
+    if (leftAt !== null) sheetView?.flash(leftAt);
+    leftAt = null;
+  }
+
+  // The address bar decides: the day it names, or the grid.
+  async function followUrl() {
+    const wanted = new URLSearchParams(location.search).get("day");
+    const found = wanted ? await loadDay({ day: wanted }) : null;
+    if (!found) {
+      showGrid();
+      return;
+    }
+    opened = null;
+    menu = null;
+    day = { ...found, photo: history.state?.photo ?? null };
+  }
+
+  onMount(followUrl);
+
+  // Bring the photograph a day was opened from into view and ring it. Once per arrival:
+  // regrouping the day afterwards is no reason to jump back to it.
+  $effect(() => {
+    const photo = day?.photo;
+    const view = daySheet;
+    if (!photo || !view) return;
+    untrack(async () => {
+      const at = await view.indexOf(photo);
+      if (at < 0 || day?.photo !== photo) return;
+      await view.walkTo(at);
+      view.flash(at);
+    });
+  });
+
+  const fetchDay = (cursor) => api.photos({ limit: 500, ...dayQuery, ...(cursor || {}) });
+
   // The selected set as the report it exists to produce. Nothing leaves the
   // machine: this is the system clipboard, there is no endpoint behind it, and
   // the conditions line is what stops the reader being asked which grouping they
@@ -716,23 +878,34 @@
   }
 </script>
 
+<svelte:window onpopstate={followUrl} />
+
 {#if mode === "grid"}
   <Header
     {facets}
     {filters}
     {sort}
     {stacking}
-    total={sheet.total}
-    tiles={sheet.tiles}
-    loading={sheet.loading}
+    total={shown.total}
+    tiles={shown.tiles}
+    stacked={shown.stacked}
+    loading={shown.loading}
+    {day}
+    onday={stepDay}
+    onleaveday={leaveDay}
     {selecting}
     {selectedTally}
     onfilter={setFilter}
     onsort={(next) => (sort = next)}
     onstack={(next) => (stacking = remember(next))}
     onclear={() => (filters = {})}
-    onselecting={(next) => (selecting = next)}
+    onselecting={(next) => {
+      selecting = next;
+      if (!next) deselectAll();
+    }}
     onshare={share}
+    onstackthese={stacking.on && selected.length > 1 ? stackSelected : null}
+    {fixing}
     ondeselect={deselectAll}
     ontriage={() => (mode = "triage")}
   />
@@ -874,6 +1047,9 @@
         {excludedDirs}
         selecting={mode === "grid" && selecting}
         {selectedKeys}
+        look={mode === "grid" ? look : "plain"}
+        active={!day}
+        onMenu={mode === "grid" ? openMenu : null}
         onActivate={activate}
         onOverride={override}
         onExcludeFolder={excludeFolder}
@@ -881,6 +1057,30 @@
         onSweepMove={sweepMove}
         onSweepEnd={sweepEnd}
         onState={(state) => (sheet = { ...sheet, ...state })}
+      />
+    {/if}
+
+    {#if mode === "grid" && shown.total === 0 && !shown.loading}
+      <div class="nothing">
+        {#if Object.values(filters).some((values) => values.length) && !day}
+          <h2>No photos match these filters</h2>
+          <button onclick={() => (filters = {})}>Clear filters</button>
+        {:else}
+          <h2>No photos here yet</h2>
+          <button onclick={() => location.assign("/add")}>Add photos</button>
+        {/if}
+      </div>
+    {/if}
+
+    {#if day}
+      <Sheet
+        bind:this={daySheet}
+        key={JSON.stringify(dayQuery)}
+        fetchPage={fetchDay}
+        {look}
+        onMenu={openMenu}
+        onActivate={activate}
+        onState={(state) => (dayState = { ...dayState, ...state })}
       />
     {/if}
   </div>
@@ -891,6 +1091,13 @@
     frames={opened.frames}
     cover={opened.cover}
     origin={opened.origin}
+    prints={opened.prints}
+    name={opened.name}
+    still={opened.still}
+    {fixing}
+    onfix={correctOpened}
+    caption={loadCaption}
+    onsameday={day ? null : (id) => openDay(id, opened.at)}
     back={canStepBack}
     forward={canStepOn}
     onstep={walk}
@@ -899,11 +1106,35 @@
   />
 {/if}
 
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu)} onclose={() => (menu = null)} />
+{/if}
+
 {#if failed}
   <div class="status" class:bare={mode === "grid"}>{failed}</div>
 {/if}
 
 <style>
+  .nothing {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--s-4);
+    padding-top: 26vh;
+  }
+
+  .nothing h2 {
+    margin: 0;
+    font-size: var(--fs-400);
+    font-weight: 500;
+    color: var(--text-2);
+  }
+
+  .nothing button {
+    padding: 0 var(--s-4);
+    border-radius: var(--r-pill);
+  }
+
   .modes {
     display: flex;
     gap: var(--s-1);

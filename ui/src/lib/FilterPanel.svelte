@@ -1,0 +1,248 @@
+<script module>
+  // Which filter was open last, so the panel reopens where it was left.
+  let last = "";
+</script>
+
+<script>
+  // The filters: what there is to filter by on one side, its values on the other. Every
+  // name in here comes from `/api/facets`; this knows no dimension of its own.
+  import { count } from "./api.js";
+
+  let {
+    dimensions = [],
+    filters = {},
+    // Photographs the view holds, so a choice shows what it did before the menu shuts.
+    photos = null,
+    onfilter = () => {},
+    onclear = () => {},
+  } = $props();
+
+  // A list longer than this is searched rather than read.
+  const LONG = 12;
+
+  let at = $state(last);
+  let search = $state("");
+
+  const chosen = (name) => filters[name] ?? [];
+  const active = $derived(dimensions.some((dimension) => chosen(dimension.name).length > 0));
+  const open = $derived(
+    dimensions.find((dimension) => dimension.name === at) ??
+      dimensions.find((dimension) => chosen(dimension.name).length > 0) ??
+      dimensions[0],
+  );
+  const words = $derived(search.trim().toLowerCase().split(/\s+/));
+  const options = $derived(
+    (open?.options ?? []).filter((option) =>
+      words.every((word) => option.label.toLowerCase().includes(word)),
+    ),
+  );
+
+  function show(name) {
+    at = last = name;
+    search = "";
+  }
+
+  function toggle(value) {
+    const current = chosen(open.name);
+    onfilter(
+      open.name,
+      current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
+    );
+  }
+</script>
+
+<div class="panel">
+  <div class="kinds" data-col role="tablist" aria-label="Filter by">
+    {#each dimensions as dimension (dimension.name)}
+      {@const picked = chosen(dimension.name).length}
+      <button
+        class="item kind"
+        class:here={dimension === open}
+        role="tab"
+        aria-selected={dimension === open}
+        data-item
+        data-current={dimension === open}
+        onclick={() => show(dimension.name)}
+      >
+        <span class="name">{dimension.title}</span>
+        {#if picked}<span class="badge">{picked}</span>{/if}
+      </button>
+    {/each}
+  </div>
+
+  {#if open}
+    <div class="values" data-col role="tabpanel" aria-label={open.title}>
+      <header>
+        <h2>{open.title}</h2>
+        {#if chosen(open.name).length}
+          <button class="link" onclick={() => onfilter(open.name, [])}>Clear</button>
+        {/if}
+      </header>
+
+      {#if open.options.length > LONG}
+        <input
+          type="search"
+          data-item
+          placeholder="Search"
+          aria-label="Search {open.title}"
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={search}
+        />
+      {/if}
+
+      <div class="list">
+        {#each options as option (option.value)}
+          {@const on = chosen(open.name).includes(option.value)}
+          <button
+            class="item"
+            class:on
+            role="checkbox"
+            aria-checked={on}
+            data-item
+            title={option.label}
+            onclick={() => toggle(option.value)}
+          >
+            <span class="box" aria-hidden="true"></span>
+            <span class="name">{option.label}</span>
+            {#if option.count !== null}<span class="n">{count(option.count)}</span>{/if}
+          </button>
+        {:else}
+          <p class="quiet">{search ? "No match" : "Nothing here"}</p>
+        {/each}
+      </div>
+    </div>
+  {/if}
+</div>
+
+<footer>
+  <span class="quiet">{photos === null ? "" : `${count(photos)} ${photos === 1 ? "photo" : "photos"}`}</span>
+  <button class="link" disabled={!active} onclick={() => onclear()}>Clear all</button>
+</footer>
+
+<style>
+  .panel {
+    display: grid;
+    grid-template-columns: 172px minmax(0, 1fr);
+    /* A set height, so the pane does not jump as the lists behind it change. */
+    height: 468px;
+    min-height: 0;
+    flex: 0 1 auto;
+  }
+
+  .kinds {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: var(--s-2) var(--s-2) var(--s-4);
+    overflow-y: auto;
+    scrollbar-width: none;
+    /* Fades where there is more to scroll to. */
+    mask-image: linear-gradient(#000 calc(100% - 20px), transparent);
+    border-right: 1px solid var(--glass-line);
+  }
+
+  .kind {
+    flex: none;
+    min-height: 28px;
+    color: color-mix(in srgb, var(--glass-text) 74%, transparent);
+  }
+
+  .kind.here {
+    color: var(--glass-text);
+    font-weight: 550;
+    background: color-mix(in srgb, var(--glass-ink) 11%, transparent);
+  }
+
+  .values {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: var(--s-2) 0 0; /* the heading level with the first filter beside it */
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 28px;
+    padding: 0 var(--s-4) 0 18px;
+    margin-bottom: var(--s-1);
+  }
+
+  h2 {
+    margin: 0;
+    font-size: var(--fs-400);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: var(--lh-tight);
+  }
+
+  input {
+    flex: none;
+    margin: var(--s-1) var(--s-4) var(--s-2);
+    padding: 0 var(--s-3);
+    color: var(--glass-text);
+    background: color-mix(in srgb, var(--glass-ink) 8%, transparent);
+    border-color: transparent;
+    border-radius: 10px;
+  }
+
+  input::placeholder {
+    color: color-mix(in srgb, var(--glass-text) 50%, transparent);
+  }
+
+  input:focus {
+    border-color: color-mix(in srgb, var(--accent) 80%, transparent);
+  }
+
+  .list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 var(--s-2) var(--s-2);
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--glass-ink) 28%, transparent) transparent;
+  }
+
+  .list .quiet {
+    padding: var(--s-2) 10px;
+    margin: 0;
+  }
+
+  footer {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    padding: 0 var(--s-4) 0 18px;
+    border-top: 1px solid var(--glass-line);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* No room for two columns: the filters become a strip above their values. */
+  @media (max-width: 560px) {
+    .panel {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+      height: 460px;
+    }
+
+    .kinds {
+      flex-direction: row;
+      gap: 2px;
+      padding: var(--s-2) 28px var(--s-2) var(--s-2);
+      overflow-x: auto;
+      mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+      border-right: 0;
+      border-bottom: 1px solid var(--glass-line);
+    }
+
+    .kind {
+      width: auto;
+      min-height: 30px;
+    }
+  }
+</style>

@@ -1,9 +1,4 @@
-"""The bounded worker pool: the timeout, the caps, and what a hang costs.
-
-`F55` is a hang rather than a crash, and over 103,207 decodes one is enough to
-lose a night's run. `test_a_hang_is_survivable` is the assertion that matters
-here; the rest is bookkeeping around it.
-"""
+"""The bounded worker pool: the timeout, the caps, and what a hang costs."""
 
 from __future__ import annotations
 
@@ -11,7 +6,7 @@ import sys
 
 import pytest
 
-from archive.pipeline import decode
+from photolib.pipeline import decode
 
 TARGETS = "decode_targets"
 
@@ -56,6 +51,14 @@ def test_a_hang_does_not_take_the_tasks_behind_it():
         pool.submit(1, b"")
         second = next(pool.results(1))
     assert first[1] == "timeout" and second[1] == "timeout"
+
+
+def test_a_crashed_worker_is_replaced_and_costs_one_task():
+    """Even when it was the only worker, so for a while none is alive."""
+    with decode.BoundedPool(f"{TARGETS}:crash", workers=1, timeout_s=3.0) as pool:
+        for tid in range(2):
+            pool.submit(tid, b"")
+        assert sorted(pool.results(2)) == [(0, "timeout", None), (1, "timeout", None)]
 
 
 def test_the_output_cap_rejects_an_oversized_result():

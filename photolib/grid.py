@@ -12,6 +12,7 @@
     POST /api/triage/*                                    the only writes there are
     GET  /api/triage/rebuild                              how the last one went
     POST /api/triage/rebuild                              enqueue one
+    GET  /add, /api/import*, POST /api/import/*           adding photos, `import_api`
 
 Everything except `/api/triage/*` is read-only, and those writes reach
 `state.sqlite3` through a connection that cannot see the catalog — see
@@ -48,21 +49,11 @@ small:
     so a one-column cursor cannot page through the library at all. An alternate
     ordering pages on `(its own key, id)` the same way -- see `photolib.browse`.
 
-`stack=on` draws the frames verified to be the same photograph as one tile, so a
-page carries covers rather than frames and each one says how many it stands for.
-The grouping is `photolib.membership`'s, stored, so a page is a slice of one read
-of it — the same path for all ten sorts, and a filter can only shrink a stack.
-Which frame a stack is drawn as is `browse.cover` — the sharpest of the
-middle-exposure third — resolved from one read over the members of the stacks on
-the page and never materialised, because that is a question about the members the
-view left rather than about the stack.
+`stack=on` draws photographs that `photolib.stacks` put together as one tile, so a page
+carries covers and each says how many it stands for.
 
-`strictness=` and `linkage=` name *which* stored assignment to read, and default
-to the one ADR 0003's labels settled. They are the two of `stack_member`'s five key
-columns a reader may move, and a request may only name an assignment somebody ran
-the pass at — `GridServer.settings` is that list, and it is the same one the
-Stacks panel was offered, so a knob the panel showed is never a 400 and a setting
-nobody wrote is never answered with a page of stacks of one.
+`level=` says how eagerly photographs are stacked. POST /api/stack corrects a stack:
+see `photolib.stack_fixes`.
 
 What can be filtered and sorted by lives in `photolib.browse`, so the vocabulary
 can be read, measured and tested without a server. This module keeps the query
@@ -84,8 +75,9 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
-from photolib import browse, db, rebuild as rebuild_module, reveal as reveal_module, triage_api
+from photolib import browse, db, import_api, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
 from photolib.config import load, substrate_path, thumb_path
+from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
 DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review API
 
@@ -117,6 +109,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_ROUTES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/tune": ("index.html", "text/html; charset=utf-8"),
+    "/add": ("index.html", "text/html; charset=utf-8"),
     "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
     "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
     "/glass": ("glass.html", "text/html; charset=utf-8"),
@@ -136,6 +129,7 @@ THUMB_ROUTE = re.compile(r"^/t/([0-9a-f]{64})\.webp$")
 SUBSTRATE_ROUTE = re.compile(r"^/d/([0-9a-f]{64})\.webp$")
 
 LIMIT_VALUE = re.compile(r"^[0-9]{1,5}$")
+PHOTO_ID = re.compile(r"^[0-9]{1,18}$")
 
 # How many distinct filter sets a session may bank a `total` for. Each is one
 # integer against a small tuple, so this is not a memory bound -- it is a bound
@@ -163,6 +157,8 @@ MAX_TRIAGE_BODY = 64 * 1024
 MAX_REBUILD_BODY = 1024
 
 REBUILD_ROUTE = "/api/triage/rebuild"
+STACK_ROUTE = "/api/stack"
+MAX_STACK_BODY = 512 * 1024
 
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
@@ -208,6 +204,8 @@ class Roots:
     # kind of id the request carries, before anything resolves -- never by
     # trying one and falling back to the other.
     photos_root: Path
+    # The by-day tree of hardlinks. None: reveal the vault objects themselves.
+    days_root: Path | None = None
 
     @classmethod
     def from_config(cls) -> Roots:
@@ -220,6 +218,7 @@ class Roots:
             vault_root=config.vault_root,
             reveal_root=config.reveal_root,
             photos_root=config.photos_root,
+            days_root=config.days_root,
         )
 
 
@@ -261,95 +260,36 @@ def parse_limit(values: list[str]) -> int:
 
 
 class Stack(NamedTuple):
-    """One row of an assignment: where a stack sits in this ordering, and what it is.
+    """One row of a stacked view."""
 
-    A named tuple rather than a bare one because three of the four fields are
-    read positionally at four separate sites, and a fourth field arriving turned
-    every one of them into `_, _, members, _`. It still indexes like the tuple it
-    was, which is what the cursor walk below compares.
-    """
-
-    photo_id: int  # the first member's, which is where the stack sits
+    photo_id: int  # the first member's in this ordering, which is where the stack sits
     key: object  # that member's sort key, which a keyset cursor compares
     members: tuple
-    name: str  # `stack_member`'s own, the earliest member's sha256
+    name: str  # stable across filters, sorts and rebuilds, unlike the ids
+    cover: int
 
 
 def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
-    """Every stack of one view as a `Stack`, in the page's own order.
+    """Every stack of one view, in the page's own order.
 
-    The id and the key are the *first* member's in this ordering: that is where
-    the stack sits in it, and it is what a keyset cursor compares against. Which
-    member the stack is drawn as is a separate question with a separate answer —
-    it depends on readings this pass does not carry, so it is asked only of the
-    stacks a page actually holds.
-
-    The name is `stack_member`'s own — the earliest member's sha256, decided by
-    `photolib.membership` and read here rather than worked out. It is kept rather
-    than dropped once the grouping is done because it is the one thing about a
-    stack that does not move with the view: the cover is resolved per query and
-    the ids are reassigned by every rebuild, so a client that has to point at a
-    stack across a filter change has to point at this.
-
-    One read of the stored membership per view; the caller memoises it, and
-    both numbers the count pane shows come out of it — see `GridServer.assignment`.
+    The cover is the member the owner chose, else the best-scoring one present, so a
+    filter that hides the cover promotes the next best.
     """
     sql, params = browse.assignment_sql(query)
-    stacks: list[list] = []
-    seen: dict[str, int] = {}  # stack name -> the index of its first member
-    for photo_id, key, stack in conn.execute(sql, params):
-        index = seen.get(stack)
-        if index is None:
-            seen[stack] = len(stacks)
-            stacks.append([photo_id, key, [photo_id], stack])
-        else:
-            stacks[index][2].append(photo_id)
+    stacks: dict[str, list] = {}
+    for photo_id, key, name, chosen, score in conn.execute(sql, params):
+        rank = (chosen, score)
+        stack = stacks.get(name)
+        if stack is None:
+            stacks[name] = [photo_id, key, [photo_id], photo_id, rank]
+            continue
+        stack[2].append(photo_id)
+        if rank > stack[4]:
+            stack[3], stack[4] = photo_id, rank
     return tuple(
-        Stack(photo_id, key, tuple(members), stack)
-        for photo_id, key, members, stack in stacks
+        Stack(photo_id, key, tuple(members), name, cover)
+        for name, (photo_id, key, members, cover, _) in stacks.items()
     )
-
-
-def _scalars(conn: sqlite3.Connection, ids: list[int]) -> dict:
-    """`(mean luminance, sharpness)` per photo — what the cover rule ranks on.
-
-    Both live inside `file.quality` as JSON, and extracting one costs ~50 ms
-    over the whole tile set. This is the read that keeps that off the page: it
-    is asked only about the members of the stacks being served, and never about
-    the library. The ids come from `photo`, not from a request.
-    """
-    if not ids:
-        return {}
-    sql = (
-        f"SELECT p.id, {browse.LUMINANCE}, {browse.SHARPNESS} "
-        "FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256 "
-        f"WHERE p.id IN ({', '.join('?' * len(ids))})"
-    )
-    return {
-        row[0]: (browse.mean_luminance(row[1]), row[2])
-        for row in conn.execute(sql, ids)
-    }
-
-
-def _covers(conn: sqlite3.Connection, groups: list) -> list[int]:
-    """Which member each stack is drawn as, in one read for the whole page.
-
-    A stack of one is not read for — there is nothing to choose between, and
-    most of the stacks on a page are that — but it still goes through the rule
-    like any other. An unread member arrives as a member with no readings, which
-    is a state the rule already answers: it draws the first, and the first of
-    one is it. So the size of a stack is not a case anything here has to know
-    about.
-    """
-    scalars = _scalars(
-        conn, [photo_id for group in groups if len(group) > 1 for photo_id in group]
-    )
-    return [
-        browse.cover(
-            [(photo_id, *scalars.get(photo_id, (None, None))) for photo_id in group]
-        )
-        for group in groups
-    ]
 
 
 def _photo(row) -> dict:
@@ -436,19 +376,15 @@ def _assigned(
                 break
             start += 1
     wanted = stacks[start:start + limit]
-    covers = _covers(conn, [stack.members for stack in wanted])
-    # Every member and not just the drawn one: the covers alone would leave the
-    # overlay a second read behind the click. The same ids `_covers` has just
-    # read the quality of, so this adds a row width rather than a query shape.
     rows = _by_id(conn, [photo_id for stack in wanted for photo_id in stack.members])
     photos = [
         {
-            **_photo(rows[cover]),
+            **_photo(rows[stack.cover]),
             "n": len(stack.members),
             "k": stack.name,
             **_frames(rows, stack.members),
         }
-        for cover, stack in zip(covers, wanted)
+        for stack in wanted
     ]
     following = None
     if wanted and start + limit < len(stacks):
@@ -486,35 +422,9 @@ def page(
     of one view, so it is counted once per view — see
     `GridServer.total`.
 
-    With stacking on the envelope echoes `stack` and the two knobs that decided the
-    grouping — `strictness` and `linkage`, echoed for `sort`'s reason: a page that
-    said nothing about which assignment it is a slice of could not be told from a
-    page of another one. Every photo gains `n`, its
-    stack's size. It also carries `stacks`, how many rows the whole view
-    collapses to: `total` still counts tiles, so the two together are the count
-    pane's two numbers and the first of them is what the sheet reserves its height
-    for. It is the length of the assignment rather than a count of its own, because
-    the assignment is the answer to that question and reading it twice is how two
-    numbers about one view come to disagree — so `assignment` is required when
-    `query.stack` is set, and passing None there raises rather than serving a page
-    that says nothing about how many stacks it is one of. With stacking off neither
-    key is there and the page is byte for byte what it was before stacking existed.
-
-    Every photo also gains `k`, the stack's stored name — the earliest member's
-    sha256, which `photolib.membership` decided and nothing here works out. It is
-    the one handle on a stack that a change of view cannot move: `id` is the
-    cover's and the cover is resolved per query, so a client holding one across a
-    filter change would be holding a frame the page may no longer draw. With
-    stacking off it is absent, and a tile's own `s` is its name — a tile stands
-    for itself there, so two frames of one stack are two tiles and must not share
-    a handle.
-
-    A photo whose `n` is more than one also carries `m`, the frames it collapsed
-    — `id`, `sha`, `width`, `height` each, in this page's own order — which is
-    what the overlay draws when the stack is opened. They ride with the cover
-    rather than being fetched per click because this page is where the grouping
-    is authoritative: a filter shrinks a stack and the assignment memo evicts, so
-    asking again later could answer about a different set of frames.
+    With stacking on, `total` still counts photographs and `stacks` counts the rows they
+    collapse to, of which `stacked` hold more than one. Each photo gains `n`, its stack's size; `k`, the stack's name, which is
+    the handle that survives a change of view; and, when `n` > 1, `m`, every frame in it.
     """
     if not query.stack:
         photos, following = _plain_page(conn, query, cursor, limit)
@@ -531,8 +441,8 @@ def page(
     if query.stack:
         envelope["stack"] = True
         envelope["stacks"] = len(assignment)
-        envelope["strictness"] = query.strictness
-        envelope["linkage"] = query.linkage
+        envelope["stacked"] = sum(len(stack.members) > 1 for stack in assignment)
+        envelope["level"] = query.level
     return envelope
 
 
@@ -601,7 +511,7 @@ def origin_source_path(conn: sqlite3.Connection, origin_id: int) -> tuple | None
 def serves_config(roots: Roots) -> bool:
     """Whether this server is serving the databases `config.toml` names.
 
-    The rebuild's two steps read `config.toml` for themselves — they are
+    The rebuild's steps read `config.toml` for themselves — they are
     command-line programs and always were — so a server started against another
     pair would rebuild a catalog it is not showing. That is not a hypothetical:
     `--catalog`/`--state` exist, and every test in `tests/test_grid.py` is a
@@ -637,9 +547,10 @@ class GridServer(ThreadingHTTPServer):
     # over connections. Silently.
     allow_reuse_address = False
 
-    def __init__(self, address, handler, roots: Roots, spawn, rebuild=None) -> None:
+    def __init__(self, address, handler, roots: Roots, spawn, rebuild=None, select=None) -> None:
         self.roots = roots
         self.spawn = spawn
+        self.select = select or reveal_module.select
         # Defaulted rather than required, so every existing construction of this
         # server keeps working — and defaulted to a job that checks it is serving
         # the configured databases before it runs, so the ones that pass
@@ -650,6 +561,9 @@ class GridServer(ThreadingHTTPServer):
         self.rebuild = rebuild or rebuild_module.Rebuild(
             permitted=lambda: serves_config(self.roots),
             after=self.invalidate,
+        )
+        self.imports = import_api.ImportJob(
+            permitted=lambda: serves_config(self.roots), after=self.invalidate
         )
         self._local = threading.local()
         self._facets: dict | None = None
@@ -701,20 +615,6 @@ class GridServer(ThreadingHTTPServer):
     def kind_totals(self) -> dict[str, int]:
         """`photo` rows per media kind. A view of `facets`, not a second query."""
         return self.facets()["kinds"]
-
-    def settings(self) -> tuple[dict[str, str | int], ...]:
-        """The assignments `stack_member` holds — what a request may name.
-
-        A view of `facets`, not a second query, and the same list the Stacks panel
-        was offered: the panel and the validation cannot come to disagree about
-        which settings exist, so a knob the panel offered is never a 400 and one it
-        did not is never served. The label rides along in the payload and is not
-        part of the name, so it is dropped here.
-        """
-        return tuple(
-            {name: entry[name] for name in browse.STACK_KNOBS}
-            for entry in self.facets()["stacking"]["settings"]
-        )
 
     def total(self, query: browse.Query) -> int:
         """How many tiles one view holds, counted once per view.
@@ -785,6 +685,11 @@ class GridServer(ThreadingHTTPServer):
         with self._totals_lock:
             self._facets = None
             self._totals.clear()
+            self._assignments.clear()
+
+    def restack(self) -> None:
+        """Forget how views stack, after the owner corrected one."""
+        with self._totals_lock:
             self._assignments.clear()
 
     def state_writer(self) -> sqlite3.Connection:
@@ -872,6 +777,8 @@ class GridHandler(BaseHTTPRequestHandler):
             self._photos(query)
         elif path == "/api/facets":
             self._json(200, self.server.facets())
+        elif path == "/api/day":
+            self._day(query)
         elif thumbnail:
             sha256 = thumbnail.group(1)
             self._tile(thumb_path(self.server.roots.thumb_root, sha256), sha256)
@@ -880,9 +787,11 @@ class GridHandler(BaseHTTPRequestHandler):
             self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256)
         elif path == REBUILD_ROUTE:
             self._json(200, self.server.rebuild.status())
+        elif path.startswith("/api/import"):
+            self._import_read(path)
         elif path in triage_api.READ_ROUTES:
             self._triage_read(path, query)
-        elif path == "/api/reveal" or path in triage_api.WRITE_ROUTES:
+        elif path in ("/api/reveal", STACK_ROUTE) or path in triage_api.WRITE_ROUTES:
             self._respond(405, b"", (("Allow", "POST"),))
         else:
             self._fail(404)
@@ -897,8 +806,12 @@ class GridHandler(BaseHTTPRequestHandler):
         path = self.path.partition("?")[0]
         if path == "/api/reveal":
             self._reveal()
+        elif path == STACK_ROUTE:
+            self._fix_stack()
         elif path == REBUILD_ROUTE:
             self._rebuild()
+        elif path.startswith("/api/import/"):
+            self._import_write(path)
         elif path in triage_api.WRITE_ROUTES:
             self._triage_write(path)
         else:
@@ -934,11 +847,7 @@ class GridHandler(BaseHTTPRequestHandler):
         params = parse_qs(query, keep_blank_values=True)
         try:
             limit = parse_limit(params.get("limit", []))
-            view = browse.parse(
-                params,
-                kinds=parse_kinds(params.get("kind", [])),
-                settings=self.server.settings(),
-            )
+            view = browse.parse(params, kinds=parse_kinds(params.get("kind", [])))
             cursor = browse.parse_cursor(
                 view.ordering, params.get("before", []), params.get("before_id", [])
             )
@@ -958,6 +867,31 @@ class GridHandler(BaseHTTPRequestHandler):
             ),
         )
         self._json(200, payload)
+
+    def _day(self, query: str) -> None:
+        """One day, by `day=` or by a `photo=` taken on it, and its non-empty neighbours."""
+        params = parse_qs(query, keep_blank_values=True)
+        conn = self.server.connection()
+        try:
+            kinds = parse_kinds(params.get("kind", []))
+            day = browse.parse_day(params.get("day", []))
+        except (BadRequest, browse.BadFilter) as exc:
+            self._fail(400, exc.field)
+            return
+        if day is None:
+            photo = params.get("photo", [""])[-1]
+            if not PHOTO_ID.match(photo):
+                self._fail(400, "photo" if "photo" in params else "day")
+                return
+            row = browse.day_of(conn, int(photo))
+            if row is None:
+                self._fail(404, "photo")
+                return
+            day = row[0]
+        if day is None:  # an undated photo was taken on no day
+            self._json(200, {"day": None, "count": 0, "previous": None, "next": None})
+            return
+        self._json(200, browse.around(conn, day, kinds))
 
     def _tile(self, path: Path, sha256: str) -> None:
         """One content-addressed webp off the NVMe: a thumbnail or a substrate.
@@ -1059,6 +993,43 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         self._json(status, body)
 
+    def _import_read(self, path: str) -> None:
+        conn = self.server.connection()
+        try:
+            if wanted := import_api.PICTURE.match(path):
+                found = import_api.picture(conn, self.server.roots, *wanted.groups())
+                self._tile(found, wanted.group(2)) if found else self._fail(404)
+                return
+            payload = import_api.read(path, self.server)
+        except import_api.Refused as exc:
+            self._json(exc.status, {"error": str(exc)})
+            return
+        self._json(200, payload) if payload is not None else self._fail(404)
+
+    def _import_write(self, path: str) -> None:
+        payload = self._json_body(import_api.MAX_BODY)
+        if payload is None:
+            return
+        try:
+            answer = import_api.write(path, self.server, payload)
+        except import_api.Refused as exc:
+            self._json(exc.status, {"error": str(exc)})
+            return
+        self._json(200, answer) if answer is not None else self._fail(404)
+
+    def _fix_stack(self) -> None:
+        """One correction to the stacks: metadata in `state.sqlite3`, never a file."""
+        payload = self._json_body(MAX_STACK_BODY)
+        if payload is None:
+            return
+        try:
+            stack_fixes.apply(self.server.state_writer(), payload)
+        except stack_fixes.BadFix as exc:
+            self._fail(400, exc.field)
+            return
+        self.server.restack()
+        self._respond(204)
+
     def _rebuild(self) -> None:
         """Enqueue the rebuild and answer with its status. Never runs it here.
 
@@ -1072,6 +1043,10 @@ class GridHandler(BaseHTTPRequestHandler):
         started by a cross-origin page would be an odd attack and a real one.
         """
         if self._json_body(MAX_REBUILD_BODY) is None:
+            return
+        if self.server.imports.action:
+            refusal = {"state": "failed", "error": "photos are being added"}
+            self._json(409, {**self.server.rebuild.status(), **refusal})
             return
         status, payload = self.server.rebuild.start()
         self._json(status, payload)
@@ -1134,6 +1109,13 @@ class GridHandler(BaseHTTPRequestHandler):
             # The reason is in the server log. The client gets a field name.
             self._fail(403, "path")
             return
+        if key == "id":
+            # The same files under their day folder, in one window, if linked.
+            ledger = roots.catalog_db.parent / DAYS_LEDGER
+            if links := day_links(targets, roots.days_root, ledger):
+                self.server.select(links)
+                self._respond(204)
+                return
         try:
             for target in targets:
                 reveal_module.reveal(target, spawn=self.server.spawn)
@@ -1179,6 +1161,7 @@ def main(argv: list[str] | None = None) -> int:
         vault_root=args.vault_root or roots.vault_root,
         reveal_root=args.reveal_root or roots.reveal_root,
         photos_root=args.photos_root or roots.photos_root,
+        days_root=roots.days_root,
     )
 
     server = serve(roots, args.port)

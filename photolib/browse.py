@@ -22,23 +22,10 @@ An alternate sort cannot use the index and pays ~230-290 ms per page to sort
 24,536 rows. That is the honest price of "largest first" against this schema and
 it is charged only when such a sort is chosen.
 
-Stacking is the third dimension of cost and the only one that changes how many
-rows a page holds: the frames verified to be the same photograph are drawn as one
-tile. **The grouping is read and never computed** -- `photolib.membership` wrote
-one row per tile saying which stack it is in, so `stack` is a mode and not a
-measurement and `assignment_sql` is a join rather than a walk over the clock. That
-is what makes a stack a property of the photographs: a filter can only remove
-frames from a stack, where the run this used to cut would break in two.
-`docs/adr/0003-stack-on-verified-match.md` is the decision and
-`docs/adr/0001-stack-on-capture-time-not-phash.md` the measurements it stands on.
-
-One pass per view, in the ordering the reader is looking at, and the caller
-memoises it; a page is then a slice of it, which is what keeps a whole stack on one
-page for every sort rather than only for the two that used to stream. Which member
-a stack is *drawn* as is `cover`, and it is a different question from where the
-stack sits in the ordering: it is the sharpest frame of the middle-exposure third,
-computed in Python over readings that only the page's own members are ever read
-for.
+Stacking is read and never computed here: `photolib.stacks` wrote which stack every
+photograph is in at each level, and the owner's corrections in `state` beat it. One
+pass per view gives every stack in the reader's own order; a page is a slice of that.
+A filter can only shrink a stack, never split one.
 
 The vocabulary itself is served from `facets`, one pass over the tile set at
 startup, so the header can only ever offer a value that exists and can show what
@@ -50,6 +37,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, replace
+from datetime import date
 
 # The three scalars that live inside `file.quality` as JSON rather than in a
 # column of their own. json1 is compiled into the stdlib's SQLite (3.50.4 here),
@@ -58,14 +46,6 @@ from dataclasses import dataclass, replace
 QUALITY = "json_extract(f.quality, '$.composite_quality')"
 SHARPNESS = "json_extract(f.quality, '$.sharpness')"
 RESOLUTION = "json_extract(f.quality, '$.resolution_class')"
-
-# The fourth reading, and the only one that is not a scalar: 16 bins over the
-# 0-1 luma, each holding the fraction of the frame that fell in it, written by
-# `archive/pipeline/features.py`. It comes back as JSON text and `mean_luminance`
-# turns it into the one number the cover rule ranks on. Phase 2b kept no mean of
-# its own -- `underexposure` is clamped at mid grey, so every frame brighter than
-# that reads 0 and a bracket's top two frames are indistinguishable by it.
-LUMINANCE = "json_extract(f.quality, '$.luminance_histogram')"
 
 # What a NULL sorts as, so that a sort key is never NULL and a keyset cursor can
 # always compare against it. Below every real value in both cases: quality runs
@@ -79,55 +59,12 @@ NULL_NUMBER = -1e9
 MAX_VALUES = 64
 MAX_VALUE_CHARS = 200
 
-# Whether the request draws stacks at all. There is no window to send -- membership
-# is stored, and the gap that fenced it is a build-time commitment recorded in
-# `STACK_SETTING` below rather than a knob.
 STACK_ON = "on"
 
-# The setting the grid reads unless the reader names another: what
-# `python -m photolib.membership` writes by default, which is what ADR 0003's
-# labels settled.
-DEFAULT_STRICTNESS = 20
-DEFAULT_LINKAGE = "majority"
-
-# The assignment the grid reads: the setting `photolib.membership` wrote
-# `stack_member` under. A change of any of the five adds a population to that table
-# rather than overwriting one, so a reader has to name which one it means or it
-# could compare an assignment made at one setting against an assignment made at
-# another.
-#
-# Column names rather than five bare values, because the join below is generated
-# from this mapping: the SQL's order and the parameters' order are then one thing
-# and cannot come to disagree. Spelled out here rather than imported from
-# `photolib.membership`, which reaches `photolib.matches` for two of these values
-# and so would put OpenCV between a clean checkout and the website;
-# `tests/test_membership.py` asserts the two agree.
-STACK_SETTING: dict[str, str | int] = {
-    "method": "sift_ratio_homography",
-    "version": "1",
-    "strictness": DEFAULT_STRICTNESS,
-    "linkage": DEFAULT_LINKAGE,
-    "ceiling": 3600,
-}
-
-# The two of those five a reader may move, and it is deliberately not all five.
-# `method` and `version` say what the Match rows are, so a reader choosing one
-# would be choosing evidence rather than reading it; `ceiling` is the fence those
-# rows were computed behind, so an assignment at any other value would have been
-# decided over pairs nothing ever checked -- `migrations/011_stack_member.sql` is
-# where that is written down, and it is the document ADR 0003's "four knobs" line
-# lost to. Strictness and linkage are the two `photolib.membership` takes as
-# flags, so moving one names a population somebody wrote.
-STACK_KNOBS = ("strictness", "linkage")
-
-# What each linkage rule asks of a frame, in the words CONTEXT.md settles them in.
-# Served with the settings rather than known to the client, for the reason the
-# filter dimensions are: the header names no vocabulary of its own.
-LINKAGE_LABELS = {
-    "complete": "matches every member",
-    "majority": "matches most members",
-    "neighbour": "matches its neighbour",
-}
+# How eagerly similar photographs are stacked. `photolib.stacks` stores one assignment
+# per level; `tests/test_stacks.py` asserts these are the levels it writes.
+LEVELS = {"tight": "Tighter", "balanced": "Balanced", "loose": "Looser"}
+DEFAULT_LEVEL = "balanced"
 
 
 class BadFilter(ValueError):
@@ -308,6 +245,7 @@ COLUMNS: dict[str, str] = {"ext": "f.ext", "camera": "f.camera", "lens": "f.lens
 NULLABLE = frozenset({"camera", "lens"})
 
 _YEAR = re.compile(r"^[0-9]{4}$")
+_DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 _DIGITS = re.compile(r"^[0-9]{1,9}$")
 
 
@@ -327,76 +265,12 @@ def parse_stack(values: list[str]) -> bool:
     return True
 
 
-def settings(conn) -> tuple[dict[str, str | int], ...]:
-    """The assignments `stack_member` actually holds, as `{strictness, linkage}`.
-
-    What the Stacks panel may offer, and what a request naming a setting is checked
-    against. It is the populations that exist and never the cartesian product of the
-    key: the grid reads an assignment and does not compute one, so a setting nobody
-    ran the pass at has no rows to read, and the LEFT JOIN below would answer it
-    with a plausible page of stacks of one rather than with an error.
-
-    Scoped to the method, version and ceiling the grid reads -- the three that are
-    not knobs -- so a population left behind by an older match method is not offered
-    as a strictness. Sorted, so two readings of one table are one list.
-
-    One query per process, read at startup beside `facets` and memoised with it. A
-    `python -m photolib.membership` run while the server is up therefore is not
-    offered until it restarts -- the pass refuses only while a *writer* holds the
-    catalog and the grid is a reader, so this is a real staleness rather than an
-    impossible one. It is the same staleness `facets` has and is left the same way:
-    both describe a catalog that an offline command can change under them, the
-    website is a read-only server over regenerable state, and restarting it is what
-    the pass's own instructions already end with.
-    """
-    fixed = {name: value for name, value in STACK_SETTING.items() if name not in STACK_KNOBS}
-    columns = ", ".join(STACK_KNOBS)
-    rows = conn.execute(
-        f"SELECT DISTINCT {columns} FROM stack_member "
-        f"WHERE {' AND '.join(f'{name} = ?' for name in fixed)} "
-        f"ORDER BY {columns}",
-        list(fixed.values()),
-    ).fetchall()
-    return tuple(dict(zip(STACK_KNOBS, row)) for row in rows)
-
-
-def parse_setting(
-    params: dict[str, list[str]], available: tuple[dict[str, str | int], ...]
-) -> tuple[int, str]:
-    """Which assignment the reader is asking to be shown, validated against the
-    ones that exist.
-
-    Absent means the default, which is accepted whether or not a pass has written
-    it: that is the setting a clean checkout is pointed at, and `assignment_sql`
-    reading an empty table as "every tile is its own stack" is
-    `docs/grid-queries.md`'s documented no-op rather than a wrong answer. Any
-    *other* value is a claim about a population, so it is refused by name unless
-    `available` holds it -- a page of stacks of one is indistinguishable from a
-    library that brackets nothing, and the reader would have no way to tell.
-
-    The pair is checked and not each value alone: two settings existing does not
-    mean their four combinations do.
-    """
-    raw = _tokens("strictness", params.get("strictness", []), split=False)
-    # `_DIGITS` and not `isdigit`, which is true of '\xb2' and every other unicode
-    # digit `int` then refuses -- a 500 where this is a malformed request.
-    if len(raw) > 1 or (raw and not _DIGITS.match(raw[0])):
-        raise BadFilter("strictness")
-    strictness = int(raw[0]) if raw else DEFAULT_STRICTNESS
-
-    linkages = _tokens("linkage", params.get("linkage", []), split=False)
-    if len(linkages) > 1 or (linkages and linkages[0] not in LINKAGE_LABELS):
-        raise BadFilter("linkage")
-    linkage = linkages[0] if linkages else DEFAULT_LINKAGE
-
-    asked = {"strictness": strictness, "linkage": linkage}
-    default = {"strictness": DEFAULT_STRICTNESS, "linkage": DEFAULT_LINKAGE}
-    if asked != default and asked not in available:
-        # Name the knob the request moved, so the client is told which control it
-        # was refused about. A request that moved both is told about the linkage:
-        # a strictness is picked first and which rules exist depends on it.
-        raise BadFilter("linkage" if linkages else "strictness")
-    return strictness, linkage
+def parse_level(values: list[str]) -> str:
+    """Which stored assignment to draw. Unknown is refused rather than defaulted."""
+    level = values[-1] if values else DEFAULT_LEVEL
+    if level not in LEVELS:
+        raise BadFilter("level")
+    return level
 
 
 @dataclass(frozen=True)
@@ -414,38 +288,16 @@ class Query:
     roots: tuple[str, ...]
     sort: str
     stack: bool = False
-    # Which assignment it groups on, of the ones `stack_member` holds. In the key
-    # for the reason the five columns are in `stack_member`'s: two settings are two
-    # populations, so a memo that mixed them would answer about one and be read as
-    # the other.
-    strictness: int = DEFAULT_STRICTNESS
-    linkage: str = DEFAULT_LINKAGE
+    level: str = DEFAULT_LEVEL
+    day: str | None = None  # YYYY-MM-DD, one calendar day
 
     @property
     def ordering(self) -> Sort:
         return SORTS[self.sort]
 
-    @property
-    def setting(self) -> dict[str, str | int]:
-        """The whole five-column name of the assignment to read: the three that are
-        not knobs, and the two the reader moved."""
-        return {**STACK_SETTING, "strictness": self.strictness, "linkage": self.linkage}
-
     def unstacked(self) -> Query:
-        """The same view with stacking off, and at the default setting.
-
-        `total` counts tiles and no grouping can change how many there are, so every
-        mode and every setting of one view share one count rather than paying
-        230-400 ms each time a knob moves.
-        """
-        if not self.stack and (self.strictness, self.linkage) == (
-            DEFAULT_STRICTNESS,
-            DEFAULT_LINKAGE,
-        ):
-            return self
-        return replace(
-            self, stack=False, strictness=DEFAULT_STRICTNESS, linkage=DEFAULT_LINKAGE
-        )
+        """The same view ungrouped. `total` counts photographs, which no grouping changes."""
+        return replace(self, stack=False, level=DEFAULT_LEVEL)
 
 
 def _tokens(field: str, values: list[str], *, split: bool) -> tuple[str, ...]:
@@ -464,16 +316,8 @@ def _tokens(field: str, values: list[str], *, split: bool) -> tuple[str, ...]:
     return tuple(dict.fromkeys(raw))
 
 
-def parse(
-    params: dict[str, list[str]],
-    *,
-    kinds: tuple[str, ...],
-    settings: tuple[dict[str, str | int], ...] = (),
-) -> Query:
-    """The whole view, validated. `kinds` comes from the existing parser, and
-    `settings` from the function of that name -- the assignments that exist, which
-    is what a request naming one is allowed to name; the parameter shadows it inside
-    this function, which never calls it. Empty means only the default."""
+def parse(params: dict[str, list[str]], *, kinds: tuple[str, ...]) -> Query:
+    """The whole view, validated."""
     enums = []
     for field, vocabulary in ENUMS.items():
         tokens = _tokens(field, params.get(field, []), split=True)
@@ -497,8 +341,6 @@ def parse(
     if any(not value.isdigit() or not 1 <= int(value) <= 12 for value in raw_months):
         raise BadFilter("month")
 
-    strictness, linkage = parse_setting(params, settings)
-
     return Query(
         kinds=kinds,
         enums=tuple(enums),
@@ -508,9 +350,24 @@ def parse(
         roots=_tokens("root", params.get("root", []), split=False),
         sort=parse_sort(params.get("sort", [])),
         stack=parse_stack(params.get("stack", [])),
-        strictness=strictness,
-        linkage=linkage,
+        level=parse_level(params.get("level", [])),
+        day=parse_day(params.get("day", [])),
     )
+
+
+def parse_day(values: list[str]) -> str | None:
+    """One real calendar day as `YYYY-MM-DD`, or None when none was asked for."""
+    if not values:
+        return None
+    day = values[-1]
+    # The pattern as well as the parse: `fromisoformat` also takes `20250704`.
+    if len(values) > 1 or not _DAY.match(day):
+        raise BadFilter("day")
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise BadFilter("day") from None
+    return day
 
 
 def _placeholders(count: int) -> str:
@@ -519,6 +376,50 @@ def _placeholders(count: int) -> str:
 
 def _direction(sort: Sort) -> str:
     return "DESC" if sort.descending else "ASC"
+
+
+# `substr(p.sort_key, 1, 10) = ?`, written as a range so it is a seek on `photo_sort`
+# rather than a walk of it. '~' sorts after every character a timestamp holds.
+_IN_DAY = "p.sort_key >= ? AND p.sort_key < ?"
+
+
+def _day_range(day: str) -> list[str]:
+    return [day, day + "~"]
+
+
+def day_of(conn, photo_id: int) -> tuple[str | None] | None:
+    """The day a photo was taken, as a row: `(None,)` if undated, None if no such photo."""
+    row = conn.execute("SELECT sort_key FROM photo WHERE id = ?", (photo_id,)).fetchone()
+    if row is None:
+        return None
+    return (row[0][:10] if _DAY.match(row[0][:10]) else None,)
+
+
+def around(conn, day: str, kinds: tuple[str, ...]) -> dict:
+    """How many tiles a day holds, and the nearest days either side that hold any."""
+    source = (
+        "FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256 "
+        f"WHERE f.kind IN ({_placeholders(len(kinds))}) AND "
+    )
+    first, last = _day_range(day)
+
+    def nearest(term: str, bound: str, direction: str) -> str | None:
+        row = conn.execute(
+            f"SELECT substr(p.sort_key, 1, 10) {source} {term} "
+            f"ORDER BY p.sort_key {direction} LIMIT 1",
+            [*kinds, bound],
+        ).fetchone()
+        return row[0] if row else None
+
+    return {
+        "day": day,
+        "count": conn.execute(
+            f"SELECT count(*) {source} {_IN_DAY}", [*kinds, first, last]
+        ).fetchone()[0],
+        # Undated photos sort on '-', which is below every digit and is not a day.
+        "previous": nearest("p.sort_key >= '0' AND p.sort_key < ?", first, "DESC"),
+        "next": nearest("p.sort_key >= ?", last, "ASC"),
+    }
 
 
 def where(query: Query) -> tuple[list[str], list]:
@@ -546,6 +447,10 @@ def where(query: Query) -> tuple[list[str], list]:
         if len(values) != len(tokens):
             parts.append(f"{column} IS NULL")
         terms.append(" OR ".join(parts))
+
+    if query.day is not None:
+        terms.append(_IN_DAY)
+        params += _day_range(query.day)
 
     if query.years:
         terms.append(f"substr(p.sort_key, 1, 4) IN ({_placeholders(len(query.years))})")
@@ -578,18 +483,11 @@ def where(query: Query) -> tuple[list[str], list]:
 # the paging silently.
 KEY = 5
 
-# Which stack each tile in the view is in, at the setting the query names, generated
-# from `STACK_SETTING` so the five placeholders are in the same order `Query.setting`
-# hands them over in -- the SQL's order and the parameters' order are then one thing
-# and there is no way to bind a strictness to a linkage. A LEFT JOIN because a tile
-# the filesystem dated carries no row -- a copy date is not when the photograph was
-# taken, so it can be nobody's neighbour -- and such a tile is a stack of one named
-# by itself. Its own sha256 cannot collide with a stack's name: a stack is named by
-# a member's sha256, and this tile is in no stack at all.
-_MEMBERSHIP = "LEFT JOIN stack_member AS sm ON sm.sha256 = f.sha256 AND " + " AND ".join(
-    f"sm.{column} = ?" for column in STACK_SETTING
-)
-_STACK = "coalesce(sm.stack, f.sha256)"
+# Which stack a tile is in: the owner's correction, else the computed one, else alone.
+_STACK = "coalesce(sx.stack, st.stack, f.sha256)"
+_STACKED = """LEFT JOIN stack AS st ON st.level = ? AND st.sha256 = f.sha256
+LEFT JOIN state.stack_fix AS sx ON sx.sha256 = f.sha256
+LEFT JOIN state.stack_cover AS sc ON sc.sha256 = f.sha256"""
 
 
 def page_sql(query: Query, cursor) -> tuple[str, list]:
@@ -629,90 +527,20 @@ def count_sql(query: Query) -> tuple[str, list]:
 
 
 def assignment_sql(query: Query) -> tuple[str, list]:
-    """Every tile in the view as `(id, sort key, stack)`, in the page's own order.
-
-    One read of the stored assignment, not a grouping of it: the walk that decided
-    membership ran offline in `photolib.membership`, so this is a join and the only
-    work left is putting the rows in the reader's order. Every sort needs it and
-    every sort gets the same stacks -- a stack's members can sit anywhere in an
-    ordering, so a page is a slice of this rather than a keyset read, which is what
-    returns a stack whole on one page whatever the sort.
-
-    Memoise it per view: it visits every tile the view holds, and it is the same
-    answer for every page of one view.
-
-    The setting binds before the filter's own values, because the join is written
-    before the WHERE.
-    """
+    """Every tile in the view as `(id, sort key, stack, chosen cover, cover score)`, in
+    the page's own order. Memoise it per view: it visits every tile the view holds."""
     terms, params = where(query)
     sort = query.ordering
     direction = _direction(sort)
     return (
-        f"SELECT p.id, {sort.key}, {_STACK}\n"
+        f"SELECT p.id, {sort.key}, {_STACK}, sc.sha256 IS NOT NULL, coalesce(st.score, -1e9)\n"
         "FROM photo AS p\n"
         "JOIN file AS f ON f.sha256 = p.rep_sha256\n"
-        f"{_MEMBERSHIP}\n"
+        f"{_STACKED}\n"
         f"WHERE {' AND '.join(f'({term})' for term in terms)}\n"
         f"ORDER BY {sort.key} {direction}, p.id {direction}",
-        [*query.setting.values(), *params],
+        [query.level, *params],
     )
-
-
-# --------------------------------------------------------------------------
-# the cover
-
-
-def mean_luminance(histogram: str | None) -> float | None:
-    """How bright a frame is, from the 16-bin histogram Phase 2b stored.
-
-    The bins are equal cuts of the 0-1 luma and each holds the fraction of the
-    frame that fell in it, so the mean is the centre of mass over the bin
-    midpoints. None where the quality pass never ran or failed -- a failure is
-    persisted as `{"error": ...}`, so `json_extract` returns NULL for both, and
-    a frame with no exposure reading cannot be ranked by one.
-    """
-    if histogram is None:
-        return None
-    bins = json.loads(histogram)
-    return sum(share * (index + 0.5) / len(bins) for index, share in enumerate(bins))
-
-
-def cover(members: list[tuple[int, float | None, float | None]]) -> int:
-    """Which member a closed stack is drawn as, from `(id, luminance, sharpness)`.
-
-    The sharpest frame of the middle-exposure third. Rank the members by mean
-    luminance, take the middle third rounded up to at least one, and take the
-    sharpest of those. The library is mostly three-frame bracketing, and the
-    middle exposure is the one that was aimed -- so the frame worth looking at
-    is the best-focused frame of the metered exposure, not the brightest and not
-    whichever one the ordering happened to reach first.
-
-    The band widens to every member sharing its edge exposures, which is what
-    makes a constant-exposure burst degrade to plain sharpest: frames that all
-    read the same brightness are one band, and the rule reduces to
-    `max(sharpness)` over the whole stack. A stack of two and a stack of one
-    fall out of the same arithmetic and need no case of their own.
-
-    A member missing either reading cannot be ranked and so cannot win. When no
-    member has both, the stack is drawn as the first member in the page's own
-    order -- which is what `members` is in, and which is also how a tie in
-    sharpness is settled.
-    """
-    ranked = sorted(
-        (member for member in members if member[1] is not None and member[2] is not None),
-        key=lambda member: member[1],
-    )
-    if not ranked:
-        return members[0][0]
-    width = -(-len(ranked) // 3)  # the middle third, rounded up
-    start = (len(ranked) - width) // 2
-    band = ranked[start:start + width]
-    low, high = band[0][1], band[-1][1]
-    order = {member[0]: index for index, member in enumerate(members)}
-    return max(
-        (member for member in ranked if low <= member[1] <= high),
-        key=lambda member: (member[2], -order[member[0]]),
-    )[0]
 
 
 # --------------------------------------------------------------------------
@@ -946,15 +774,9 @@ def facets(conn) -> dict:
         # Kept as its own key because `main`'s banner and the page total both want
         # it by kind and neither wants to walk the dimension list to find it.
         "kinds": {kind: count for kind, count in tally["kind"].items() if kind is not None},
-        # The groupings the reader may ask for, which is the ones somebody ran the
-        # pass at -- see `settings`. Labelled here rather than in the client for the
-        # reason the dimensions are: the header names no vocabulary of its own.
         "stacking": {
-            "default": {"strictness": DEFAULT_STRICTNESS, "linkage": DEFAULT_LINKAGE},
-            "settings": [
-                {**entry, "label": LINKAGE_LABELS[str(entry["linkage"])]}
-                for entry in settings(conn)
-            ],
+            "default": DEFAULT_LEVEL,
+            "levels": [{"value": value, "label": label} for value, label in LEVELS.items()],
         },
     }
 

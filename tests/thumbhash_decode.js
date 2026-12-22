@@ -1,10 +1,6 @@
-// Runs the ThumbHash decoder the client actually ships, so the encoder in
-// archive/pipeline/features.py is checked against the code the browser will execute
-// rather than against a second implementation written to agree with it.
-//
-// `th` is NULL in every catalog row until step 9, which means that function has
-// never run against a real hash. The browser half of it is a canvas, so the
-// stubs below supply just enough of one to capture the ImageData.
+// Runs the client's own ThumbHash decoder against a hash from
+// photolib/pipeline/features.py. The stubs below are just enough canvas to capture the
+// ImageData.
 //
 //   node tests/thumbhash_decode.js ui/src/lib/thumbhash.js <base64 hash>
 //
