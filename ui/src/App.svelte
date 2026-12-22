@@ -548,7 +548,9 @@
     const view = sheetKey;
     // No `kind` unless the reader picked one: the server's default is still
     // photography, which is `image` and `raw_image` both and no video.
-    const body = await api.photos({ limit: 500, ...gridQuery, ...(cursor || {}) });
+    // A small first page is on screen sooner, and the rest are read in fewer goes.
+    const limit = cursor ? 1000 : 200;
+    const body = await api.photos({ limit, ...gridQuery, ...(cursor || {}) });
     // A pick survives a filter; what it holds does not, because a filter removes
     // frames from a stack. So every page of the view re-reads the picks it
     // carries, which is what keeps the count and the report describing the view
