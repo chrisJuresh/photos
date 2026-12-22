@@ -423,7 +423,7 @@ def page(
     `GridServer.total`.
 
     With stacking on, `total` still counts photographs and `stacks` counts the rows they
-    collapse to. Each photo gains `n`, its stack's size; `k`, the stack's name, which is
+    collapse to, of which `stacked` hold more than one. Each photo gains `n`, its stack's size; `k`, the stack's name, which is
     the handle that survives a change of view; and, when `n` > 1, `m`, every frame in it.
     """
     if not query.stack:
@@ -441,6 +441,7 @@ def page(
     if query.stack:
         envelope["stack"] = True
         envelope["stacks"] = len(assignment)
+        envelope["stacked"] = sum(len(stack.members) > 1 for stack in assignment)
         envelope["level"] = query.level
     return envelope
 

@@ -100,9 +100,9 @@ def test_the_reducer_does_not_touch_what_it_was_given():
 
 
 @needs_node
-def test_the_tally_is_stacks_and_the_photographs_in_them():
+def test_the_tally_counts_the_photographs_and_only_real_stacks():
     selected = [stack(1, [1, 2, 3]), stack(9, [9]), stack(20, [20, 21])]
-    assert call(SELECT, "tally", selected) == {"stacks": 3, "photos": 6}
+    assert call(SELECT, "tally", selected) == {"stacks": 2, "photos": 6}
     assert call(SELECT, "tally", []) == {"stacks": 0, "photos": 0}
 
 

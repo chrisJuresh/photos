@@ -63,7 +63,7 @@
   let loadingRows = $state(false);
   // `total` is the rows the answer holds — covers while stacking is on — and
   // `tiles` the ones behind them, null when a row is already a tile.
-  let sheet = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null });
+  let sheet = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null, stacked: null });
   let failed = $state(null);
   // Bumped by every write that changes the rule set, which is the tree's signal
   // to re-cost every node it has open. A counter rather than a reload call so the
@@ -97,7 +97,7 @@
   // is hidden rather than emptied: going back is showing it again, where it was.
   let day = $state(null);
   let daySheet = $state(null);
-  let dayState = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null });
+  let dayState = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null, stacked: null });
   // The sheet on screen, and what it holds.
   const front = $derived(day ? daySheet : sheetView);
   const shown = $derived(day ? dayState : sheet);
@@ -888,6 +888,7 @@
     {stacking}
     total={shown.total}
     tiles={shown.tiles}
+    stacked={shown.stacked}
     loading={shown.loading}
     {day}
     onday={stepDay}
@@ -898,7 +899,10 @@
     onsort={(next) => (sort = next)}
     onstack={(next) => (stacking = remember(next))}
     onclear={() => (filters = {})}
-    onselecting={(next) => (selecting = next)}
+    onselecting={(next) => {
+      selecting = next;
+      if (!next) deselectAll();
+    }}
     onshare={share}
     onstackthese={stacking.on && selected.length > 1 ? stackSelected : null}
     {fixing}

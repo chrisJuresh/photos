@@ -46,7 +46,8 @@ def test_the_last_tile_absorbs_the_rounding(avail: int):
     somewhere near the right edge rather than on it. The last tile takes the
     remainder, which is what keeps the edge straight at every window width."""
     items = [{"w": 3, "h": 2}, {"w": 4, "h": 5}, {"w": 16, "h": 9}, {"w": 1, "h": 1}]
-    result = boxes(items, 137, avail)
+    shapes = sum(item["w"] / item["h"] for item in items)
+    result = boxes(items, round((avail - GAP * 3) / shapes), avail)
     assert result[0]["x"] == 0
     assert result[-1]["x"] + result[-1]["w"] == avail
     for before, after in zip(result, result[1:]):
@@ -54,24 +55,19 @@ def test_the_last_tile_absorbs_the_rounding(avail: int):
 
 
 @needs_node
-def test_the_ragged_last_row_still_reaches_the_right_edge():
-    """The trailing row is packed at whatever height its tiles want, clamped to
-    MAX_H so two leftover photos do not become a billboard. The clamp leaves the
-    row short of the canvas, and the flush-right rule hands that shortfall to the
-    last tile — so the final row of a query ends flush, with its last tile wider
-    than its aspect ratio asks for. That is what the grid has always drawn."""
-    result = boxes(square(2), 340, 1200)
+def test_photographs_left_over_on_the_last_row_are_not_stretched_across_it():
+    """The flush-right rule is for rounding. Handing the last tile the rest of a
+    row the photographs ran out on would crop it to a letterbox."""
+    result = boxes(square(2), 220, 1200)
     assert result == [
-        {"index": 0, "x": 0, "w": 340, "dy": 0},
-        {"index": 1, "x": 344, "w": 856, "dy": 0},
+        {"index": 0, "x": 0, "w": 220, "dy": 0},
+        {"index": 1, "x": 224, "w": 220, "dy": 0},
     ]
 
 
 @needs_node
-def test_a_single_tile_row_fills_the_width():
-    """One tile is also the last tile, so it takes the whole row regardless of
-    its aspect ratio — the case a portrait photo at the end of a query hits."""
-    assert boxes([{"w": 2, "h": 3}], 340, 1440) == [{"index": 0, "x": 0, "w": 1440, "dy": 0}]
+def test_a_single_portrait_left_over_keeps_its_shape():
+    assert boxes([{"w": 2, "h": 3}], 220, 1440) == [{"index": 0, "x": 0, "w": 147, "dy": 0}]
 
 
 @needs_node

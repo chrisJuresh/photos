@@ -23,6 +23,8 @@
     // `tiles` is null when a row is already a photograph.
     total = null,
     tiles = null,
+    // How many of the rows are stacks and not one photograph.
+    stacked = null,
     loading = false,
     // The day on screen, `{day, previous, next}`, or null for the grid.
     day = null,
@@ -146,7 +148,7 @@
     {:else if name === "filters"}
       Filters{#if active}<span class="badge">{active}</span>{/if}
     {:else}
-      Stacks{#if stacking.on && total !== null}<span class="badge">{count(total)}</span>{/if}
+      Stacks{#if stacking.on && stacked}<span class="badge">{count(stacked)}</span>{/if}
     {/if}
     <svg class="caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
   </button>
@@ -280,10 +282,10 @@
 </div>
 
 <!-- What can be done with the selection, where an open photograph keeps its actions. -->
-{#if selectedTally.stacks && !day}
+{#if selectedTally.photos && !day}
   <div class="glass lifts selected" use:refract>
     <span class="nums">
-      {#if selectedTally.stacks !== selectedTally.photos}
+      {#if selectedTally.stacks}
         <strong>{count(selectedTally.stacks)}</strong>
         <span class="muted">{selectedTally.stacks === 1 ? "stack" : "stacks"}</span>
         <span class="muted dot">·</span>

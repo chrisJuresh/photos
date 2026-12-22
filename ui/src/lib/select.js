@@ -125,10 +125,11 @@ export function sweep(selected, stacks, adding) {
   return [...selected, ...stacks.filter((stack) => !held.has(stack.key))];
 }
 
-/** How many stacks are selected, and how many photographs they hold. */
+/** How many photographs are selected, and how many of the tiles they came from are
+ * stacks: a photograph on its own is not one. */
 export function tally(selected) {
   return {
-    stacks: selected.length,
+    stacks: selected.filter((entry) => entry.ids.length > 1).length,
     photos: selected.reduce((sum, entry) => sum + entry.ids.length, 0),
   };
 }

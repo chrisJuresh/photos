@@ -9,7 +9,7 @@
 
 export const GAP = 4;
 export const TARGET_H = 220; // rows close once they fall to this height
-export const MAX_H = 340; // ...but the final ragged row must not become a billboard
+export const MAX_H = 340; // ...and the final one is not stretched past this to fill the width
 
 // How a stack is drawn: its other photographs stand behind the cover like a deck of
 // cards, square on, each showing a strip of itself above the one in front. `steps` is
@@ -65,7 +65,8 @@ export function packRows(source, from, avail, atEnd, emit, look) {
       if (height <= TARGET_H) break;
     }
     if (height > TARGET_H && !atEnd) break; // incomplete: hold it back
-    emit(start, end, Math.round(Math.min(height, MAX_H)));
+    // Too few left to fill a row: they stand at the usual height and end where they end.
+    emit(start, end, Math.round(height > MAX_H ? TARGET_H : height));
     start = end;
   }
   return start;
@@ -91,10 +92,11 @@ export function rowBoxes(row, items, avail, look) {
   let x = 0;
   for (let i = row.from; i < row.to; i++) {
     // The last tile takes the remainder, so a row is exactly `avail` wide and
-    // rounding never accumulates into a ragged right edge.
-    const last = i === row.to - 1;
+    // rounding never accumulates into a ragged right edge. Where that is far more than
+    // rounding, the photographs ran out, and stretching one over it would crop it.
     const dy = strip(look, items[i]);
-    const w = last ? avail - x : Math.round(aspect(items[i]) * (row.height - dy));
+    const own = Math.round(aspect(items[i]) * (row.height - dy));
+    const w = i === row.to - 1 && x + own > avail * 0.8 ? avail - x : own;
     boxes.push({ index: i, x, w, dy });
     x += w + GAP;
   }
