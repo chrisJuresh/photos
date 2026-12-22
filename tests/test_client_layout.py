@@ -33,9 +33,9 @@ def test_a_full_row_is_flush_to_both_edges():
     at the left edge and ends at the right one, with one gap between each pair."""
     result = boxes(square(3), 220, 220 * 3 + GAP * 2)
     assert result == [
-        {"index": 0, "x": 0, "w": 220},
-        {"index": 1, "x": 224, "w": 220},
-        {"index": 2, "x": 448, "w": 220},
+        {"index": 0, "x": 0, "w": 220, "dy": 0},
+        {"index": 1, "x": 224, "w": 220, "dy": 0},
+        {"index": 2, "x": 448, "w": 220, "dy": 0},
     ]
 
 
@@ -62,8 +62,8 @@ def test_the_ragged_last_row_still_reaches_the_right_edge():
     than its aspect ratio asks for. That is what the grid has always drawn."""
     result = boxes(square(2), 340, 1200)
     assert result == [
-        {"index": 0, "x": 0, "w": 340},
-        {"index": 1, "x": 344, "w": 856},
+        {"index": 0, "x": 0, "w": 340, "dy": 0},
+        {"index": 1, "x": 344, "w": 856, "dy": 0},
     ]
 
 
@@ -71,7 +71,7 @@ def test_the_ragged_last_row_still_reaches_the_right_edge():
 def test_a_single_tile_row_fills_the_width():
     """One tile is also the last tile, so it takes the whole row regardless of
     its aspect ratio — the case a portrait photo at the end of a query hits."""
-    assert boxes([{"w": 2, "h": 3}], 340, 1440) == [{"index": 0, "x": 0, "w": 1440}]
+    assert boxes([{"w": 2, "h": 3}], 340, 1440) == [{"index": 0, "x": 0, "w": 1440, "dy": 0}]
 
 
 @needs_node

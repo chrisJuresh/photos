@@ -28,14 +28,13 @@
 
 import {
   DECKS,
+  GAP,
   TARGET_H,
   packRows,
   cards,
   peeks,
   rowBoxes,
-  spacing,
   tilesIn,
-  tucked,
   visibleRows,
 } from "./layout.js";
 
@@ -105,8 +104,7 @@ export function createSheet(canvas, sentinel, options) {
 
   let packed = 0; // items consumed into rows
   let look = options.look ?? "plain";
-  let spaced = spacing(look);
-  let nextTop = spaced.lead; // y of the next row to commit
+  let nextTop = 0; // y of the next row to commit
   let cursor = null; // the envelope's `next`, passed straight back
   let total = null; // rows the whole query has, or null while unknown
   // The tiles those rows stand for, or null when a row is already a tile —
@@ -137,8 +135,8 @@ export function createSheet(canvas, sentinel, options) {
     if (width <= 0) return;
     packed = packRows(items, packed, width, atEnd, (from, to, height) => {
       rows.push({ top: nextTop, height, from, to });
-      nextTop += height + spaced.row;
-    }, spaced.gap, (item) => tucked(look, item));
+      nextTop += height + GAP;
+    }, look);
     stretch();
   }
 
@@ -158,8 +156,8 @@ export function createSheet(canvas, sentinel, options) {
     if (total === null || exhausted || width <= 0 || packed >= total) return 0;
     const perRow = rows.length ? packed / rows.length : Math.max(1, width / TARGET_H);
     const rowHeight = rows.length
-      ? (nextTop - spaced.lead) / rows.length
-      : TARGET_H + spaced.row;
+      ? nextTop / rows.length
+      : TARGET_H + GAP;
     const wanted = Math.round(((total - packed) / perRow) * rowHeight);
     return Math.max(0, Math.min(wanted, MAX_CANVAS_PX - nextTop));
   }
@@ -354,7 +352,7 @@ export function createSheet(canvas, sentinel, options) {
   }
 
   function placeRow(row, urgent) {
-    for (const box of rowBoxes(row, items, width, spaced.gap, (item) => tucked(look, item))) {
+    for (const box of rowBoxes(row, items, width, look)) {
       mount(box.index, box.x, row.top + box.dy, box.w, row.height - box.dy, urgent);
     }
   }
@@ -480,7 +478,7 @@ export function createSheet(canvas, sentinel, options) {
     rows.length = 0;
     pending.length = 0;
     packed = 0;
-    nextTop = spaced.lead;
+    nextTop = 0;
     let anchor = seen[0];
     if (relist) {
       relist();
@@ -601,7 +599,7 @@ export function createSheet(canvas, sentinel, options) {
       bottom: Math.max(drag.ay, y),
     };
     drawBand(rect);
-    options.sweepMove(tilesIn(rows, items, width, rect).map((index) => items[index]));
+    options.sweepMove(tilesIn(rows, items, width, rect, look).map((index) => items[index]));
   }
 
   function onPointerDown(event) {
@@ -615,7 +613,7 @@ export function createSheet(canvas, sentinel, options) {
     // press on empty canvas below the rows is one answer rather than a missing
     // element handled somewhere else.
     const spot = { left: x, top: y, right: x, bottom: y };
-    const under = tilesIn(rows, items, width, spot);
+    const under = tilesIn(rows, items, width, spot, look);
     drag = {
       ax: x,
       ay: y,
@@ -720,7 +718,7 @@ export function createSheet(canvas, sentinel, options) {
       rows.length = 0;
       pending.length = 0;
       packed = 0;
-      nextTop = spaced.lead;
+      nextTop = 0;
       cursor = null;
       // A new predicate is a new answer and therefore a new size. Keeping the
       // old one would reserve the previous screen's height for this one.
@@ -753,7 +751,6 @@ export function createSheet(canvas, sentinel, options) {
     setLook(next) {
       if (next === look) return;
       look = next;
-      spaced = spacing(next);
       width = canvas.clientWidth;
       repack();
     },
