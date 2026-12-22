@@ -800,6 +800,11 @@ code,
   transform: var(--rest);
 }
 
+/* Shown while the sheet was moving: in its place at once. Pointing at it still opens it. */
+.tile:not(:hover) .print.prompt {
+  transition: none;
+}
+
 /* Depth: the further back the card, the less light reaches it. `--deep` is 1 for the
    card behind the cover, 2 for the next. */
 .print::after {
