@@ -9,6 +9,24 @@
 // stays last in the file and stays free of any ESM syntax after its own `export`
 // keyword.
 
+/** A hash's average colour, each channel 0 to 1, or null for a malformed one.
+ * @param {string} base64 */
+export function averageColour(base64) {
+  try {
+    const bytes = atob(base64);
+    const head = bytes.charCodeAt(0) | (bytes.charCodeAt(1) << 8) | (bytes.charCodeAt(2) << 16);
+    if (bytes.length < 3) return null;
+    const l = (head & 63) / 63;
+    const p = ((head >> 6) & 63) / 31.5 - 1;
+    const q = ((head >> 12) & 63) / 31.5 - 1;
+    const b = l - (2 / 3) * p;
+    const r = (3 * l - b + q) / 2;
+    return [r, r - q, b].map((v) => Math.min(1, Math.max(0, v)));
+  } catch {
+    return null;
+  }
+}
+
 export function thumbHashToDataURL(base64) {
   try {
     const hash = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));

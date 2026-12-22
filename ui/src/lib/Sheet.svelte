@@ -5,7 +5,7 @@
   // signal to start over on a new predicate.
   import { onMount, untrack } from "svelte";
   import { createSheet } from "./sheet.js";
-  import { thumbHashToDataURL } from "./thumbhash.js";
+  import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
   import { nameOf } from "./select.js";
 
@@ -135,6 +135,7 @@
     instance = createSheet(canvas, sentinel, {
       fetchPage: (cursor) => fetchPage(cursor),
       thumbHash: thumbHashToDataURL,
+      average: averageColour,
       readAhead: !triage,
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,

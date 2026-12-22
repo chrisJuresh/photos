@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from import_media import as_exif, config_in, decode_here, detector, encoder, jpeg, picture, write
 
-from photolib import db, migrate, stacks
-from photolib.config import import_root, substrate_path, thumb_path
+from photolib import db, migrate, pack, stacks
+from photolib.config import import_root, pack_root, substrate_path, thumb_path
 from photolib.pipeline import derive, group, importer
 from photolib.pipeline.store import object_path, sha256_of
 
@@ -431,5 +431,21 @@ def test_an_import_stands_when_the_day_folders_cannot_be_made(library, card, mon
         raise importer.days.DaysRefused("not on the same volume")
 
     monkeypatch.setattr(importer.days, "run", refuse)
+    summary = library.bring_in(library.card)
+    assert summary["photos"] and card["P1.JPG"] in library.published()
+
+
+def test_what_was_added_is_packed_for_the_grid(library, card):
+    library.bring_in(library.card)
+    reader = pack.Reader(pack_root(library.config.thumb_root))
+    assert None not in reader.read([card["P1.JPG"], card["P4.JPG"]])
+
+
+@pytest.mark.parametrize("why", [pack.PackRefused("full"), OSError("gone")])
+def test_an_import_stands_when_the_textures_cannot_be_packed(library, card, monkeypatch, why):
+    def refuse(*_):
+        raise why
+
+    monkeypatch.setattr(importer.pack, "run", refuse)
     summary = library.bring_in(library.card)
     assert summary["photos"] and card["P1.JPG"] in library.published()

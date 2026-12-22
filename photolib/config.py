@@ -81,6 +81,11 @@ def thumb_path(thumb_root: Path, sha256: str) -> Path:
     return thumb_root / sha256[:2] / f"{sha256}.webp"
 
 
+def pack_root(thumb_root: Path) -> Path:
+    """The thumbnails again as GPU textures, beside them. See `photolib.pack`."""
+    return thumb_root.parent / "pack"
+
+
 def substrate_path(substrate_root: Path, sha256: str) -> Path:
     r"""`<substrate_root>\<aa>\<sha256>.webp`: the 1536px tier a stack's overlay draws."""
     return substrate_root / sha256[:2] / f"{sha256}.webp"

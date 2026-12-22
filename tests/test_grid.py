@@ -18,10 +18,11 @@ from pathlib import Path
 import pytest
 import synthetic
 
-from photolib import browse, db, migrate
+from photolib import browse, db, migrate, pack
 from photolib import grid as grid_module
 from photolib import rebuild as rebuild_module
 from photolib.browse import SORTS, BadFilter, assignment_sql, page_sql, parse_cursor
+from photolib.config import pack_root
 from photolib.grid import (
     DEFAULT_KINDS,
     MAX_LIMIT,
@@ -1407,6 +1408,68 @@ def test_substrates_never_open_the_database(grid, monkeypatch):
     assert status == 200
 
 
+# -- textures ------------------------------------------------------------
+
+
+@pytest.fixture
+def packed(grid):
+    """The first two photographs packed, each texture one repeated byte."""
+    root = pack_root(grid.roots.thumb_root)
+    root.mkdir()
+    pack.append(root, [
+        (bytes.fromhex(row[1]), bytes([at + 1]) * pack.SLOT) for at, row in enumerate(grid.rows[:2])
+    ])
+    return grid
+
+
+def test_textures_come_in_the_order_asked_with_a_flag_each(packed, monkeypatch):
+    monkeypatch.setattr(
+        GridServer, "connection", lambda self: pytest.fail("a texture opened the catalog")
+    )
+    first, second, absent = (row[1] for row in packed.rows[:3])
+    status, headers, body = http_request(packed.port, "GET", f"/g?s={second}.{absent}.{first}")
+    assert status == 200
+    assert headers["Content-Type"] == "application/octet-stream"
+    assert headers["Cache-Control"] == "no-store"
+    assert body == b"\1\0\1" + b"\2" * 32768 + b"\1" * 32768
+
+
+def test_textures_are_absent_before_there_is_a_pack(grid):
+    shas = [row[1] for row in grid.rows[:2]]
+    status, _, body = http_request(grid.port, "GET", "/g?s=" + ".".join(shas))
+    assert (status, body) == (200, b"\0\0")
+
+
+def test_up_to_64_textures_may_be_asked_for(packed):
+    sha = packed.rows[0][1]
+    status, _, body = http_request(packed.port, "GET", "/g?s=" + ".".join([sha] * 64))
+    assert status == 200
+    assert len(body) == 64 + 64 * 32768
+    assert http_request(packed.port, "GET", "/g?s=" + ".".join([sha] * 65))[0] == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "?",
+        "?s=",
+        "?s=" + "a" * 63,
+        "?s=" + "a" * 65,
+        "?s=" + "A" * 64,
+        "?s=" + "z" * 64,
+        "?s=" + "a" * 64 + ".",
+        "?s=" + "a" * 64 + ".." + "a" * 64,
+        "?s=" + "a" * 64 + "," + "a" * 64,
+        "?s=" + "a" * 64 + "&s=" + "a" * 64,
+        "?t=" + "a" * 64,
+    ],
+)
+def test_a_malformed_texture_request_is_refused(grid, query):
+    status, _, body = http_request(grid.port, "GET", f"/g{query}")
+    assert (status, json.loads(body)) == (400, {"error": "s"})
+
+
 # -- static and headers --------------------------------------------------
 
 
@@ -1482,7 +1545,7 @@ def test_the_host_allowlist_accepts_loopback(grid):
         assert status == 200, host
 
 
-@pytest.mark.parametrize("path", ["/", "/bundle.js", "/api/photos", "/t/x.webp", "/d/x.webp"])
+@pytest.mark.parametrize("path", ["/", "/bundle.js", "/api/photos", "/t/x.webp", "/d/x.webp", "/g"])
 def test_a_foreign_host_header_is_refused(grid, path):
     """F48: a name an attacker controls that resolves to 127.0.0.1 is same-origin
     to the browser, so CSP does not help and only a Host allowlist does."""
@@ -1892,7 +1955,7 @@ def test_the_rebuild_status_is_readable_before_anything_has_run(grid):
     status = get_json(grid.port, "/api/triage/rebuild")
 
     assert status["state"] == "idle"
-    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks"]
+    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks", "pack"]
 
 
 def test_a_server_on_temporary_databases_may_not_rebuild(grid):
@@ -1967,6 +2030,7 @@ def test_the_rebuild_reports_each_steps_output(make_grid):
         ["ran photolib.pipeline.backup_state"],
         ["ran photolib.pipeline.group"],
         ["ran photolib.stacks"],
+        ["ran photolib.pack"],
     ]
 
 

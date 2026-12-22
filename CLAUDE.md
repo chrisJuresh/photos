@@ -40,6 +40,7 @@ python -m photolib.grid --open          # the website, http://127.0.0.1:8770
 python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
 python -m photolib.stacks               # describe new photographs and regroup the stacks
+python -m photolib.pack --dry-run       # thumbnails as GPU textures; the website keeps them up to date
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.restore_state --list # roll triage back to a snapshot

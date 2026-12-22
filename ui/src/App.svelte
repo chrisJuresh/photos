@@ -1038,26 +1038,29 @@
     {/if}
 
     {#if showSheet || mode === "grid"}
-      <Sheet
-        bind:this={sheetView}
-        key={sheetKey}
-        {fetchPage}
-        total={mode === "grid" ? null : (counts?.page_paths ?? null)}
-        triage={mode === "triage"}
-        {excludedDirs}
-        selecting={mode === "grid" && selecting}
-        {selectedKeys}
-        look={mode === "grid" ? look : "plain"}
-        active={!day}
-        onMenu={mode === "grid" ? openMenu : null}
-        onActivate={activate}
-        onOverride={override}
-        onExcludeFolder={excludeFolder}
-        onSweepStart={sweepStart}
-        onSweepMove={sweepMove}
-        onSweepEnd={sweepEnd}
-        onState={(state) => (sheet = { ...sheet, ...state })}
-      />
+      <!-- A sheet is made for one mode or the other and cannot change over. -->
+      {#key mode}
+        <Sheet
+          bind:this={sheetView}
+          key={sheetKey}
+          {fetchPage}
+          total={mode === "grid" ? null : (counts?.page_paths ?? null)}
+          triage={mode === "triage"}
+          {excludedDirs}
+          selecting={mode === "grid" && selecting}
+          {selectedKeys}
+          look={mode === "grid" ? look : "plain"}
+          active={!day}
+          onMenu={mode === "grid" ? openMenu : null}
+          onActivate={activate}
+          onOverride={override}
+          onExcludeFolder={excludeFolder}
+          onSweepStart={sweepStart}
+          onSweepMove={sweepMove}
+          onSweepEnd={sweepEnd}
+          onState={(state) => (sheet = { ...sheet, ...state })}
+        />
+      {/key}
     {/if}
 
     {#if mode === "grid" && shown.total === 0 && !shown.loading}
