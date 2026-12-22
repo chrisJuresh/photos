@@ -55,6 +55,8 @@
   let checked = $state(new Set());
   let anchor = $state(null);
   let counts = $state(null);
+  // The candidate `counts` was asked about, so a preview never shows another rule's figures.
+  let counted = $state(null);
   let files = $state(null);
   let filesAt = $state(null);
   let filesStale = $state(false);
@@ -242,9 +244,13 @@
   const recount = debounce(() => {
     busy = true;
     guard(async () => {
-      const at = candidate?.at === "end" || candidate?.at === undefined ? undefined : 0;
-      const { stale, value } = await runCounts(() => api.counts(candidate, at));
-      if (!stale) counts = value;
+      const asked = candidate;
+      const at = asked?.at === "end" || asked?.at === undefined ? undefined : 0;
+      const { stale, value } = await runCounts(() => api.counts(asked, at));
+      if (!stale) {
+        counts = value;
+        counted = asked;
+      }
     }).finally(() => {
       busy = false;
     });
@@ -920,31 +926,46 @@
     <aside class="side">
       <!-- The sidebar only exists in triage, so it needs one control: the way
            back. Going the other way is the header's Triage button. -->
-      <div class="modes">
-        <button onclick={() => (mode = "grid")}>← grid</button>
-      </div>
+      <button class="back" onclick={() => (mode = "grid")}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+        Photos
+      </button>
 
+      <h2>Sort out by</h2>
       <nav>
         {#each SCREENS as entry, i}
-          <button class="nav" class:on={i === index} onclick={() => (index = i)}>
+          <button
+            class="nav"
+            class:on={i === index}
+            aria-current={i === index ? "page" : undefined}
+            onclick={() => (index = i)}
+          >
             <span class="n">{entry.id}</span>{entry.title}
           </button>
         {/each}
       </nav>
 
+      {#if screen.picker}<h2>{screen.picker}</h2>{/if}
+
       {#if showTable}
-        <div class="tablehead">
+        {#if (screen.drill && root) || screen.relive}
+          <div class="tablehead">
             {#if screen.drill && root}
-            <button onclick={clearCandidate.bind(null, true)}>← all roots</button>
-            <span class="muted">inside {root}</span>
-          {:else if screen.relive}
-            <button onclick={() => loadRows(true)} title="Costs 1.9-3.2 s: the top 50 segments span 1,953,553 of the 2,894,845 rows in the segment index.">
-              {screen.relive}
-            </button>
-          {/if}
-        </div>
+              <button onclick={clearCandidate.bind(null, true)}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+                All folders
+              </button>
+              <span class="muted">in {root}</span>
+            {:else}
+              <button onclick={() => loadRows(true)} title="Takes a few seconds">{screen.relive}</button>
+              {#if rows[0]?.scope === "whole inventory"}
+                <span class="muted">These include files already excluded.</span>
+              {/if}
+            {/if}
+          </div>
+        {/if}
         {#if loadingRows}
-          <div class="muted pad">loading…</div>
+          <div class="muted pad">Loading…</div>
         {/if}
         <Table
           {rows}
@@ -985,32 +1006,32 @@
 
   <div class="main">
     {#if mode === "triage"}
-      <h1>{screen.id} · {screen.title}</h1>
+      <h1>{screen.title}</h1>
       <p class="blurb">{screen.blurb}</p>
-      {#if screen.note}<p class="blurb">{screen.note}</p>{/if}
+
+      <Counts {counts} {files} {filesAt} stale={filesStale} {busy} onfiles={recountFiles} />
 
       {#if screen.name === "dimensions"}
-        <Probe {screen} />
+        <Probe />
       {/if}
-
-      <Counts {counts} {files} {filesAt} stale={filesStale} {candidate} {busy} onfiles={recountFiles} />
 
       {#if checked.size}
         <div class="bulkbar">
           <strong>{count(checked.size)} ticked</strong>
-          <button onclick={excludeChecked} disabled={saving || !pending.length}>
-            {saving ? "saving…" : `Exclude ${count(pending.length)}`}
-          </button>
-          <button onclick={clearChecked} disabled={saving}>Clear</button>
-          <span class="muted">
+          <span>
             {#if !pending.length}
-              already excluded — nothing left to write
+              Already excluded.
             {:else}
-              one exclude rule each, at the end of the order{pending.length < checked.size
-                ? ` · ${count(checked.size - pending.length)} already excluded, skipped`
+              Saves {count(pending.length)} exclude {pending.length === 1 ? "rule" : "rules"}. Delete
+              a rule to undo it.{pending.length < checked.size
+                ? ` ${count(checked.size - pending.length)} already excluded.`
                 : ""}
             {/if}
           </span>
+          <button class="go" onclick={excludeChecked} disabled={saving || !pending.length}>
+            {saving ? "Saving…" : `Exclude ${count(pending.length)}`}
+          </button>
+          <button onclick={clearChecked} disabled={saving}>Clear ticks</button>
         </div>
       {/if}
 
@@ -1018,22 +1039,41 @@
         {candidate}
         {screen}
         {saving}
+        counts={counted === candidate ? counts : null}
+        {busy}
         onedit={edit}
         onconfirm={confirm}
         onclear={clearCandidate}
       />
 
       {#if showSheet}
-        <div class="sheetbar muted">
-          {count(sheet.count)}{sheet.total ? " of " + count(sheet.total) : ""} loaded{sheet.exhausted
-            ? " · all of them"
-            : ""}{sheet.loading ? " · loading…" : ""}
-          <span class="hint">click a tile to reveal it · click the corner chip to override</span>
+        <div class="sheetbar">
+          <span>
+            {#if sheet.exhausted && !sheet.count}
+              No kept files match.
+            {:else}
+              {count(sheet.total ?? sheet.count)} files{sheet.loading ? " · loading…" : ""}
+            {/if}
+          </span>
+          <span class="hint">
+            Click a thumbnail to show it in its folder. Its top left button excludes the whole
+            folder, the top right one excludes or keeps just that file.
+          </span>
         </div>
-      {:else if screen.sheet === false}
-        <p class="muted">
-          No contact sheet here — you cannot look at a .d.ts. This screen is the table.
-        </p>
+      {:else}
+        <div class="empty">
+          {#if screen.sheet === false}
+            <h2>Nothing to look at here</h2>
+            <p>The list on the left shows what each exclude rule takes out.</p>
+          {:else}
+            <h2>{screen.prompt} on the left</h2>
+            <p>
+              Its files appear here{screen.rule === false
+                ? "."
+                : ", with what excluding them would do. Nothing is saved until you say so."}
+            </p>
+          {/if}
+        </div>
       {/if}
     {/if}
 
@@ -1138,22 +1178,38 @@
     border-radius: var(--r-pill);
   }
 
-  .modes {
-    display: flex;
+  svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .back,
+  .tablehead button,
+  .bulkbar button {
+    border-radius: var(--r-pill);
+  }
+
+  .back {
     gap: var(--s-1);
-    margin-bottom: var(--s-4);
+    padding-left: var(--s-2);
   }
 
   nav {
     display: flex;
     flex-direction: column;
     gap: 1px;
-    margin-bottom: var(--s-4);
   }
 
   .nav {
     justify-content: flex-start;
-    gap: 0;
+    gap: var(--s-3);
+    min-height: 28px;
     text-align: left;
     font-weight: 400;
     padding: 0 var(--s-2);
@@ -1162,17 +1218,20 @@
   }
 
   .nav .n {
-    display: inline-block;
-    width: 1.8em;
-    color: var(--dim);
+    width: 1em;
+    text-align: right;
+    color: var(--text-2);
     font-variant-numeric: tabular-nums;
   }
 
-  button.on,
-  button.on:hover {
+  .nav:hover:not(.on) {
+    background: var(--raised);
+  }
+
+  .nav.on,
+  .nav.on:hover {
     background: var(--picked);
     border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-    color: var(--text);
   }
 
   .tablehead {
@@ -1183,34 +1242,58 @@
     flex-wrap: wrap;
   }
 
-  /* Sits with the rule bar rather than by the table, because this is the same
-     kind of thing the rule bar's Confirm is: the write, apart from the browsing.
-     The table scrolls in its own fixed sidebar, so ticking boxes does not move
-     this. */
+  /* The other write beside the rule bar, so it sits with it and not by the ticks. */
   .bulkbar {
     display: flex;
-    gap: var(--s-2);
+    gap: var(--s-3);
     align-items: center;
     flex-wrap: wrap;
+    max-width: 880px;
     padding: var(--s-2) var(--s-3);
-    margin-bottom: var(--s-2);
-    font-size: var(--fs-200);
+    margin-bottom: var(--s-3);
     border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
-    border-radius: var(--r-2);
+    border-radius: var(--r-3);
     background: var(--picked);
+  }
+
+  .bulkbar span {
+    flex: 1;
+  }
+
+  .bulkbar .go:not(:disabled) {
+    color: var(--accent-ink);
+    background: var(--accent);
+    border-color: transparent;
   }
 
   .sheetbar {
     display: flex;
-    gap: var(--s-3);
+    gap: var(--s-4);
     align-items: baseline;
-    padding: var(--s-1) 0 var(--s-2);
-    font-size: var(--fs-100);
+    justify-content: space-between;
     flex-wrap: wrap;
+    padding: var(--s-1) 0 var(--s-2);
+    font-size: var(--fs-200);
   }
 
   .hint {
-    color: var(--faint);
+    color: var(--text-2);
+  }
+
+  .empty {
+    padding: 16vh var(--s-4) 0;
+    text-align: center;
+  }
+
+  .empty h2 {
+    margin: 0 0 var(--s-2);
+    font-size: var(--fs-400);
+    font-weight: 600;
+  }
+
+  .empty p {
+    margin: 0;
+    color: var(--text-2);
   }
 
   .pad {
@@ -1218,6 +1301,6 @@
   }
 
   .muted {
-    color: var(--dim);
+    color: var(--text-2);
   }
 </style>
