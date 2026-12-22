@@ -127,7 +127,7 @@ export const SCREENS = [
   {
     id: 8,
     name: "directory_tree",
-    title: "Directory tree",
+    title: "Folder tree",
     blurb: "Folders that still hold kept files, biggest first. Excluding one takes its subfolders too.",
     // The tree is this screen's picker, so there is no aggregate table and the
     // contact sheet waits for a folder to be clicked rather than paging the

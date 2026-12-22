@@ -364,6 +364,7 @@
       picked = row.key;
       candidate = { ...screen.toRule(row, null), decision: "exclude", at: "end" };
       root = row.key;
+      recount();
       return;
     }
     picked = row.key;
