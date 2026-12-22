@@ -692,6 +692,15 @@ code,
   z-index: 10;
 }
 
+/* Every section of the sidebar opens the same way. */
+.side h2 {
+  margin: var(--s-4) 0 var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-300);
+  font-weight: 600;
+}
+
 .main {
   padding: var(--s-4) var(--s-5) var(--s-5);
 }
@@ -967,7 +976,8 @@ code,
   font-family: var(--mono);
   font-size: 10px;
   line-height: 1.35;
-  color: var(--text-2);
+  /* Its own ground is dark in both themes, so its ink is too. */
+  color: #e6e7ec;
   background: linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.82));
   word-break: break-all;
   max-height: 100%;
@@ -986,45 +996,85 @@ code,
 
 /* The two corner chips. One decides this file and the other decides the
    directory it is in, so they sit in opposite corners and cannot be reached by
-   the same mis-click. */
+   the same mis-click. Their faces are drawn here over sheet.js's short words. */
 .chip,
 .dirchip {
   position: absolute;
   top: 5px;
-  min-height: 0;
-  padding: 2px 7px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.4;
-  border-radius: var(--r-1);
-  color: var(--text-2);
+  min-width: var(--ctl-sm);
+  min-height: var(--ctl-sm);
+  padding: 0 5px;
+  font-size: 0;
+  border-radius: var(--r-pill);
+  color: #fff;
   background: rgba(0, 0, 0, 0.68);
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(6px);
+}
+
+.chip:hover:not(:disabled),
+.dirchip:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.88);
+  border-color: #fff;
 }
 
 .chip {
   right: 5px;
-  min-width: 22px;
 }
 
 .dirchip {
   left: 5px;
 }
 
-.chip[data-state="include"] {
+/* Unset: a minus in a ring for the file, the same on a folder for the directory. */
+.chip[data-state="none"]::before,
+.dirchip::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='M5 8h6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.dirchip::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 12.5v-9h4l1.5 2h7.5v7zM5.5 9h5'/%3E%3C/svg%3E");
+}
+
+.chip[data-state="include"]::before {
+  content: "Kept";
+  font: 600 var(--fs-100) / 1 var(--font);
+}
+
+.chip[data-state="exclude"]::before {
+  content: "Excluded";
+  font: 600 var(--fs-100) / 1 var(--font);
+}
+
+.chip[data-state="include"],
+.chip[data-state="include"]:hover {
   background: var(--keep);
   color: #fff;
   border-color: var(--keep);
 }
 
+/* Narrow enough to clear the folder chip on a tall tile. */
+.chip:not([data-state="none"]) {
+  padding: 0 4px;
+}
+
 /* Red means the saved rules already exclude that folder, which is also when it
    is disabled. */
 .chip[data-state="exclude"],
+.chip[data-state="exclude"]:hover,
 .dirchip[data-state="exclude"] {
   background: var(--drop);
   color: #fff;
   border-color: var(--drop);
+}
+
+.dirchip[data-state="exclude"]:disabled {
+  opacity: 1;
 }
 
 /* The grid's tickbox. Present on every tile ever created and shown only while
