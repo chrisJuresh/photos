@@ -119,6 +119,7 @@
   }
 
   .where {
+    display: inline-block; /* a path is not broken where there is room for it whole */
     color: var(--glass-text);
   }
 
