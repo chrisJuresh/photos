@@ -72,6 +72,12 @@ const PEEK_REST_MS = 110;
 
 const FLASH_MS = 2200;
 
+// The count's mark: a print with another behind it.
+const STACK_MARK =
+  '<svg viewBox="0 0 12 12" aria-hidden="true">' +
+  '<rect x="1" y="3.5" width="7.5" height="7.5" rx="1.5"/>' +
+  '<path d="M4 1h5.5A1.5 1.5 0 0 1 11 2.5V8"/></svg>';
+
 // Cards an element is made with: as many as the deepest deck draws.
 const MOST = Math.max(...Object.values(DECKS).map((deck) => deck.steps.length));
 
@@ -242,6 +248,7 @@ export function createSheet(canvas, sentinel, options) {
     }
     bits.tally = document.createElement("span");
     bits.tally.className = "tally-chip";
+    bits.tally.innerHTML = STACK_MARK + "<span></span>";
     bits.photo.appendChild(bits.tally);
   }
 
@@ -262,7 +269,10 @@ export function createSheet(canvas, sentinel, options) {
       card.style.setProperty("--rest", place(spec[i].rest));
       card.style.setProperty("--open", place(spec[i].open));
     });
-    if (bits.tally) bits.tally.textContent = frames.length ? String(item.n) : "";
+    if (bits.tally) {
+      bits.tally.hidden = !frames.length;
+      bits.tally.lastChild.textContent = String(item.n);
+    }
   }
 
   const place = ({ y, s }) => `translateY(${y.toFixed(2)}px) scale(${s.toFixed(4)})`;

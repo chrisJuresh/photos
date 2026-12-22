@@ -10,7 +10,7 @@
   import { refract } from "./glass.js";
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
-  import { current, set } from "./theme.js";
+  import ThemeButton from "./ThemeButton.svelte";
 
   let {
     facets = null,
@@ -44,8 +44,6 @@
   } = $props();
 
   let panel = $state(""); // "" | "sort" | "filters" | "stacks"
-  // Read off the document: main.js has already put the remembered theme on it.
-  let theme = $state(current());
   let row = $state(null);
   let room = $state(0);
   // The control the open panel hangs from, which gets the keyboard back on Escape.
@@ -155,25 +153,26 @@
 {/snippet}
 
 <div class="topbar" bind:this={row}>
-  <!-- An answer rather than a control, on ground of its own in the margin beside the bar.
+  <!-- An answer rather than a control, on ground of its own beside the bar.
        It counts photographs whether or not they are stacked. -->
   <div class="panes">
-    <div class="glass lifts tally" use:refract>
+    <div class="glass lifts tally" class:loading aria-busy={loading} use:refract>
       <strong>{photos === null ? "…" : count(photos)}</strong>
       <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
-      {#if loading}<span class="spin" aria-label="loading"></span>{/if}
     </div>
   </div>
 
   <!-- The panels hang off this and not off the bar: a backdrop-filter is a backdrop root,
        so a panel inside the bar would blur the bar instead of the photographs. -->
   <div class="stack" bind:clientWidth={room}>
-    <div class="glass lifts bar" role="toolbar" aria-label="Grid controls" tabindex="-1" use:refract>
+    <div class="glass lifts bar" class:chipped={chips.length > 0} role="toolbar" aria-label="Grid controls" tabindex="-1" use:refract>
       {#if day}
-        <button class="menu" onclick={() => onleaveday()}>
-          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
-          Back
-        </button>
+        <div class="end">
+          <button class="menu" onclick={() => onleaveday()}>
+            <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
+            Back
+          </button>
+        </div>
         <div class="day">
           <button
             class="menu round"
@@ -184,10 +183,7 @@
           >
             <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
           </button>
-          <h1>
-            <span class="long">{dayLabel(day.day)}</span>
-            <span class="short">{dayLabel(day.day, "short")}</span>
-          </h1>
+          <h1>{dayLabel(day.day)}</h1>
           <button
             class="menu round"
             aria-label="Next day"
@@ -198,7 +194,10 @@
             <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5l7 7-7 7" /></svg>
           </button>
         </div>
-        {@render opener("stacks", stacking.on)}
+        <div class="end last">
+          {@render opener("stacks", stacking.on)}
+          <ThemeButton />
+        </div>
       {:else}
         <div class="controls">
           {@render opener("sort")}
@@ -225,28 +224,18 @@
                   aria-label="Remove {chip.title}: {chip.label}"
                   onclick={() => drop(chip)}
                 >
-                  <span class="what">{chip.label}</span><span class="x">×</span>
+                  <span class="what">{chip.label}</span><svg class="x" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1 1 7" /></svg>
                 </button>
               {/each}
               <button class="link" onclick={() => onclear()}>Clear all</button>
             </div>
           {/if}
         </div>
-      {/if}
-
-      <!-- The glyph is the ground you are not on, because that is what pressing it gives. -->
-      <button
-        class="menu round"
-        onclick={() => (theme = set(theme === "dark" ? "light" : "dark"))}
-        title={theme === "dark" ? "White background" : "Black background"}
-        aria-label={theme === "dark" ? "White background" : "Black background"}
-      >
-        {theme === "dark" ? "☀" : "☾"}
-      </button>
-
-      {#if !day}
-        <button class="menu" onclick={() => location.assign("/add")}>Add photos</button>
-        <button class="menu" onclick={() => ontriage()}>Triage</button>
+        <div class="app">
+          <ThemeButton />
+          <button class="menu" onclick={() => location.assign("/add")}>Add photos</button>
+          <button class="menu" onclick={() => ontriage()}>Triage</button>
+        </div>
       {/if}
     </div>
 
@@ -294,8 +283,11 @@
 {#if selectedTally.stacks && !day}
   <div class="glass lifts selected" use:refract>
     <span class="nums">
-      <strong>{count(selectedTally.stacks)}</strong>
-      <span class="muted">{selectedTally.stacks === 1 ? "stack" : "stacks"}</span>
+      {#if selectedTally.stacks !== selectedTally.photos}
+        <strong>{count(selectedTally.stacks)}</strong>
+        <span class="muted">{selectedTally.stacks === 1 ? "stack" : "stacks"}</span>
+        <span class="muted dot">·</span>
+      {/if}
       <strong>{count(selectedTally.photos)}</strong>
       <span class="muted">{selectedTally.photos === 1 ? "photo" : "photos"}</span>
     </span>
@@ -312,62 +304,79 @@
 {/if}
 
 <style>
-  /* The wrapper is exactly the bar's box, so it swallows no click meant for a tile: the
-     count and the panels hang out of it. The two side margins are equal, so the bar is
-     centred, and give way before it is squeezed under `--bar-min`. `100%` and not
-     `100vw`, which counts a scrollbar this is not laid out across. */
+  /* The count and the bar are centred as one group, in what the scrollbar leaves of the
+     window. The bar is as wide as `--header-side` on either side of it leaves, and that
+     gives way before the bar is squeezed under `--bar-min`. The wrapper spans the window,
+     so it lets clicks through to the tiles; only the panes take them. */
   .topbar {
-    --bar-margin: max(
-      var(--s-2),
-      min(var(--header-side), calc((100% - var(--bar-min)) / 2))
-    );
     position: fixed;
     top: var(--header-top);
-    left: var(--bar-margin);
-    right: var(--bar-margin);
+    left: var(--s-2);
+    right: var(--s-2);
     z-index: 30;
     display: flex;
-    align-items: stretch;
+    justify-content: center;
+    align-items: flex-start;
+    gap: var(--s-2);
+    pointer-events: none;
+  }
+
+  .topbar > * {
+    pointer-events: auto;
   }
 
   .stack {
     position: relative;
     z-index: 1;
-    flex: 1;
+    flex: 0 1 max(var(--bar-min), calc(100% - 2 * (var(--header-side) - var(--s-2))));
     min-width: 0;
   }
 
   .bar {
     display: flex;
     align-items: flex-start;
-    gap: var(--s-3);
+    gap: var(--s-2);
     padding: var(--s-3);
     min-height: 56px;
   }
 
-  /* Out of the flow, so it cannot push the bar off centre. */
-  .panes {
-    position: absolute;
-    right: calc(100% + var(--s-2));
-    top: 7px;
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
-    height: var(--glass-tally-h, 42px);
+  /* More than one row, so the corner is a pill's and the inset around it; the tuned one
+     would cut across the controls. */
+  .chipped {
+    --glass-radius: 28px;
   }
 
-  /* No margin to hang them in: they go under the bar, and the photographs start lower. */
+  /* What acts on the page rather than on what is in it, at the other end of the bar. The
+     space between is the room a longer sort or a bigger count takes. */
+  .app {
+    display: flex;
+    gap: var(--s-2);
+    margin-left: auto;
+  }
+
+  /* Level with the middle of the bar's first row, which is 56px tall. */
+  .panes {
+    flex: none;
+    height: var(--glass-tally-h, 42px);
+    margin-top: calc((56px - var(--glass-tally-h, 42px)) / 2);
+  }
+
+  /* No room beside the bar: it goes under, and the photographs start lower. */
   @media (max-width: 860px) {
     .topbar {
       flex-direction: column;
-      gap: var(--s-2);
+      align-items: center;
+    }
+
+    .stack {
+      flex: none;
+      width: 100%;
     }
 
     .panes {
-      position: static;
       order: 2;
-      justify-content: center;
       height: 34px;
+      margin: 0;
     }
   }
 
@@ -382,8 +391,12 @@
     white-space: nowrap;
   }
 
+  /* As wide as a library's worth of digits, so the bar beside it holds still while the
+     filters change the count. */
   .tally {
+    justify-content: center;
     gap: 6px;
+    min-width: 126px;
     padding: 0 var(--s-4);
   }
 
@@ -408,10 +421,6 @@
 
   .selected strong {
     font-weight: 600;
-  }
-
-  .selected strong + .muted {
-    margin-right: 3px;
   }
 
   .tally strong {
@@ -439,49 +448,77 @@
     min-width: 0;
   }
 
+  /* Equal ends, so the day is in the middle of the bar and not of what they leave. */
+  .end {
+    flex: 1 1 0;
+    display: flex;
+    gap: var(--s-2);
+  }
+
+  .end.last {
+    justify-content: flex-end;
+  }
+
+  /* The day is read over whatever photograph is behind it, so it takes the count's ground. */
   .day {
-    flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: var(--s-2);
     min-width: 0;
+    background: var(--glass-tint-tally);
+    border-radius: var(--r-pill);
   }
 
+  .bar .day button:not(:hover) {
+    background: none;
+    border-color: transparent;
+  }
+
+  /* As wide as the longest, so the arrows hold still from day to day. */
   .day h1 {
     margin: 0;
-    min-width: 0;
+    min-width: 214px;
     font-size: var(--fs-400);
     font-weight: 600;
     text-align: center;
     font-variant-numeric: tabular-nums;
   }
 
-  .day .long {
-    display: inline-block;
-    min-width: 214px;
-  }
-
-  .day .short {
-    display: none;
-  }
-
-  @media (max-width: 600px) {
+  /* Too little beside the pills, so the filters take a row of their own across the bar. */
+  @media (max-width: 2300px) {
     .bar {
-      gap: var(--s-2);
+      flex-wrap: wrap;
+    }
+
+    .controls {
+      display: contents;
+    }
+
+    .chips {
+      order: 1;
+      width: 100%;
+    }
+  }
+
+  /* One run of pills rather than a column at either end. */
+  @media (max-width: 700px) {
+    .bar {
+      --glass-radius: 24px;
+      justify-content: center;
       padding: var(--s-2);
     }
 
+    .app {
+      display: contents;
+    }
+
+    .chips {
+      justify-content: center;
+    }
+
     .day {
-      gap: 2px;
-    }
-
-    .day .long {
-      display: none;
-    }
-
-    .day .short {
-      display: inline;
+      order: 1;
+      width: 100%;
     }
   }
 
@@ -542,33 +579,33 @@
   }
 
   .fchip .x {
-    color: color-mix(in srgb, var(--glass-text) 68%, transparent);
-    font-size: 13px;
+    width: 8px;
+    height: 8px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    opacity: 0.68;
   }
 
   .fchip:hover .x {
-    color: var(--glass-text);
+    opacity: 1;
   }
 
-  /* A ring rather than a moving bar: it costs one composited transform per frame
-     and nothing else while pages are in flight. */
-  .spin {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    border: 1.5px solid color-mix(in srgb, var(--glass-ink) 20%, transparent);
-    border-top-color: var(--accent);
-    animation: spin 0.7s linear infinite;
+  /* Pages in flight: the word breathes, which moves nothing beside it. Not before a
+     moment has passed, so a page that is already here says nothing. */
+  .loading .muted {
+    animation: breathe 700ms 160ms ease-in-out infinite alternate;
   }
 
-  @keyframes spin {
+  @keyframes breathe {
     to {
-      transform: rotate(360deg);
+      opacity: 0.3;
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .spin {
+    .loading .muted {
       animation-duration: 2.5s;
     }
   }

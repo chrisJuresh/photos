@@ -217,8 +217,7 @@
     width: 42px;
     height: 29px;
     border-radius: 2.5px;
-    border: 1px solid rgba(255, 255, 255, 0.75);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    box-shadow: var(--print-edge), 0 1px 4px rgba(0, 0, 0, 0.35);
     transition: transform 320ms var(--spring);
   }
 

@@ -662,10 +662,12 @@
     white-space: nowrap;
   }
 
-  /* As wide as the longest date, so the buttons hold still while one is fetched. */
+  /* As wide as the longest date, so the buttons hold still while one is fetched, and in
+     the middle of that, so a shorter one is not stranded at the far end of it. */
   .actions .when {
     min-width: 188px;
     margin-right: var(--s-2);
+    text-align: center;
     font-variant-numeric: tabular-nums;
   }
 

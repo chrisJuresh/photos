@@ -238,6 +238,12 @@
     color: var(--dim);
   }
 
+  footer button {
+    min-height: 34px;
+    padding: 0 var(--s-4);
+    border-radius: var(--r-pill);
+  }
+
   .primary,
   .primary:hover:not(:disabled) {
     color: var(--accent-ink);

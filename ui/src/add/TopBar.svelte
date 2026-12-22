@@ -1,29 +1,23 @@
 <script>
   // The grid's glass bar, with the way back on the left and the theme on the right.
   import { refract } from "../lib/glass.js";
-  import { current, set } from "../lib/theme.js";
+  import ThemeButton from "../lib/ThemeButton.svelte";
 
   let { children = undefined, wide = false, height = $bindable(0) } = $props();
-  let theme = $state(current());
 </script>
 
 <div class="topbar" class:wide>
   <div class="glass lifts bar" use:refract bind:clientHeight={height}>
-    <button class="menu" onclick={() => location.assign("/")}>
-      <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
-      Library
-    </button>
+    <div class="end">
+      <button class="menu" onclick={() => location.assign("/")}>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
+        Library
+      </button>
+    </div>
     <div class="middle">
       {#if children}{@render children()}{:else}<h1>Add photos</h1>{/if}
     </div>
-    <button
-      class="menu round"
-      onclick={() => (theme = set(theme === "dark" ? "light" : "dark"))}
-      title={theme === "dark" ? "White background" : "Black background"}
-      aria-label={theme === "dark" ? "White background" : "Black background"}
-    >
-      {theme === "dark" ? "☀" : "☾"}
-    </button>
+    <div class="end last"><ThemeButton /></div>
   </div>
 </div>
 
@@ -49,8 +43,17 @@
     padding: var(--s-3);
   }
 
+  /* Equal ends, so what is between them is in the middle of the bar. */
+  .end {
+    flex: 1 1 0;
+    display: flex;
+  }
+
+  .end.last {
+    justify-content: flex-end;
+  }
+
   .middle {
-    flex: 1;
     min-width: 0;
     display: flex;
     align-items: center;

@@ -161,12 +161,11 @@ export const STUDIO = {
  * from the edge is a judgement about the bar, and dragging every photograph in
  * the grid sideways with it is not what that judgement was about.
  *
- * The two sides are one number rather than two because the bar is centred, and
- * at the shipped 650 the margin it opens is also where the count pane lives —
- * hung off the bar's left edge, out of the flow, so that the thing centred in
- * the window is the bar and not the pair. The bar stops shrinking at app.css's
- * `--bar-min` and the margin gives way instead, so 650 is a margin on a wide
- * monitor and a centred 560px bar on a narrow one rather than nothing at all.
+ * The two sides are one number rather than two because the header is centred: the
+ * count and the bar as a pair, since a reader sees one row and not a bar with
+ * something hung off it. The number sets how wide the bar is. It stops shrinking at
+ * app.css's `--bar-min` and the margin gives way instead, so 650 is a margin on a
+ * wide monitor and a centred 680px bar on a narrow one rather than nothing at all.
  *
  * `pageTop` is the gap between the bar's bottom edge and the first row of tiles
  * — the sheet's top padding is `headerTop + headerHeight + pageTop`. It ships at
