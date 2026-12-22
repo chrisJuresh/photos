@@ -125,11 +125,16 @@
   // answer stands until the next one is here: clearing it made the bar blink on each step.
   $effect(() => {
     const id = subjectId;
+    // False once another photograph is asked about, or the overlay has closed.
+    let live = true;
     const timer = setTimeout(async () => {
       const found = await caption(id);
-      if (id === subjectId) taken = found;
+      if (live) taken = found;
     }, 90);
-    return () => clearTimeout(timer);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   });
 
   // --- one of the stack, large ----------------------------------------------
@@ -161,6 +166,7 @@
     if (calm()) return;
     moving = frames[at].id;
     await tick();
+    if (!pane) return; // closed meanwhile
     const from = { x: now.left - area.left, y: now.top - area.top, w: now.width, h: now.height };
     const run = frameAt(at)?.animate(
       { transform: [onto(from, boxes[at]) ?? "none", "none"] },
@@ -185,7 +191,7 @@
   async function shrink() {
     const at = largeAt;
     await resize(at, null);
-    if (keyed) frameAt(at)?.querySelector(".picture")?.focus({ preventScroll: true });
+    if (keyed && pane) frameAt(at)?.querySelector(".picture")?.focus({ preventScroll: true });
   }
 
   // At once and in the same place: what changes between two frames is then the difference
