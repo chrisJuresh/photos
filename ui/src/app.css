@@ -97,14 +97,14 @@
   --header-top: 14px;
   --header-side: 650px;
   /* The bar never gets narrower than one row of pills at its widest: the longest sort,
-     "Worst quality" of the ten, with a two-figure filter count beside it, and some room
-     to spare. A floor that only fits the default gives way to a sort. Past it the side
+     "Worst quality" of the ten, with a two-figure filter count beside it and stacks off,
+     or a day between its arrows, and some room to spare. A floor that only fits the default gives way to a sort. Past it the side
      margin gives way instead, which keeps the shipped 650 from collapsing the header on a
      window under about 2000px.
 
      The filter chips are not in it: they take a row of their own under the pills until the
      window is wide enough to hold them beside one another. */
-  --bar-min: 680px;
+  --bar-min: 624px;
   /* The gap between the header's bottom edge and the first row of tiles. The
      same 14 as the inset below, so what the grid keeps under the header is what
      it keeps from every other edge of the window. */
@@ -576,7 +576,7 @@ code,
 
 .popover .item .n {
   font-size: var(--fs-200);
-  color: color-mix(in srgb, var(--glass-text) 52%, transparent);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
 }
 
 .popover .item.on {
@@ -628,7 +628,7 @@ code,
 
 .popover .quiet {
   font-size: var(--fs-200);
-  color: color-mix(in srgb, var(--glass-text) 60%, transparent);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
 }
 
 .badge {
@@ -1120,22 +1120,44 @@ h1 {
   max-width: 78ch;
 }
 
-.status {
-  position: fixed;
-  left: calc(var(--side) + var(--s-3));
-  bottom: var(--s-3);
-  max-width: calc(100vw - var(--side) - var(--s-6));
-  padding: var(--s-2) var(--s-3);
-  font-weight: 500;
-  background: var(--error);
-  color: #fff;
-  border-radius: var(--r-2);
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.7);
-  z-index: 20;
+/* The menus' frost with the page's own ground laid in it: these lines come up over
+   whatever photograph is at the foot of the window, a white sky included. */
+.glass.foot {
+  background-color: var(--glass-tint-sheet);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--bg) 30%, transparent) 0 0
+  );
+  backdrop-filter: var(--glass-pre, ) blur(var(--glass-blur-sheet))
+    saturate(var(--glass-saturate, 130%)) brightness(var(--glass-bright-sheet))
+    var(--glass-post, );
 }
 
-/* No sidebar to clear in grid mode. */
-.status.bare {
-  left: var(--page-inset);
-  max-width: calc(100vw - var(--page-inset) * 2 - var(--s-4));
+/* What was just done, and what went wrong: over an open photograph, and clear of the bar
+   of actions that shares the foot of the window with it. */
+.status {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 20px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  pointer-events: none;
+  transition: bottom 180ms var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status {
+    transition: none;
+  }
+}
+
+.status.above {
+  bottom: 76px;
+}
+
+.status.beside {
+  left: var(--side);
 }

@@ -11,7 +11,9 @@
   import { PHOTOS_ROOT, SCREENS, decisionOf, folderOf, isUnder } from "./lib/screens.js";
   import Counts from "./lib/Counts.svelte";
   import ContextMenu from "./lib/ContextMenu.svelte";
+  import { dayLabel } from "./lib/day.js";
   import Header from "./lib/Header.svelte";
+  import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
   import Probe from "./lib/Probe.svelte";
   import Rebuild from "./lib/Rebuild.svelte";
@@ -31,6 +33,7 @@
   import { photoRect, printRects } from "./lib/sheet.js";
   import { params as stackParams, remember, restore, settle } from "./lib/stack.js";
   import Table from "./lib/Table.svelte";
+  import Toast from "./lib/Toast.svelte";
   import Tree from "./lib/Tree.svelte";
   import Tuner from "./lib/Tuner.svelte";
   import * as fixes from "./lib/fixes.js";
@@ -64,7 +67,11 @@
   // `total` is the rows the answer holds — covers while stacking is on — and
   // `tiles` the ones behind them, null when a row is already a tile.
   let sheet = $state({ loading: false, count: 0, exhausted: false, total: null, tiles: null, stacked: null });
+  // `{text, retries}`, `retries` being what Try again runs: more than one load can fail
+  // for the same reason.
   let failed = $state(null);
+  // `{text, undo}`: what was just done, which leaves by itself.
+  let notice = $state(null);
   // Bumped by every write that changes the rule set, which is the tree's signal
   // to re-cost every node it has open. A counter rather than a reload call so the
   // tree keeps its own expansion state and App does not have to know it.
@@ -168,6 +175,7 @@
     void grouped;
     untrack(() => {
       selected = [];
+      if (notice?.undo) notice = null; // it would bring back stacks that are gone
     });
   });
 
@@ -220,18 +228,47 @@
 
   const runCounts = sequencer();
 
-  function fail(err) {
-    failed = String(err);
+  // `retry` is for a load that can simply be asked for again.
+  function fail(err, retry = null) {
+    const { text, again } = explain(err);
+    const retries = new Set(failed?.retries);
+    if (retry && again) retries.add(retry);
+    failed = { text, retries };
   }
 
-  async function guard(work) {
+  function retryFailed() {
+    const { retries } = failed;
+    failed = null;
+    for (const retry of retries) retry();
+  }
+
+  async function guard(work, retry = null) {
     try {
-      failed = null;
+      if (!failed?.retries.size) failed = null;
       return await work();
     } catch (err) {
-      fail(err);
+      fail(err, retry);
       return null;
     }
+  }
+
+  function notify(text, { undo = null } = {}) {
+    notice = { text, undo };
+  }
+
+  // The front sheet's pages. One that fails leaves the sheet as it was, so asking again is
+  // a refresh; one that arrives, on a scroll say, has answered the complaint.
+  const reload = () => front?.refresh();
+
+  async function readPage(work) {
+    const body = await work;
+    if (failed?.retries.has(reload)) failed = null;
+    return body;
+  }
+
+  function sheetState({ error, ...state }) {
+    if (error) fail(error, reload);
+    return state;
   }
 
   // --- the numbers ---------------------------------------------------------
@@ -327,11 +364,13 @@
   // library's shape, so nothing the reader does here can change it. Cheap enough
   // to fetch even if triage is where you end up — the server built it before it
   // began serving.
-  onMount(() => {
-    guard(async () => {
+  async function loadFacets() {
+    await guard(async () => {
       facets = await api.facets();
-    });
-  });
+    }, loadFacets);
+  }
+
+  onMount(loadFacets);
 
   // A remembered level outlives the server that offered it. No `levels` at all is a
   // server that has no such choice, and then none is sent.
@@ -548,7 +587,7 @@
     const view = sheetKey;
     // No `kind` unless the reader picked one: the server's default is still
     // photography, which is `image` and `raw_image` both and no video.
-    const body = await api.photos({ limit: 500, ...gridQuery, ...(cursor || {}) });
+    const body = await readPage(api.photos({ limit: 500, ...gridQuery, ...(cursor || {}) }));
     // A pick survives a filter; what it holds does not, because a filter removes
     // frames from a stack. So every page of the view re-reads the picks it
     // carries, which is what keeps the count and the report describing the view
@@ -650,6 +689,26 @@
     selectAnchor = null;
   }
 
+  // One picked by hand is one click to pick again; more than that can be brought back.
+  function clearSelection() {
+    const was = selected;
+    deselectAll();
+    if (was.length < 2) return;
+    notify("Selection cleared", {
+      undo: () => {
+        selecting = true;
+        selected = was;
+      },
+    });
+  }
+
+  // Selects, and turns selecting on where it was off.
+  function pickTile(item, at) {
+    selecting = true;
+    selected = toggle(selected, stackOf(item));
+    selectAnchor = at;
+  }
+
   // Whether there is a tile that way. `step` is the whole of it: the sheet's
   // count and its `exhausted` are what say where the view really ends, as
   // against where the pages read so far happen to stop.
@@ -746,7 +805,9 @@
         : action === "remove"
           ? fixes.remove(frame)
           : fixes.reset(frames, taken);
-    if (!(await correct(fix)) || !opened) return;
+    if (!(await correct(fix))) return;
+    notify(action === "reset" && frames.length === 1 ? "Put back in its stack" : CORRECTED[action]);
+    if (!opened) return;
     const left = action === "remove" ? frames.filter((one) => one.id !== frame.id) : frames;
     const keep = action === "cover" ? frame : (left.find((one) => one.id === cover) ?? left[0]);
     const at = (await front?.indexOf(keep.id)) ?? -1;
@@ -761,10 +822,19 @@
     opened.taken = action === "remove" ? [...taken, frame.s] : action === "reset" ? [] : taken;
   }
 
+  const CORRECTED = {
+    cover: "Cover changed",
+    remove: "Taken out of the stack",
+    reset: "Stack reset",
+  };
+
   async function stackSelected() {
     const [first] = selected[0].ids;
+    const { photos } = selectedTally;
     if (!(await correct(fixes.join(selected)))) return;
     deselectAll();
+    // No Undo: the server keeps no record of the corrections this one replaced.
+    notify(`Stacked ${count(photos)} photos`);
     const at = (await sheetView?.indexOf(first)) ?? -1;
     if (at >= 0) sheetView.flash(at);
   }
@@ -776,9 +846,12 @@
   // Bound to the photograph it opened on, because choosing closes the menu first.
   function actionsOn({ item, tile, at }) {
     return [
-      { label: "Open", run: () => open(item, tile, at) },
+      { label: item.m?.length > 1 ? "Open stack" : "Open", run: () => open(item, tile, at) },
       ...(day ? [] : [{ label: "Same day", run: () => openDay(item.id, at) }]),
       { label: "Show in folder", run: () => revealFrame(item) },
+      ...(day
+        ? []
+        : [{ label: isSelected(item) ? "Deselect" : "Select", run: () => pickTile(item, at) }]),
     ];
   }
 
@@ -793,9 +866,9 @@
 
   const dayUrl = (value) => location.pathname + (value ? `?day=${value}` : "");
 
-  async function loadDay(request) {
-    const found = await guard(() => api.day({ ...request, ...dayKinds }));
-    if (found && !found.day) fail("That photo has no date, so it is not in any day.");
+  async function loadDay(request, retry) {
+    const found = await guard(() => api.day({ ...request, ...dayKinds }), retry);
+    if (found && !found.day) notify("That photo has no date, so it is not in any day");
     return found?.day ? found : null;
   }
 
@@ -803,7 +876,7 @@
   let leftAt = null;
 
   async function openDay(photo, at) {
-    const found = await loadDay({ photo });
+    const found = await loadDay({ photo }, () => openDay(photo, at));
     if (!found || day) return;
     opened = null;
     leftAt = at;
@@ -812,7 +885,7 @@
   }
 
   async function stepDay(value) {
-    const found = await loadDay({ day: value });
+    const found = await loadDay({ day: value }, () => stepDay(value));
     if (!found || !day) return;
     history.replaceState({ ...history.state, photo: null }, "", dayUrl(found.day));
     day = { ...found, photo: null };
@@ -841,7 +914,7 @@
   // The address bar decides: the day it names, or the grid.
   async function followUrl() {
     const wanted = new URLSearchParams(location.search).get("day");
-    const found = wanted ? await loadDay({ day: wanted }) : null;
+    const found = wanted ? await loadDay({ day: wanted }, followUrl) : null;
     if (!found) {
       showGrid();
       return;
@@ -867,18 +940,43 @@
     });
   });
 
-  const fetchDay = (cursor) => api.photos({ limit: 500, ...dayQuery, ...(cursor || {}) });
+  const fetchDay = (cursor) =>
+    readPage(api.photos({ limit: 500, ...dayQuery, ...(cursor || {}) }));
 
   // The selected set as the report it exists to produce. Nothing leaves the
   // machine: this is the system clipboard, there is no endpoint behind it, and
   // the conditions line is what stops the reader being asked which grouping they
   // were looking at.
-  function share() {
-    guard(() => navigator.clipboard.writeText(shareText({ stacking, sort, filters }, selected)));
+  async function copyIds() {
+    const { photos } = selectedTally;
+    try {
+      await navigator.clipboard.writeText(shareText({ stacking, sort, filters }, selected));
+      notify(`Copied the ${photos === 1 ? "id" : "ids"} of ${count(photos)} ${photos === 1 ? "photo" : "photos"}`);
+    } catch {
+      failed = { text: "Nothing was copied. Click the page, then try again.", retries: new Set() };
+    }
   }
+
+  // Escape goes back one step at a time. Captured, so a menu or an open photograph that
+  // the same press is about to close is still there to be seen.
+  function onkeydowncapture(event) {
+    if (event.key !== "Escape" || mode !== "grid" || opened || menu) return;
+    if (document.querySelector(".popover")) return;
+    if (day) leaveDay();
+    else if (selected.length) clearSelection();
+    else selecting = false;
+  }
+
+  $effect(() => {
+    document.title = day
+      ? `${dayLabel(day.day)} · Photos`
+      : mode === "triage"
+        ? "Triage · Photos"
+        : "Photos";
+  });
 </script>
 
-<svelte:window onpopstate={followUrl} />
+<svelte:window onpopstate={followUrl} {onkeydowncapture} />
 
 {#if mode === "grid"}
   <Header
@@ -901,12 +999,12 @@
     onclear={() => (filters = {})}
     onselecting={(next) => {
       selecting = next;
-      if (!next) deselectAll();
+      if (!next) clearSelection();
     }}
-    onshare={share}
+    oncopy={copyIds}
     onstackthese={stacking.on && selected.length > 1 ? stackSelected : null}
     {fixing}
-    ondeselect={deselectAll}
+    ondeselect={clearSelection}
     ontriage={() => (mode = "triage")}
   />
 {/if}
@@ -1058,14 +1156,17 @@
           onSweepStart={sweepStart}
           onSweepMove={sweepMove}
           onSweepEnd={sweepEnd}
-          onState={(state) => (sheet = { ...sheet, ...state })}
+          onState={(state) => (sheet = { ...sheet, ...sheetState(state) })}
         />
       {/key}
     {/if}
 
     {#if mode === "grid" && shown.total === 0 && !shown.loading}
       <div class="nothing">
-        {#if Object.values(filters).some((values) => values.length) && !day}
+        {#if day}
+          <h2>No photos from this day</h2>
+          <button onclick={leaveDay}>All photos</button>
+        {:else if Object.values(filters).some((values) => values.length)}
           <h2>No photos match these filters</h2>
           <button onclick={() => (filters = {})}>Clear filters</button>
         {:else}
@@ -1083,7 +1184,7 @@
         {look}
         onMenu={openMenu}
         onActivate={activate}
-        onState={(state) => (dayState = { ...dayState, ...state })}
+        onState={(state) => (dayState = { ...dayState, ...sheetState(state) })}
       />
     {/if}
   </div>
@@ -1113,9 +1214,34 @@
   <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu)} onclose={() => (menu = null)} />
 {/if}
 
-{#if failed}
-  <div class="status" class:bare={mode === "grid"}>{failed}</div>
-{/if}
+<!-- Always here, because a live region that arrives with its words is not read out. The
+     press stops at it: one that got as far as the window would close an open photograph. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="status"
+  class:beside={mode === "triage"}
+  class:above={mode === "grid" && (opened || (selecting && !day))}
+  aria-live="polite"
+  onpointerdown={(event) => event.stopPropagation()}
+>
+  {#if failed}
+    <Toast
+      error
+      text={failed?.text}
+      action={failed?.retries.size ? { label: "Try again", run: retryFailed } : null}
+      onclose={() => (failed = null)}
+    />
+  {/if}
+  {#if notice}
+    {#key notice}
+      <Toast
+        text={notice?.text}
+        action={notice?.undo ? { label: "Undo", run: notice.undo } : null}
+        onclose={() => (notice = null)}
+      />
+    {/key}
+  {/if}
+</div>
 
 <style>
   .nothing {
