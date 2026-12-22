@@ -135,6 +135,7 @@
     instance = createSheet(canvas, sentinel, {
       fetchPage: (cursor) => fetchPage(cursor),
       thumbHash: thumbHashToDataURL,
+      readAhead: !triage,
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,
       look: untrack(() => look),

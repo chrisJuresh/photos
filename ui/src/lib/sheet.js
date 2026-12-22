@@ -44,7 +44,23 @@ import {
 // still outruns it, and outruns any figure that does not page the whole library.
 const PREFETCH_PX = 2500;
 
-// Viewports of tiles kept mounted around the fold. Ahead is where images are
+// With `options.readAhead` the rest of the view is then read in the background, one page
+// at a time, so that no fling or scrollbar drag can reach rows that have not arrived. A
+// page is 15-80 ms and the whole library about a second. Bounded because triage's screens
+// reach a million rows.
+const READ_AHEAD_ROWS = 60_000;
+
+// How many thumbnails are fetched into the browser's cache at once, ahead of being needed.
+// A browser gives one origin six connections, and the tiles on screen get the rest.
+const WARMERS = 2;
+const WARM_BACK = 200; // tiles above the window it starts from when the reader is going up
+
+// Time spent on blurred placeholders per frame. The rest wait for the next one, and most
+// of those are never needed: the photograph gets there first.
+const PLACEHOLDER_MS = 4;
+
+// Viewports of tiles kept mounted around the fold, in the direction of travel: scrolling
+// up, "ahead" is above. Ahead is where images are
 // won: a tile mounted two screens down has its request in flight long before it
 // is looked at, which is the difference between arriving at a loaded row and
 // arriving at a grey one. Measured cold, a fresh window's thumbnails take ~220ms
@@ -130,6 +146,7 @@ export function createSheet(canvas, sentinel, options) {
   // position are all kept, so coming back is coming back to the same place.
   let active = true;
   let savedY = 0;
+  let upward = false; // which way the reader last scrolled
   let stale = false; // corrected while another sheet had the window
 
   // ------------------------------------------------------------- layout
@@ -211,7 +228,7 @@ export function createSheet(canvas, sentinel, options) {
     img.addEventListener("error", () => el.classList.add("missing"));
     photo.appendChild(img);
     el.appendChild(photo);
-    parts.set(el, { img, photo, cards: [], tally: null, asked: false });
+    parts.set(el, { img, photo, cards: [], behind: 0, tally: null, asked: false });
     if (options.extend) options.extend(el);
     return el;
   }
@@ -253,18 +270,20 @@ export function createSheet(canvas, sentinel, options) {
     bits.photo.appendChild(bits.tally);
   }
 
-  // Stand the cards behind this item. Only the shape: the pictures wait for `askPeeks`,
-  // and a print is invisible until its picture is in.
+  // Stand the cards behind this item. Only the shape: they stay out of the page until
+  // `askPeeks` wants their pictures, because five invisible cards a tile is most of what a
+  // fling would have the browser style and paint.
   function bindCards(el, item, w, h) {
     const bits = parts.get(el);
     const frames = look === "plain" ? [] : peeks(item, DECKS[look].steps.length);
     el.classList.toggle("stacked", frames.length > 0);
     if (frames.length && !bits.cards.length) dress(el);
+    bits.behind = frames.length;
     const spec = frames.length ? cards(look, frames.length, w, h) : [];
     bits.cards.forEach((card, i) => {
       card.classList.remove("in");
-      card.hidden = i >= frames.length;
-      if (card.hidden) return;
+      card.hidden = true;
+      if (i >= frames.length) return;
       card.dataset.id = String(frames[i].id);
       card.dataset.src = "/t/" + frames[i].s + ".webp";
       card.style.setProperty("--rest", place(spec[i].rest));
@@ -280,33 +299,36 @@ export function createSheet(canvas, sentinel, options) {
 
   // Ask for the pictures behind the covers near the window.
   let peekTimer = 0;
-  function askPeeks() {
+  function askPeeks(from = origin()) {
     clearTimeout(peekTimer);
     peekTimer = 0;
     if (look === "plain" || !active) return;
     const vh = window.innerHeight;
-    const top = origin() - vh / 2;
+    const top = from - vh / 2;
     const span = visibleRows(rows, top, top + vh * 2);
     if (!span) return;
     for (let index = rows[span[0]].from; index < rows[span[1]].to; index++) {
       const bits = parts.get(mounted.get(index));
       if (!bits || bits.asked) continue;
       bits.asked = true;
-      for (const card of bits.cards) if (!card.hidden) card.firstChild.src = card.dataset.src;
+      for (const card of bits.cards.slice(0, bits.behind)) {
+        card.hidden = false;
+        card.firstChild.src = card.dataset.src;
+      }
     }
   }
 
   let lastY = 0;
   let lastAt = 0;
-  function pacePeeks() {
+  function pacePeeks(y, top) {
     const now = performance.now();
-    const speed = Math.abs(window.scrollY - lastY) / Math.max(1, now - lastAt);
-    lastY = savedY = window.scrollY;
+    const speed = Math.abs(y - lastY) / Math.max(1, now - lastAt);
+    lastY = savedY = y;
     lastAt = now;
-    if (speed < PEEK_SPEED) askPeeks();
+    if (speed < PEEK_SPEED) askPeeks(top);
     else {
       clearTimeout(peekTimer);
-      peekTimer = setTimeout(askPeeks, PEEK_REST_MS);
+      peekTimer = setTimeout(() => askPeeks(), PEEK_REST_MS);
     }
   }
 
@@ -344,41 +366,58 @@ export function createSheet(canvas, sentinel, options) {
     if (item.url) parts.get(el).photo.style.backgroundImage = "url(" + item.url + ")";
   }
 
-  // Decoding one ThumbHash is ~1.1 ms of canvas work — ~130 ms for a screenful —
-  // and it used to run inside `mount`, on the line above the `img.src`. So every
-  // request in a fresh window started a tenth of a second late, waiting on
-  // placeholders for tiles whose images had not been asked for yet.
-  //
-  // Held to the next frame instead. That is late enough for a warm cache to have
-  // fired `load` already, which is what makes the skip below worth having: on a
-  // revisited region the decode is not deferred, it is not done at all.
+  // Never inside `mount`: every request in a fresh window would wait on the decodes ahead
+  // of it. A frame later a warm cache has already fired `load`, and then there is nothing
+  // to decode. What is in the window goes first, and a frame spends only `PLACEHOLDER_MS`,
+  // so a fling cannot be held up by placeholders for tiles it has already passed.
   function drainPlaceholders() {
     placeholderFrame = 0;
+    const until = performance.now() + PLACEHOLDER_MS;
+    const owed = [];
     for (const index of pending) {
       const el = mounted.get(index);
       // Released while it waited, or the real image got there first.
-      if (el && !el.classList.contains("loaded")) placeholder(el, items[index]);
+      if (el && !el.classList.contains("loaded")) owed.push(index);
+    }
+    owed.sort((a, b) => Number(inView.has(b)) - Number(inView.has(a)));
+    let done = 0;
+    while (done < owed.length && performance.now() < until) {
+      const index = owed[done++];
+      placeholder(mounted.get(index), items[index]);
     }
     pending.length = 0;
+    for (const index of owed.slice(done)) pending.push(index);
+    if (pending.length) placeholderFrame = requestAnimationFrame(drainPlaceholders);
   }
+
+  let warmFrom = 0; // where the reader was when warming last took its bearings
+  const inView = new Set(); // the indices whose rows cross the window, as last rendered
 
   function placeRow(row, urgent) {
     for (const box of rowBoxes(row, items, width, look)) {
+      if (urgent) inView.add(box.index);
       mount(box.index, box.x, row.top + box.dy, box.w, row.height - box.dy, urgent);
     }
   }
 
+  // The window is measured once, before any tile moves. Asking for `scrollY` or
+  // `offsetTop` after that makes the browser lay the page out again on the spot.
   function render() {
     if (!active) return;
     const vh = window.innerHeight;
-    const top = origin();
-    const span = visibleRows(rows, top - vh * BEHIND, top + vh * (1 + AHEAD));
+    const y = window.scrollY;
+    const top = y - canvas.offsetTop;
+    if (y !== lastY) upward = y > 0 && y < lastY;
+    const above = upward ? AHEAD : BEHIND;
+    const below = upward ? BEHIND : AHEAD;
+    const span = visibleRows(rows, top - vh * above, top + vh * (1 + below));
     if (!span) return;
     const lo = rows[span[0]].from;
     const hi = rows[span[1]].to;
     for (const [index, el] of Array.from(mounted)) {
       if (index < lo || index >= hi) release(index, el);
     }
+    inView.clear();
     for (let r = span[0]; r <= span[1]; r++) {
       const row = rows[r];
       placeRow(row, row.top < top + vh && row.top + row.height > top);
@@ -386,7 +425,11 @@ export function createSheet(canvas, sentinel, options) {
     if (pending.length && !placeholderFrame) {
       placeholderFrame = requestAnimationFrame(drainPlaceholders);
     }
-    pacePeeks();
+    if (y !== warmFrom) {
+      warmFrom = y;
+      warmAt = upward ? Math.max(0, lo - WARM_BACK) : hi;
+    }
+    pacePeeks(y, top);
   }
 
   // ------------------------------------------------------------- paging
@@ -395,11 +438,23 @@ export function createSheet(canvas, sentinel, options) {
   // viewport. One 500-row page does not always fill a tall window plus 1000px,
   // and waiting for an intersection event that will never fire again stalls the
   // sheet one page short — permanently.
-  function needsMore() {
+  function needsMore(top = origin()) {
     // Without this guard an unpacked layout keeps its empty nextTop forever, and
     // the fill loop below would page the entire corpus into memory in one go.
     if (width <= 0 || !active) return false;
-    return nextTop - (origin() + window.innerHeight) < PREFETCH_PX;
+    return nextTop - (top + window.innerHeight) < PREFETCH_PX;
+  }
+
+  function wantsRest() {
+    return options.readAhead && active && width > 0 && !exhausted && items.length < READ_AHEAD_ROWS;
+  }
+
+  // What is done with nothing asked for: the rest of the pages, and once those are in, the
+  // thumbnails. In that order, because the server is one Python process and warming beside
+  // a page read makes the page take five times as long.
+  function goOn() {
+    if (wantsRest()) loadNext(true);
+    else for (let i = 0; i < WARMERS; i++) warmOn();
   }
 
   // The read that is running, kept so it can be waited on. `walkTo` steps past
@@ -410,10 +465,10 @@ export function createSheet(canvas, sentinel, options) {
   // is already going.
   let reading = Promise.resolve();
 
-  function loadNext() {
+  function loadNext(quiet = false) {
     if (inflight || exhausted) return reading;
     inflight = true;
-    reading = readPages();
+    reading = readPages(quiet);
     return reading;
   }
 
@@ -429,9 +484,11 @@ export function createSheet(canvas, sentinel, options) {
     }
   }
 
-  async function readPages() {
+  // `quiet` for the background read, which nobody is waiting on.
+  async function readPages(quiet) {
     const mine = generation;
-    onState({ loading: true, count: items.length, exhausted, total, tiles, stacked });
+    let failed = false;
+    onState({ loading: !quiet, count: items.length, exhausted, total, tiles, stacked });
     try {
       do {
         const body = await options.fetchPage(cursor);
@@ -444,16 +501,57 @@ export function createSheet(canvas, sentinel, options) {
         size(body);
         pack(exhausted);
         render();
-        onState({ loading: true, count: items.length, exhausted, total, tiles, stacked });
+        onState({ loading: !quiet, count: items.length, exhausted, total, tiles, stacked });
       } while (!exhausted && needsMore());
     } catch (err) {
+      failed = true; // the next scroll asks again; a loop would hammer a server that is down
       if (mine === generation) onState({ error: String(err) });
     } finally {
       if (mine === generation) {
         inflight = false;
         onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
+        if (!failed) goOn();
       }
     }
+  }
+
+  // ------------------------------------------------------------- warming
+
+  // Every thumbnail of the view, fetched into the browser's cache while no page is being
+  // read: onwards from the reader first, then back round to the start. The URL is a
+  // content hash served `immutable`, so what is fetched once is not asked for again.
+  const warm = new Set(); // hashes fetched, or on their way
+  let warmers = 0;
+  let warmAt = 0;
+
+  function nextCold() {
+    for (let tried = 0; tried < items.length; tried++) {
+      if (warmAt >= items.length) warmAt = 0;
+      const { s } = items[warmAt++];
+      if (!warm.has(s)) return s;
+    }
+    return null;
+  }
+
+  async function warmOn() {
+    if (!options.readAhead || warmers >= WARMERS) return;
+    warmers++;
+    let failures = 0;
+    for (let s; active && !inflight && failures < 3 && (s = nextCold()) !== null; ) {
+      warm.add(s);
+      try {
+        const answer = await fetch("/t/" + s + ".webp", { priority: "low" });
+        await answer.arrayBuffer(); // unread, it is not cached
+        failures = 0;
+      } catch {
+        // Chrome cancels one now and then. Three in a row is a server that has gone away,
+        // and the next page read starts this again.
+        failures++;
+        warm.delete(s);
+        await new Promise((done) => setTimeout(done, 1000));
+      }
+    }
+    warmers--;
   }
 
   // ------------------------------------------------------------- events
@@ -465,11 +563,12 @@ export function createSheet(canvas, sentinel, options) {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
+      const top = origin();
       render();
       // A drag held still while the wheel scrolls is still growing its box: the
       // anchor is a point on the sheet and the sheet has moved under the hand.
       if (drag) trackSweep();
-      if (needsMore()) loadNext();
+      if (needsMore(top)) loadNext();
     });
   }
 
@@ -510,15 +609,17 @@ export function createSheet(canvas, sentinel, options) {
     if (needsMore()) loadNext();
   }
 
-  // Read again as many pages as are held and swap them in at once, so a correction shows
-  // up without the sheet emptying under the reader.
+  // Read again down to the last tile mounted and swap those pages in at once, so a
+  // correction shows up without the sheet emptying under the reader. The background read
+  // brings the rest back.
   async function reread() {
     const mine = ++generation;
     inflight = true;
     onState({ loading: true });
-    const held = items.length;
+    const held = options.readAhead ? Math.max(0, ...mounted.keys()) + 1 : items.length;
     const fresh = [];
     let next = null;
+    let failed = false;
     try {
       do {
         const body = await options.fetchPage(next);
@@ -535,11 +636,13 @@ export function createSheet(canvas, sentinel, options) {
         for (const item of fresh) items.push(item);
       });
     } catch (err) {
+      failed = true;
       if (mine === generation) onState({ error: String(err) });
     } finally {
       if (mine === generation) {
-        inflight = false;
+        if (failed) inflight = false; // otherwise `repack` may have a page on its way already
         onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
+        if (!failed) goOn();
       }
     }
   }
@@ -780,6 +883,7 @@ export function createSheet(canvas, sentinel, options) {
       render();
       if (stale) this.refresh();
       else if (needsMore()) loadNext();
+      else goOn();
     },
     /** Show the same view again as the server now answers it, without moving. */
     refresh() {
@@ -847,6 +951,7 @@ export function createSheet(canvas, sentinel, options) {
     },
     destroy() {
       generation++;
+      active = false;
       canvas.removeEventListener("click", onClick);
       canvas.removeEventListener("contextmenu", onMenu);
       clearTimeout(peekTimer);

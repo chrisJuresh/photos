@@ -47,7 +47,9 @@ export function thumbHashToDataURL(base64) {
     const canvasEl = document.createElement("canvas");
     canvasEl.width = w;
     canvasEl.height = h;
-    const ctx = canvasEl.getContext("2d");
+    // Kept off the GPU: `toDataURL` reads the canvas straight back, and from there that is
+    // 1.9 ms a hash against 0.4.
+    const ctx = canvasEl.getContext("2d", { willReadFrequently: true });
     const image = ctx.createImageData(w, h);
     const fx = [];
     const fy = [];
