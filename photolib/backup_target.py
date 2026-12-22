@@ -8,7 +8,8 @@ Both offer the same few operations and the same promises:
     name that is still another name of its vault object, and `.incoming`.
 
 The ssh side runs small fixed `sh` scripts and needs only GNU tools and tar. File
-names travel on stdin or inside the tar, never on a command line.
+names travel on stdin or inside the tar, never on a command line. What it makes there is
+for the account it logs in as and nobody else: the directories are 0700.
 """
 
 from __future__ import annotations
@@ -292,9 +293,9 @@ def _check_pairs(pairs: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:
 
 # --- over ssh ----------------------------------------------------------------
 
-# $1 is always the root. `set -eu` is prepended to each.
+# $1 is always the root. `set -eu` and `umask 077` are prepended to each.
 
-_INIT = '[ -d "$(dirname "$1")" ] || { echo "$(dirname "$1") does not exist" >&2; exit 1; }; mkdir -p "$1"'
+_INIT = '[ -d "$(dirname "$1")" ] || { echo "$(dirname "$1") does not exist" >&2; exit 1; }; mkdir -p "$1"; chmod 700 "$1"'
 
 _FREE = 'd=$1; [ -d "$d" ] || d=$(dirname "$d"); df -Pk "$d" | awk \'NR == 2 { print $4 }\''
 
@@ -415,7 +416,7 @@ class SshTarget:
         return f"{self.host}:{self.root}"
 
     def _command(self, script: str, args: tuple[str, ...]) -> list[str]:
-        remote = shlex.join(["sh", "-c", "set -eu\n" + script, "sh", self.root, *args])
+        remote = shlex.join(["sh", "-c", "set -eu\numask 077\n" + script, "sh", self.root, *args])
         options = ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
         return [self.ssh or _ssh(), *options, self.host, remote]
 
@@ -504,12 +505,13 @@ class SshTarget:
                         info = tarfile.TarInfo(item.rel)
                         info.size = item.size
                         info.mtime = int(item.source.stat().st_mtime)
-                        info.mode = 0o444 if item.rel.startswith("vault/") else 0o644
+                        info.mode = 0o400 if item.rel.startswith("vault/") else 0o600
                         tar.addfile(info, reader)
                         sums[item.rel] = reader.finish()
                 for name, data in ((checksums, _checksum_lines(sums)), (".complete", b"")):
                     info = tarfile.TarInfo(name)
                     info.size = len(data)
+                    info.mode = 0o600
                     tar.addfile(info, io.BytesIO(data))
 
         self._run(_PUT, f"{os.getpid()}-{next(self._batch)}", feed=feed)

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import sqlite3
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -57,6 +59,24 @@ class FakeSsh:
             process.stdin = CutPipe(process.stdin, self.cut)
             self.cut = None
         return process
+
+
+class Tee:
+    """Keeps a copy of one stdin in `streams`."""
+
+    def __init__(self, pipe, streams: list) -> None:
+        self.pipe, self.kept = pipe, []
+        streams.append(self.kept)
+
+    def write(self, data) -> int:
+        self.kept.append(bytes(data))
+        return self.pipe.write(data)
+
+    def flush(self) -> None:
+        self.pipe.flush()
+
+    def close(self) -> None:
+        self.pipe.close()
 
 
 class CutPipe:
@@ -128,11 +148,15 @@ class Site:
         self.jpg = self.library.file("jpg", ["P 1.JPG"])
         self.raw = self.library.file("raw", ["P 1.RW2"])
         self.library.tile(self.jpg, self.raw)
+        # Triaged out one at a time: its original and previews are all still here.
         self.hidden = self.library.file("hidden", ["h.jpg"])
-        for root in (self.config.thumb_root, self.config.substrate_root):
-            shard = root / self.jpg[:2]
-            shard.mkdir(parents=True)
-            (shard / f"{self.jpg}.webp").write_bytes(root.name.encode())
+        for sha, says in ((self.jpg, ""), (self.hidden, "hidden ")):
+            for root in (self.config.thumb_root, self.config.substrate_root):
+                (root / sha[:2]).mkdir(parents=True, exist_ok=True)
+                (root / sha[:2] / f"{sha}.webp").write_bytes((says + root.name).encode())
+            conn.execute(
+                "UPDATE file SET thumbhash = ? WHERE sha256 = ?", (f"{says}blur".encode(), sha)
+            )
         (self.library.vault / "origins.jsonl").write_text("{}\n")
         self.config_path = self.home / "config.toml"
         self.config_path.write_text("a = 1\n")
@@ -190,12 +214,12 @@ def files(root: Path) -> dict[str, bytes]:
 # --- a whole backup ----------------------------------------------------------
 
 
-def test_a_backup_holds_everything_and_no_secret(site, either):
+def test_a_backup_holds_the_whole_gallery_and_no_secret(site, either):
     target, root = either
     report = site.backup(target)
     assert report.problems == []
     there = files(root)
-    for sha, body in ((site.jpg, b"jpg"), (site.raw, b"raw"), (site.hidden, b"hidden")):
+    for sha, body in ((site.jpg, b"jpg"), (site.raw, b"raw")):
         assert there[site.vault_rel(sha)] == body
     assert there[f"thumb/{site.jpg[:2]}/{site.jpg}.webp"] == b"thumb"
     assert there[f"substrate/{site.jpg[:2]}/{site.jpg}.webp"] == b"substrate"
@@ -212,6 +236,50 @@ def test_a_backup_holds_everything_and_no_secret(site, either):
         for argv in target.popen.calls:
             assert argv[0] == "ssh.exe" and argv[-2] == "server" and "BatchMode=yes" in argv
             assert not re.search(r"[0-9a-f]{64}|P 1", argv[-1])
+
+
+def test_nothing_of_a_triaged_out_photograph_is_sent(site, place):
+    target, root = place
+    site.backup(target)
+    there = files(root)
+    assert not any(site.hidden in rel for rel in there)
+    assert not any(b"hidden" in body for body in there.values() if len(body) < 100)
+    (catalog,) = (body for rel, body in there.items() if rel.startswith("data/catalog-"))
+    assert b"hidden blur" not in catalog and b"blur" in catalog
+    # Which it was, and that it was turned down, is still known. The real catalog is untouched.
+    assert site.hidden.encode() in catalog
+    blurs = site.library.conn.execute("SELECT count(*) FROM file WHERE thumbhash IS NOT NULL")
+    assert blurs.fetchone() == (2,)
+
+
+def test_what_is_sent_can_be_read_only_by_the_account_there(site, ssh):
+    target, _, fake = ssh
+    sent = []
+
+    def record(argv, **kwargs):
+        process = fake(argv, **kwargs)
+        if ".complete" in argv[-1]:
+            process.stdin = Tee(process.stdin, sent)
+        return process
+
+    target.popen = record
+    assert site.backup(target).problems == []
+    assert all("umask 077" in argv[-1] for argv in fake.calls)
+    assert any('chmod 700 "$1"' in argv[-1] for argv in fake.calls)
+    modes = set()
+    for stream in sent:
+        with tarfile.open(fileobj=io.BytesIO(b"".join(stream)), mode="r|") as tar:
+            modes |= {info.mode for info in tar}
+    assert modes == {0o400, 0o600}
+
+
+def test_what_was_triaged_out_after_it_was_sent_is_counted(site, place, capsys):
+    target, _ = place
+    site.backup(target)
+    assert "triaged out since" not in capsys.readouterr().out
+    site.library.conn.execute("DELETE FROM photo_member")
+    site.backup(target, "20260102T000000Z")
+    assert "4 files there are of photographs triaged out since" in capsys.readouterr().out
 
 
 def test_the_by_day_tree_is_browsable_there_and_costs_nothing(site, place):
@@ -360,6 +428,7 @@ def test_a_corrupt_original_is_reported_and_not_sent(site, place):
 
 def test_a_missing_or_short_original_does_not_stop_the_rest(site, place):
     target, root = place
+    site.library.tile(site.hidden)
     for sha, body in ((site.raw, None), (site.hidden, b"hid")):
         path = site.library.object(sha)
         path.chmod(0o600)
@@ -622,7 +691,7 @@ def test_verify_finds_damage_and_repair_leads_to_a_good_copy(site, place, victim
 def test_verify_reports_photographs_that_are_not_there(site, place):
     target, _ = place
     site.backup(target, groups=["data"])
-    assert backup.verify(site.config, target, sample=5) == ["3 of 3 photographs are not on the target"]
+    assert backup.verify(site.config, target, sample=5) == ["2 of 2 photographs are not on the target"]
 
 
 # --- restore -----------------------------------------------------------------
@@ -633,7 +702,7 @@ def test_restore_round_trip(site, either, tmp_path):
     site.backup(target)
     to = tmp_path / "restored"
     assert backup.restore(target, to) == []
-    for sha, body in ((site.jpg, b"jpg"), (site.raw, b"raw"), (site.hidden, b"hidden")):
+    for sha, body in ((site.jpg, b"jpg"), (site.raw, b"raw")):
         path = to / site.vault_rel(sha)
         assert path.read_bytes() == body
         assert not os.access(path, os.W_OK)
