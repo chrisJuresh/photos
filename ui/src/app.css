@@ -707,6 +707,14 @@ code,
   display: none;
 }
 
+/* `painter.js`'s picture of the sheet. The tiles lie over it. */
+.painted {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
 .sentinel {
   position: absolute;
   left: 0;
@@ -737,6 +745,15 @@ code,
   background-color: var(--tile-empty);
   background-size: cover;
   background-position: center;
+}
+
+/* The painter's picture is underneath, so an empty tile lets it through. */
+.tile.backed .tile-photo {
+  background-color: transparent;
+}
+
+.tile.backed:not(.loaded) .print {
+  visibility: hidden;
 }
 
 .tile img {

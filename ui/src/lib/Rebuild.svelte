@@ -1,5 +1,5 @@
 <script>
-  // Applying the triage decisions to the grid, which is two command-line steps
+  // Applying the triage decisions to the grid, which is a few command-line steps
   // and a server that has to be told its counts are wrong. The button is here,
   // in the triage sidebar under the rule set, because it acts on the whole
   // saved set rather than on the screen you happen to be looking at.
@@ -15,6 +15,13 @@
   // is in flight and the button goes on saying so.
   import { onMount } from "svelte";
   import { api } from "./api.js";
+
+  const STEPS = {
+    snapshot: "snapshot the triage state",
+    tiles: "rebuild the tiles",
+    stacks: "gather the stacks",
+    pack: "ready them for scrolling",
+  };
 
   let { oncomplete } = $props();
 
@@ -119,7 +126,7 @@
             {#if step.state === "done"}✓{:else if step.state === "failed"}✕{:else if step.state === "running"}·{:else}&nbsp;{/if}
           </span>
           <span class="name">
-            {step.name === "snapshot" ? "snapshot the triage state" : "rebuild the tiles"}
+            {STEPS[step.name] ?? step.name}
           </span>
           <span class="spacer"></span>
           <span class="muted">{step.seconds === null ? "" : step.seconds + "s"}</span>

@@ -7,6 +7,7 @@
     GET  /api/facets                                      what can be filtered by
     GET  /t/<sha256>.webp                                 a thumbnail, immutable
     GET  /d/<sha256>.webp                                 a 1536px substrate, ditto
+    GET  /g?s=<sha256>.<sha256>...                        up to 64 textures, `pack`
     POST /api/reveal {"id": N} | {"origin": N}            select its files in Explorer
     GET  /api/triage/*                                    the survey, read-only
     POST /api/triage/*                                    the only writes there are
@@ -75,8 +76,8 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
-from photolib import browse, db, import_api, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
-from photolib.config import load, substrate_path, thumb_path
+from photolib import browse, db, import_api, pack, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
+from photolib.config import load, pack_root, substrate_path, thumb_path
 from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
 DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review API
@@ -127,6 +128,9 @@ THUMB_ROUTE = re.compile(r"^/t/([0-9a-f]{64})\.webp$")
 # tier and not the other, and a request for the tier that is missing is a 404
 # rather than a fall back to the other one.
 SUBSTRATE_ROUTE = re.compile(r"^/d/([0-9a-f]{64})\.webp$")
+
+# The whole query string of /g: 1 to 64 hashes and nothing else.
+TEXTURES_QUERY = re.compile(r"s=([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,63})")
 
 LIMIT_VALUE = re.compile(r"^[0-9]{1,5}$")
 PHOTO_ID = re.compile(r"^[0-9]{1,18}$")
@@ -565,6 +569,7 @@ class GridServer(ThreadingHTTPServer):
         self.imports = import_api.ImportJob(
             permitted=lambda: serves_config(self.roots), after=self.invalidate
         )
+        self.textures = pack.Reader(pack_root(roots.thumb_root))
         self._local = threading.local()
         self._facets: dict | None = None
         self._totals: dict[browse.Query, int] = {}
@@ -785,6 +790,8 @@ class GridHandler(BaseHTTPRequestHandler):
         elif substrate:
             sha256 = substrate.group(1)
             self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256)
+        elif path == "/g":
+            self._textures(query)
         elif path == REBUILD_ROUTE:
             self._json(200, self.server.rebuild.status())
         elif path.startswith("/api/import"):
@@ -923,6 +930,21 @@ class GridHandler(BaseHTTPRequestHandler):
                 ("Cache-Control", "private, max-age=31536000, immutable"),
                 ("ETag", etag),
             ),
+        )
+
+    def _textures(self, query: str) -> None:
+        """A flag byte per hash, 1 if it is packed, then the textures of those that are."""
+        asked = TEXTURES_QUERY.fullmatch(query)
+        if asked is None:
+            self._fail(400, "s")
+            return
+        tiles = self.server.textures.read(asked.group(1).split("."))
+        flags = bytes(tile is not None for tile in tiles)
+        self._respond(
+            200,
+            b"".join([flags, *(tile for tile in tiles if tile is not None)]),
+            # Not stored: one that is absent now may be packed a moment later.
+            (("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")),
         )
 
     def _json_body(self, max_bytes: int) -> dict | None:
@@ -1193,6 +1215,9 @@ def main(argv: list[str] | None = None) -> int:
         "  rebuild         "
         + ("available from triage" if serves_config(roots) else "refused: not the configured databases")
     )
+    # `photolib.pack` reads config.toml for itself too.
+    packing = pack.start() if serves_config(roots) else None
+    print("  textures        " + ("being brought up to date" if packing else "left as they are"))
     if args.open:
         import webbrowser
 

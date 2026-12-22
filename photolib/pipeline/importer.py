@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from photolib import days, db, looks, migrate, stacks
+from photolib import days, db, looks, migrate, pack, stacks
 from photolib.config import Config, import_root, load, thumb_path
 from photolib.pipeline import derive, exif, group, origins
 from photolib.pipeline.store import ChecksumMismatch, copy_verified, object_path, place, sha256_of
@@ -748,13 +748,18 @@ def add(
 
 
 def after_adding(conn: sqlite3.Connection, config: Config, **fill) -> None:
-    """What follows once the new tiles exist: their stacks, and their day folders."""
+    """What follows once the new tiles exist: their stacks, day folders and textures."""
     stacks.run(config, **fill)
     try:
         days.run(conn, config.catalog_db.parent / days.LEDGER, config.vault_root, config.days_root)
     except (days.DaysRefused, OSError) as exc:
         # The photographs are safely in; `python -m photolib.days` makes these any time.
         print(f"The day folders were not updated: {exc}", flush=True)
+    try:
+        pack.run(config)
+    except (pack.PackRefused, OSError, sqlite3.Error) as exc:
+        # The grid draws the thumbnails without them, and the website packs as it starts.
+        print(f"The textures were not updated: {exc}", flush=True)
 
 
 # --- the last word ------------------------------------------------------------------
