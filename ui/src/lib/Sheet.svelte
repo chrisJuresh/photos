@@ -4,6 +4,9 @@
   // imperative core, which is the code step 6 measured. `key` changing is the
   // signal to start over on a new predicate.
   import { onMount, untrack } from "svelte";
+  import { createBearings } from "./bearings.js";
+  import DateLabel from "./DateLabel.svelte";
+  import { dayLabel } from "./day.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
@@ -18,6 +21,8 @@
     look = "plain",
     // Whether this sheet has the window. An inactive one is hidden and keeps its place.
     active = true,
+    // Whether the order is by capture time, so that a place in it is a date.
+    dated = false,
     // The saved rule set's `dir_under` excludes, lowercased. The folder chip is
     // drawn from them and not from its own state, so a folder excluded from
     // screen 6's table reddens the tiles in it too.
@@ -46,6 +51,7 @@
 
   let canvas = $state(null);
   let sentinel = $state(null);
+  let entry = $state(null);
   let instance = null;
   let started = "";
 
@@ -116,6 +122,89 @@
     }
   }
 
+  // ------------------------------------------------- finding the way around
+
+  const bearings = createBearings();
+  let behind = true; // the sheet may have rows `bearings` has not
+  let ended = false;
+
+  function takeBearings() {
+    if (behind && canvas.clientWidth > 0) {
+      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended);
+      behind = false;
+    }
+    return bearings;
+  }
+
+  // The canvas starts as far down the page as the header reaches, so the page's own scroll
+  // position is the canvas's y just under the header.
+  const dayAt = (y) => (active ? takeBearings().itemAt(y)?.d : undefined);
+
+  let goal = null; // the x that Up and Down keep to
+
+  // Keys while a tile has the focus. With none focused they are the browser's, and scroll.
+  function onkeydown(event) {
+    const tile = event.target.closest(".tile");
+    if (!tile || event.ctrlKey || event.altKey || event.metaKey) return;
+    const at = Number(tile.dataset.index);
+    if (event.key === "Tab" && event.shiftKey) {
+      // Out of the sheet, not back to the way in.
+      entry.tabIndex = -1;
+      setTimeout(() => (entry.tabIndex = 0));
+      return;
+    }
+    if (event.key === "Enter" || (event.key === " " && selecting)) {
+      event.preventDefault();
+      if (!event.repeat) onActivate(instance.at(at).item, tile, at, event.shiftKey);
+      return;
+    }
+    const next = takeBearings().step(at, event.key, window.innerHeight - canvas.offsetTop, goal);
+    if (!next) return;
+    event.preventDefault();
+    goal = next.goal;
+    if (next.at !== at) goTo(next.at);
+  }
+
+  async function goTo(at) {
+    reveal(at);
+    if (!instance.at(at).tile) await instance.walkTo(at);
+    instance.focus(at);
+  }
+
+  // Scroll a row into the window, clear of the header and of select mode's bar, and no
+  // further than that takes.
+  function reveal(at) {
+    const { top, height } = bearings.rowOf(at);
+    const foot = selecting ? 78 : 14;
+    const least = top + height + canvas.offsetTop + foot - window.innerHeight;
+    if (window.scrollY > top) window.scrollTo(0, top);
+    else if (window.scrollY < least) window.scrollTo(0, least);
+  }
+
+  // Tab reaches `entry`, which hands over to the first photograph in the window: one stop
+  // and not one per tile. Not the canvas itself, which the browser would scroll to.
+  function onentry() {
+    const at = takeBearings().firstBelow(window.scrollY);
+    if (at >= 0) goTo(at);
+  }
+
+  function onfocusin(event) {
+    const tile = event.target.closest(".tile");
+    const item = tile && instance.at(Number(tile.dataset.index)).item;
+    if (!item) return;
+    const day = item.d ? dayLabel(item.d) : "No date";
+    tile.setAttribute("role", "button");
+    tile.setAttribute("aria-label", item.n > 1 ? `${day}, stack of ${item.n}` : day);
+  }
+
+  function steer() {
+    entry.tabIndex = 0;
+    entry.addEventListener("focus", onentry);
+    canvas.addEventListener("keydown", onkeydown);
+    canvas.addEventListener("pointerdown", () => (goal = null));
+    canvas.addEventListener("focusin", onfocusin);
+  }
+
   // The grid's tickbox. Added to every tile ever created rather than when select
   // mode turns on: `extend` runs once at creation and a tile outlives the
   // toggle, so what the toggle moves is a class on the canvas and nothing else.
@@ -147,7 +236,13 @@
             onMenu(item, tile, at, event.clientX, event.clientY);
           }
         : null,
-      onState: (state) => onState(state),
+      onState: (state) => {
+        behind = true;
+        ended = state.exhausted ?? ended;
+        // Page by page between frames, rather than the whole library under the first scroll.
+        if (dated) requestIdleCallback(() => canvas && takeBearings());
+        onState(state);
+      },
       sweepStart: (item, at) => onSweepStart(item, at),
       sweepMove: (swept) => onSweepMove(swept),
       sweepEnd: () => onSweepEnd(),
@@ -172,6 +267,7 @@
     started = key;
     instance.setSweeping(selecting);
     instance.setActive(active);
+    if (!triage) steer();
     return () => instance?.destroy();
   });
 
@@ -201,6 +297,7 @@
     instance.setActive(awake);
     if (!awake) return;
     instance.setLook(drawn);
+    behind = true;
     if (next !== started) {
       started = next;
       instance.reset();
@@ -282,6 +379,23 @@
   });
 </script>
 
+<svelte:window onresize={() => (behind = true)} />
+
+{#if dated}
+  <DateLabel {dayAt} />
+{/if}
+
+<div class="entry" hidden={!active} bind:this={entry}></div>
+
 <main class="canvas" class:selecting class:framed={look === "framed"} hidden={!active} bind:this={canvas}>
   <div class="sentinel" bind:this={sentinel}></div>
 </main>
+
+<style>
+  /* Fixed, so that focusing it scrolls nothing. */
+  .entry {
+    position: fixed;
+    top: 0;
+    outline: none;
+  }
+</style>

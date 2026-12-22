@@ -387,12 +387,15 @@ def _day_range(day: str) -> list[str]:
     return [day, day + "~"]
 
 
+def day_in(sort_key: str) -> str | None:
+    """The day in a sort key, or None for the '-' an undated photo sorts on."""
+    return sort_key[:10] if _DAY.match(sort_key[:10]) else None
+
+
 def day_of(conn, photo_id: int) -> tuple[str | None] | None:
     """The day a photo was taken, as a row: `(None,)` if undated, None if no such photo."""
     row = conn.execute("SELECT sort_key FROM photo WHERE id = ?", (photo_id,)).fetchone()
-    if row is None:
-        return None
-    return (row[0][:10] if _DAY.match(row[0][:10]) else None,)
+    return None if row is None else (day_in(row[0]),)
 
 
 def around(conn, day: str, kinds: tuple[str, ...]) -> dict:
@@ -481,7 +484,7 @@ def where(query: Query) -> tuple[list[str], list]:
 # Where the caller finds the sort key of a `page_sql` row, which is what a keyset
 # cursor is built from. By position, so a column added in the middle would break
 # the paging silently.
-KEY = 5
+KEY = 6
 
 # Which stack a tile is in: the owner's correction, else the computed one, else alone.
 _STACK = "coalesce(sx.stack, st.stack, f.sha256)"
@@ -493,7 +496,7 @@ LEFT JOIN state.stack_cover AS sc ON sc.sha256 = f.sha256"""
 def page_sql(query: Query, cursor) -> tuple[str, list]:
     """The page query and its parameters, minus the LIMIT value.
 
-    Unstacked only, and the same six columns in both modes: a stacked page is a
+    Unstacked only: a stacked page is a
     slice of `assignment_sql`'s own pass and never a keyset read of its own, so
     there is nothing left for this to carry on a grouping's behalf.
     """
@@ -504,7 +507,7 @@ def page_sql(query: Query, cursor) -> tuple[str, list]:
         comparison = "<" if sort.descending else ">"
         terms.append(f"({sort.key}, p.id) {comparison} (?, ?)")
         params += [cursor[0], cursor[1]]
-    columns = f"p.id, f.sha256, f.width, f.height, f.thumbhash, {sort.key}"
+    columns = f"p.id, f.sha256, f.width, f.height, f.thumbhash, p.sort_key, {sort.key}"
     sql = (
         f"SELECT {columns}\n"
         "FROM photo AS p\n"
