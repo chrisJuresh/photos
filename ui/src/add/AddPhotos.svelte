@@ -40,8 +40,14 @@
 
   // Quick while something is running, and still now and then when nothing is: the job may
   // have been started from another tab.
+  // The tab says how it is going, since the page need not be looked at meanwhile.
+  $effect(() => {
+    const now = { scan: "Looking for photos", add: "Adding photos" }[status?.running];
+    const then = { review: "Ready to review", done: "Photos added" }[phase];
+    document.title = now ? `${now}…` : (then ?? "Add photos");
+  });
+
   onMount(() => {
-    document.title = "Add photos";
     let timer = 0;
     const tick = async () => {
       if (status === null || status.running || !failed) await refresh();
