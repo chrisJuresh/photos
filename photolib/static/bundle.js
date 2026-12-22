@@ -6251,7 +6251,7 @@ function Pv(t) {
   return t?.endsWith("-alone") ?? !1;
 }
 const fn = 4, pa = 220, Cv = 340, eo = {
-  deck: { steps: [13, 8, 5, 3, 2], lean: 0.5 },
+  deck: { steps: [5, 4, 3, 2, 1], lean: 0.3 },
   solitaire: { steps: [14, 8, 5, 3], lean: 0 },
   framed: { steps: [14, 9, 6], lean: 0 }
 }, Lv = 3;
