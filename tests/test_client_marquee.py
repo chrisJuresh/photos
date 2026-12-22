@@ -117,7 +117,7 @@ def test_the_last_tile_of_a_row_reaches_the_right_edge():
     """`rowBoxes` hands the rounding remainder to the last tile, so the row is
     exactly `avail` wide. The hit-test inherits that by sharing the walk."""
     items = [{"w": 3, "h": 2}, {"w": 4, "h": 5}, {"w": 1, "h": 1}]
-    rows = [{"top": 0, "height": 137, "from": 0, "to": 3}]
+    rows = [{"top": 0, "height": 433, "from": 0, "to": 3}]  # (1440 - 8) / 3.3, rounded down
     assert swept(1439, 0, 1440, 100, rows=rows, items=items, avail=1440) == [2]
 
 

@@ -119,6 +119,7 @@ export function createSheet(canvas, sentinel, options) {
   // tiles they collapsed are what the count pane says instead of it while
   // stacking is on, and nothing here uses them for anything but reporting.
   let tiles = null;
+  let stacked = null; // how many of the rows are stacks and not one photograph
   let exhausted = false;
   let inflight = false;
   let width = 0;
@@ -422,6 +423,7 @@ export function createSheet(canvas, sentinel, options) {
     if (typeof body.stacks === "number") {
       total = body.stacks;
       tiles = typeof body.total === "number" ? body.total : null;
+      stacked = body.stacked ?? null;
     } else if (typeof body.total === "number") {
       total = body.total;
     }
@@ -429,7 +431,7 @@ export function createSheet(canvas, sentinel, options) {
 
   async function readPages() {
     const mine = generation;
-    onState({ loading: true, count: items.length, exhausted, total, tiles });
+    onState({ loading: true, count: items.length, exhausted, total, tiles, stacked });
     try {
       do {
         const body = await options.fetchPage(cursor);
@@ -442,14 +444,14 @@ export function createSheet(canvas, sentinel, options) {
         size(body);
         pack(exhausted);
         render();
-        onState({ loading: true, count: items.length, exhausted, total, tiles });
+        onState({ loading: true, count: items.length, exhausted, total, tiles, stacked });
       } while (!exhausted && needsMore());
     } catch (err) {
       if (mine === generation) onState({ error: String(err) });
     } finally {
       if (mine === generation) {
         inflight = false;
-        onState({ loading: false, count: items.length, exhausted, total, tiles });
+        onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
       }
     }
   }
@@ -537,7 +539,7 @@ export function createSheet(canvas, sentinel, options) {
     } finally {
       if (mine === generation) {
         inflight = false;
-        onState({ loading: false, count: items.length, exhausted, total, tiles });
+        onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
       }
     }
   }
@@ -734,6 +736,7 @@ export function createSheet(canvas, sentinel, options) {
       // old one would reserve the previous screen's height for this one.
       total = null;
       tiles = null;
+      stacked = null;
       exhausted = false;
       canvas.style.height = "0px";
       window.scrollTo(0, 0);

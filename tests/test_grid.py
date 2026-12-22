@@ -1010,7 +1010,10 @@ def test_a_stacked_page_carries_both_of_the_count_panes_numbers(stacked):
     assert first["stacks"] == 38
     assert first["total"] == 74
     assert len(first["photos"]) < first["stacks"]
-    assert len(walk_stacked(stacked.port, "stack=on")) == first["stacks"]
+    rows = walk_stacked(stacked.port, "stack=on")
+    assert len(rows) == first["stacks"]
+    assert first["stacked"] == sum(size > 1 for _, size in rows)
+    assert 0 < first["stacked"] < first["stacks"]
 
     filtered = get_json(stacked.port, "/api/photos?limit=1000&stack=on&orient=portrait")
     assert filtered["stacks"] == len(filtered["photos"])

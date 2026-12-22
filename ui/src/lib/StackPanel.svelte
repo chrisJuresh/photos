@@ -22,7 +22,7 @@
 
   function regroup(change) {
     const next = { ...stacking, ...change };
-    if (selected.stacks > 0) pending = next;
+    if (selected.photos > 0) pending = next;
     else onstack(next);
   }
 

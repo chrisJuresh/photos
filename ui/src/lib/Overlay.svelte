@@ -46,10 +46,11 @@
   // What the frames keep clear of: the actions along the bottom and, where there is
   // width for it, a lane down each side for the arrows. On a narrow window the arrows
   // drop to the ends of the bottom row instead.
-  const TOP = 28;
   const BOTTOM = 84;
   const PUCK = 44;
   const narrow = $derived(width < 640);
+  // The close button stands in the side lane, or above the frames where there is none.
+  const TOP = $derived(narrow ? 64 : 28);
   const SIDE = $derived(narrow ? 12 : 72);
 
   // A tile that stood for one photograph opens as one frame, so the label has
@@ -415,6 +416,12 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5l7 7-7 7" /></svg>
     </button>
   </div>
+
+  <div class="lane close" style:width="{PUCK}px" style:right="{narrow ? SIDE : (SIDE - PUCK) / 2}px">
+    <button class="glass puck" type="button" use:refract title="Close" aria-label="Close" onclick={leave}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg>
+    </button>
+  </div>
 </div>
 
 <style>
@@ -741,7 +748,12 @@
     translate: none;
   }
 
-  /* The two arrows. Round, so the radius is the one thing about the material
+  .lane.close {
+    top: 14px;
+    translate: none;
+  }
+
+  /* The arrows and the close button. Round, so the radius is the one thing about the material
      they state for themselves; everything else — the blur, the tint, the
      fresnel, the glare, the refraction `use:refract` fills in — is the header's,
      because a second visual language for one control would show. */
@@ -779,7 +791,7 @@
   /* Gone while the pointer is still, back the moment it moves. A photograph
      being looked at is not flanked by furniture; a reader reaching for the
      furniture has already moved the pointer by the time they need it. */
-  .pane.resting .puck {
+  .pane.resting .lane:not(.close) .puck {
     opacity: 0;
   }
 
