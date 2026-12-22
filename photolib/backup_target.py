@@ -417,7 +417,8 @@ class SshTarget:
 
     def _command(self, script: str, args: tuple[str, ...]) -> list[str]:
         remote = shlex.join(["sh", "-c", "set -eu\numask 077\n" + script, "sh", self.root, *args])
-        options = ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
+        # ConnectTimeout also ends the wait on a server that accepts and then says nothing.
+        options = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30"]
         return [self.ssh or _ssh(), *options, self.host, remote]
 
     def _run(self, script: str, *args: str, feed=None, drain=None) -> bytes:

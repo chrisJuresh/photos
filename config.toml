@@ -26,8 +26,8 @@ substrate_root = 'E:\photolib\substrate'
 days_root = 'G:\Photos by day'
 
 # Where `python -m photolib.backup` copies everything: `host:/absolute/path` over
-# ssh, or a plain directory.
-backup_target = 'a3server:/mnt/bay6/photolib'
+# ssh, or a plain directory. The folder above it must be one that login may write to.
+backup_target = 'a3server:/mnt/bay6/photolib-backup/photolib'
 
 # catalog is regenerable; state holds the triage decisions and is not.
 catalog_db = 'E:\photolib\catalog.sqlite3'

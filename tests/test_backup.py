@@ -235,6 +235,7 @@ def test_a_backup_holds_the_whole_gallery_and_no_secret(site, either):
     if isinstance(target, SshTarget):  # no file name reached a command line
         for argv in target.popen.calls:
             assert argv[0] == "ssh.exe" and argv[-2] == "server" and "BatchMode=yes" in argv
+            assert "ConnectTimeout=30" in argv
             assert not re.search(r"[0-9a-f]{64}|P 1", argv[-1])
 
 
