@@ -1116,6 +1116,14 @@ def test_an_unstacked_page_still_pages_on_the_index(planner):
             assert "SCAN file" not in plan, plan
 
 
+def test_the_view_made_ready_at_start_is_the_one_a_browser_opens_on(stacked):
+    stacked.server.invalidate()
+    stacked.server.warm()
+    ready = set(stacked.server._assignments)
+    get_json(stacked.port, "/api/photos?limit=200&stack=on&level=balanced")
+    assert set(stacked.server._assignments) == ready and len(ready) == 1
+
+
 def test_the_assignment_reads_membership_by_key_and_does_not_sort_the_library(planner):
     """What the one pass per view is allowed to cost. The default sort's order
     is `photo_sort`'s, so the assignment must not build a temp b-tree to produce

@@ -11,7 +11,7 @@ const TALLEST = 300;
 const GAP = 6; // between photographs
 const PAD = 8; // inside a panel
 const APART = 12; // beside a panel
-const STRIP = 38; // above the photographs, where any panel in the row needs it
+const STRIP = 42; // above the photographs, where any panel in the row needs it
 const DAY = 58;
 
 const aspect = (item) => (item.w && item.h ? Math.min(Math.max(item.w / item.h, 0.5), 2.4) : 1);
@@ -52,22 +52,21 @@ export function lay(shots, width) {
     rows.push({ day, top, height: DAY, indices });
     top += DAY;
     for (const unit of mine) {
-      const piece = { unit, items: unit.items, first: true };
+      const piece = { unit, items: unit.items, first: true, last: true };
       if (heightOf([piece], width) < TARGET * 0.8) {
-        // Too many for one row: rows of its own, so its panel never wraps mid-row.
+        // Too many for one row: rows of its own under one panel, and the last of them no
+        // larger than the first, so look-alikes are compared at one size.
         flush();
-        let items = [];
-        let first = true;
+        const lines = [[]];
         for (const item of unit.items) {
-          items.push(item);
-          if (heightOf([{ unit, items }], width) <= TARGET) {
-            top = place(rows, [{ unit, items, first }], top, width);
-            items = [];
-            first = false;
-          }
+          if (heightOf([{ unit, items: lines.at(-1) }], width) <= TARGET) lines.push([]);
+          lines.at(-1).push(item);
         }
-        if (items.length) row = [{ unit, items, first }];
-        flush();
+        const most = heightOf([{ unit, items: lines[0] }], width);
+        lines.forEach((items, n) => {
+          const last = n === lines.length - 1;
+          top = place(rows, [{ unit, items, first: !n, last }], top, width, most);
+        });
         continue;
       }
       const without = heightOf(row, width);
@@ -99,12 +98,17 @@ function heightOf(pieces, width) {
   return sum ? room / sum : Infinity;
 }
 
-function place(rows, pieces, top, width) {
+/** `most` is the height of the row above, in a group that has several. */
+function place(rows, pieces, top, width, most = 0) {
   const full = heightOf(pieces, width);
-  const exact = full <= TALLEST ? full : TARGET; // a short last row is not stretched
+  // A short last row is not stretched.
+  const exact = most ? Math.min(full, most) : full <= TALLEST ? full : TARGET;
   const height = Math.round(exact);
   const panelled = pieces.some(framed);
-  const y = panelled ? (pieces.some((piece) => framed(piece) && piece.first) ? STRIP : PAD) : 0;
+  const { first, last } = pieces[0];
+  const y = panelled && first ? STRIP : 0;
+  const foot = last ? PAD : GAP;
+  if (panelled && rows.at(-1)?.panels?.length === 0) top += APART - GAP;
   const tiles = [];
   const panels = [];
   let x = 0;
@@ -122,12 +126,13 @@ function place(rows, pieces, top, width) {
     if (framed(piece)) {
       x += PAD;
       const { g, size } = piece.unit;
-      panels.push({ g, size, x: left, w: Math.round(x) - left, h: y + height + PAD, label: piece.first });
+      const w = most ? width : Math.round(x) - left;
+      panels.push({ g, size, x: left, w, h: y + height + foot, label: first, last });
     }
   });
-  const total = y + height + (panelled ? PAD : 0);
+  const total = y + height + (panelled ? foot : 0);
   rows.push({ top, height: total, tiles, panels });
-  return top + total + (panelled ? APART : GAP);
+  return top + total + (panelled ? (last ? APART : 0) : GAP);
 }
 
 /** The shot a key moves to from `index`, or `index` where there is nothing that way. */
@@ -152,6 +157,15 @@ export function move(rows, index, key) {
   ).index;
 }
 
+/** The first shot of the group after the one `index` is in, or before it. */
+export function leap(members, index, by) {
+  let at = index;
+  while (members[at]?.g === members[index].g) at += by;
+  if (!members[at]) return index;
+  while (by < 0 && members[at - 1]?.g === members[at].g) at -= 1;
+  return at;
+}
+
 /** The best of a look-alike group: the sharpest and best exposed, as the stacks judge it. */
 export function bestOf(group) {
   return group.reduce((best, shot) => ((shot.score ?? -1e9) > (best.score ?? -1e9) ? shot : best));
@@ -168,11 +182,24 @@ export const VIEWS = {
 
 export function groupsOf(shots) {
   const groups = new Map();
-  for (const shot of shots) groups.set(shot.g, [...(groups.get(shot.g) ?? []), shot]);
+  for (const shot of shots) {
+    if (groups.has(shot.g)) groups.get(shot.g).push(shot);
+    else groups.set(shot.g, [shot]);
+  }
   return groups;
 }
 
-export const inView = (view, shots, kept) => {
-  const groups = groupsOf(shots);
-  return shots.filter((shot) => VIEWS[view].has(shot, groups, kept));
-};
+/** Photographs turned down before are never drawn beside new ones, so they are not grouped
+ * with them either: "Keep best" must not choose one that is out of sight. */
+export const apart = (shots) => shots.map((shot) => (shot.old ? { ...shot, g: `old ${shot.g}` } : shot));
+
+/** What a view holds, in the order `lay` draws it, so the next one along is the next index. */
+export function inView(view, shots, kept, groups = groupsOf(shots)) {
+  const found = shots.filter((shot) => VIEWS[view].has(shot, groups, kept));
+  const all = units(found);
+  return [...new Set(all.map((unit) => unit.day))].flatMap((day) =>
+    all
+      .filter((unit) => unit.day === day)
+      .flatMap((unit) => unit.items.flatMap((item) => found[item.index] ?? [])),
+  );
+}

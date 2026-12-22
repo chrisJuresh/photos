@@ -5,6 +5,7 @@ from __future__ import annotations
 from client_js import call, needs_node
 
 REVIEW = "ui/src/add/review.js"
+API = "ui/src/add/api.js"
 WIDTH = 1500
 
 pytestmark = needs_node
@@ -51,6 +52,17 @@ def test_a_burst_too_long_for_a_row_has_rows_of_its_own():
     assert [p["label"] for row in rows for p in row.get("panels", [])] == [True] + [False] * (len(own) - 1)
 
 
+def test_a_long_burst_is_one_panel_with_its_photographs_at_one_size():
+    rows = [row for row in lay([shot(f"b{i}", "x") for i in range(9)]) if "tiles" in row]
+    assert len(rows) > 1
+    assert [(row["panels"][0]["label"], row["panels"][0]["last"]) for row in rows] == [
+        (n == 0, n == len(rows) - 1) for n in range(len(rows))]
+    for above, below in zip(rows, rows[1:]):
+        assert above["top"] + above["panels"][0]["h"] == below["top"]  # no gap in the panel
+        assert above["panels"][0]["w"] == below["panels"][0]["w"] == WIDTH
+    assert len({tile["h"] for row in rows for tile in row["tiles"]}) == 1
+
+
 def test_a_day_has_a_heading_and_an_unsure_date_has_none_of_its_own():
     rows = lay([shot("a"), shot("b", t="2025-06-15T00:00:01"), shot("c", sure=False)])
     assert [row["day"] for row in rows if "day" in row] == ["2025-06-14", "2025-06-15", ""]
@@ -75,6 +87,26 @@ def test_arrows_step_through_shots_and_pass_over_the_library():
     assert call(REVIEW, "move", rows, 11, "ArrowDown") == 11
 
 
+def test_up_and_down_in_the_large_view_go_to_the_first_of_the_next_group():
+    members = [shot("a", "x"), shot("b", "x"), shot("c"), shot("d", "y"), shot("e", "y")]
+    assert [call(REVIEW, "leap", members, at, 1) for at in range(5)] == [2, 2, 3, 3, 4]
+    assert [call(REVIEW, "leap", members, at, -1) for at in range(5)] == [0, 1, 0, 2, 2]
+
+
+def test_a_view_is_in_the_order_it_is_drawn():
+    shots = [shot("a", "x"), shot("b"), shot("c", "x"), shot("d", sure=False), shot("e")]
+    kept = {s["s"]: True for s in shots}
+    members = call(REVIEW, "inView", "all", shots, kept)
+    assert [s["s"] for s in members] == ["a", "c", "b", "e", "d"]
+    assert [i for line in drawn(lay(members)) for i in line] == list(range(5))
+
+
+def test_one_turned_down_before_is_not_grouped_with_the_new():
+    shots = call(REVIEW, "apart", [shot("a", "x"), shot("b", "x", old=True), shot("c", "x", old=True)])
+    assert shots[0]["g"] == "x"
+    assert shots[1]["g"] == shots[2]["g"] != "x"
+
+
 def test_the_views_hold_what_they_say():
     shots = [shot("a", "x"), shot("b", "x"), shot("c", hint="blurry"), shot("d", old=True)]
     kept = {"a": True, "b": False, "c": True, "d": False}
@@ -91,3 +123,11 @@ def test_the_views_hold_what_they_say():
 
 def test_the_best_is_the_highest_scored():
     assert call(REVIEW, "bestOf", [shot("a", score=1), shot("b", score=3), shot("c", score=2)])["s"] == "b"
+
+
+def test_a_long_path_keeps_its_drive_and_its_end():
+    assert call(API, "shortPath", "E:\\DCIM") == "E:\\DCIM"
+    long = "C:\\Users\\me\\Pictures\\Camera uploads\\2026\\Highlands\\Card two"
+    short = call(API, "shortPath", long, 40)
+    assert short.startswith("C:\\") and short.endswith("\\Highlands\\Card two")
+    assert "Users" not in short and len(short) <= 45

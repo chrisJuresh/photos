@@ -540,7 +540,9 @@ function encode(width, height, sample) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const context = canvas.getContext("2d");
+  // Kept off the graphics card: `toDataURL` reads it straight back, which waits for whatever
+  // else the card is doing, and everything on the page waits with it.
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   const image = context.createImageData(width, height);
   const pixels = image.data;
   const count = width * height;
