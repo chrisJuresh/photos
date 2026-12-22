@@ -10,3 +10,13 @@ export function dayLabel(day, style = "long") {
     year: "numeric",
   });
 }
+
+const MONTH = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+
+/** The month a day is in, by name; null is a photograph with no date.
+ * @param {string | null} day */
+export function monthLabel(day) {
+  if (!day) return "No date";
+  const [year, month] = day.split("-").map(Number);
+  return MONTH.format(new Date(year, month - 1));
+}

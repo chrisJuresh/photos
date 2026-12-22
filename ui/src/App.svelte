@@ -773,6 +773,13 @@
     menu = { item, tile, at, x, y };
   }
 
+  // Back to the photograph it was opened on, for the keyboard.
+  function closeMenu() {
+    const at = menu?.at ?? null;
+    menu = null;
+    if (at !== null) front?.focusTile(at);
+  }
+
   // Bound to the photograph it opened on, because choosing closes the menu first.
   function actionsOn({ item, tile, at }) {
     return [
@@ -1051,6 +1058,7 @@
           {selectedKeys}
           look={mode === "grid" ? look : "plain"}
           active={!day}
+          dated={mode === "grid" && (sort === "newest" || sort === "oldest")}
           onMenu={mode === "grid" ? openMenu : null}
           onActivate={activate}
           onOverride={override}
@@ -1110,7 +1118,7 @@
 {/if}
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu)} onclose={() => (menu = null)} />
+  <ContextMenu x={menu.x} y={menu.y} items={actionsOn(menu)} onclose={closeMenu} />
 {/if}
 
 {#if failed}

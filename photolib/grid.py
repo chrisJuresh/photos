@@ -305,6 +305,7 @@ def _photo(row) -> dict:
         # Always present, null until step 9 computes ThumbHash. A key that
         # gains a value is not a contract change; a key that appears is.
         "th": base64.b64encode(row[4]).decode("ascii") if row[4] is not None else None,
+        "d": browse.day_in(row[5]),  # null when undated
     }
 
 
@@ -401,7 +402,7 @@ def _by_id(conn: sqlite3.Connection, ids: list[int]) -> dict:
     if not ids:
         return {}
     sql = (
-        "SELECT p.id, f.sha256, f.width, f.height, f.thumbhash "
+        "SELECT p.id, f.sha256, f.width, f.height, f.thumbhash, p.sort_key "
         "FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256 "
         f"WHERE p.id IN ({', '.join('?' * len(ids))})"
     )

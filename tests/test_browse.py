@@ -282,7 +282,7 @@ def test_each_sort_pages_to_exhaustion_without_gap_or_repeat(catalog, name):
         rows = catalog.execute(sql, [*params, 2]).fetchall()
         if not rows:
             break
-        photo_id, key = rows[0][0], rows[0][5]
+        photo_id, key = rows[0][0], rows[0][browse.KEY]
         seen.append(photo_id)
         if len(rows) == 1:
             break

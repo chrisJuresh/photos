@@ -854,6 +854,7 @@ code,
    what separates it from a photograph as dark as itself. */
 .tally-chip {
   position: absolute;
+  z-index: 1; /* over the wash of a selected one */
   right: 8px;
   bottom: 8px;
   display: flex;
@@ -885,6 +886,21 @@ code,
   stroke-width: 1.2;
   stroke-linecap: round;
   opacity: 0.8;
+}
+
+/* Where the arrow keys are. In the gap around the photograph, over its neighbours. */
+.tile:focus-visible {
+  z-index: 3;
+  outline: none;
+}
+
+.tile:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 3px solid var(--accent);
+  border-radius: 7px;
+  pointer-events: none;
 }
 
 /* The photograph a day was opened from. */
@@ -1033,19 +1049,24 @@ code,
 .tick {
   display: none;
   position: absolute;
-  top: 5px;
-  left: 5px;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--r-1);
-  border: 1.5px solid rgba(255, 255, 255, 0.75);
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(6px);
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  /* White inside a dark hairline, so one of the two shows on any photograph. */
+  border: 1.5px solid #fff;
+  background: rgba(12, 12, 16, 0.4);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
   pointer-events: none;
 }
 
 .canvas.selecting .tick {
   display: block;
+}
+
+.canvas.selecting .tile:hover .tick {
+  background: rgba(12, 12, 16, 0.64);
 }
 
 /* Selected: the accent, and a check drawn as two borders rather than a glyph, so
@@ -1058,25 +1079,33 @@ code,
 .canvas.selecting .tile[data-selected="on"] .tick::after {
   content: "";
   position: absolute;
-  left: 5px;
-  top: 1px;
-  width: 4px;
-  height: 9px;
+  left: 6px;
+  top: 2px;
+  width: 7px;
+  height: 12px;
   border: solid var(--accent-ink);
-  border-width: 0 2px 2px 0;
+  border-width: 0 2.5px 2.5px 0;
   transform: rotate(45deg);
 }
 
-/* The tile itself says so too. A tickbox 18px across is not legible across a
-   sheet of two hundred tiles, and the selected set is the thing being read. Drawn over
-   the photograph: an outline on the tile is painted under it. */
+/* The photograph itself says so too: a tick is not legible across two hundred tiles. A
+   wash reads from further off than a frame does, so the frame can be fine. Drawn over the
+   photograph: an outline on the tile is painted under it. */
 .canvas.selecting .tile[data-selected="on"] .tile-photo::after {
   content: "";
   position: absolute;
   inset: 0;
-  border: 3px solid var(--accent);
+  border: 2px solid var(--accent);
   border-radius: inherit;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: none;
   pointer-events: none;
+}
+
+/* The whole stack is selected and not only its cover. */
+.canvas.selecting .tile[data-selected="on"] .print::after {
+  background: var(--accent);
+  opacity: 0.5;
 }
 
 /* A drag across tiles is a gesture, not a text selection, and the browser will

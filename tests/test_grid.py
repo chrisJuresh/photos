@@ -360,7 +360,7 @@ def test_first_page_shape(grid):
     assert body["kind"] == list(DEFAULT_KINDS)
     assert len(body["photos"]) == 5
     photo = body["photos"][0]
-    assert set(photo) == {"id", "s", "w", "h", "th"}
+    assert set(photo) == {"id", "s", "w", "h", "th", "d"}
     assert len(photo["s"]) == 64
     # The cursor names the last row of the page, and only the last row.
     assert body["next"]["before_id"] == body["photos"][-1]["id"]
@@ -421,6 +421,22 @@ def test_undated_photos_sort_last(make_grid):
     conn.close()
     ids, _ = walk(grid.port)
     assert ids[-2:] == [7, 3]
+
+
+@pytest.mark.parametrize("sort", ["newest", "largest"])
+def test_each_row_says_which_day_it_was_taken(make_grid, sort):
+    """The capture day whatever the order, and null where there is none to give."""
+    grid = make_grid(count=10)
+    conn = sqlite3.connect(grid.roots.catalog_db)
+    conn.execute("UPDATE photo SET sort_key = ? WHERE id = 3", (synthetic.UNDATED,))
+    conn.commit()
+    keys = dict(conn.execute("SELECT id, sort_key FROM photo"))
+    conn.close()
+    for stack in ("", "&stack=on"):
+        photos = get_json(grid.port, f"/api/photos?sort={sort}{stack}")["photos"]
+        assert {one["id"]: one["d"] for one in photos} == {
+            one: None if one == 3 else keys[one][:10] for one in keys
+        }
 
 
 def test_every_page_carries_the_length_of_the_whole_walk(make_grid):
@@ -680,7 +696,7 @@ def test_a_stacked_page_returns_one_tile_per_stack(stacked):
     assert len(body["photos"]) == len(groups) == 38
     assert sum(photo["n"] for photo in body["photos"]) == len(stacked.rows)
     assert all(
-        set(photo) == {"id", "s", "w", "h", "th", "n", "k"}
+        set(photo) == {"id", "s", "w", "h", "th", "d", "n", "k"}
         | ({"m"} if photo["n"] > 1 else set())
         for photo in body["photos"]
     )
@@ -1038,7 +1054,7 @@ def test_the_stack_count_is_the_assignment_and_not_a_second_pass(stacked):
 def test_stacking_off_returns_what_it_returned_before_stacking_existed(stacked):
     body = get_json(stacked.port, "/api/photos?limit=1000")
     assert set(body) == {"photos", "next", "kind", "sort", "limit", "total"}
-    assert set(body["photos"][0]) == {"id", "s", "w", "h", "th"}
+    assert set(body["photos"][0]) == {"id", "s", "w", "h", "th", "d"}
     assert len(body["photos"]) == body["total"] == len(stacked.rows)
 
 
@@ -1252,7 +1268,7 @@ def test_thumbhash_is_null_now_and_base64_later(make_grid):
     conn.close()
 
     photos = get_json(grid.port, "/api/photos")["photos"]
-    assert set(photos[0]) == {"id", "s", "w", "h", "th"}
+    assert set(photos[0]) == {"id", "s", "w", "h", "th", "d"}
     assert [p["th"] for p in photos if p["s"] == sha] == ["AQID"]
 
 
