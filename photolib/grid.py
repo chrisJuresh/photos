@@ -149,6 +149,9 @@ MAX_TOTALS = 512
 # the wrong one is one re-read.
 MAX_ASSIGNMENTS = 32
 
+# More than the catalog, and the most SQLite will map unless it is built otherwise.
+MMAP_BYTES = 2_147_418_112
+
 MAX_REVEAL_BODY = 1024
 # A rule body carries a predicate value -- a directory path or an `in` list --
 # so it is larger than a reveal's `{"id": N}`, and still nowhere near a bulk
@@ -595,6 +598,9 @@ class GridServer(ThreadingHTTPServer):
         if conn is None:
             conn = db.connect(self.roots.catalog_db, self.roots.state_db, read_only=True)
             conn.execute("PRAGMA query_only = ON")
+            # Read from the system's own copy of the file. SQLite's 2 MB cache holds far less
+            # than one pass over the tiles, and every connection would start with it empty.
+            conn.execute(f"PRAGMA mmap_size = {MMAP_BYTES}")
             self._local.conn = conn
         return conn
 
@@ -671,6 +677,12 @@ class GridServer(ThreadingHTTPServer):
                     del self._assignments[next(iter(self._assignments))]
                 self._assignments[query] = build_assignment(self.connection(), query)
             return self._assignments[query]
+
+    def warm(self) -> None:
+        """Count and stack the view a browser opens on, which takes about a second."""
+        view = browse.parse({"stack": [browse.STACK_ON]}, kinds=parse_kinds([]))
+        self.total(view)
+        self.assignment(view)
 
     def invalidate(self) -> None:
         """Drop everything memoised from the tile set. Called by a finished rebuild.
@@ -1195,6 +1207,7 @@ def main(argv: list[str] | None = None) -> int:
     # in front of the first paint the reader sees.
     totals = server.kind_totals()
     dimensions = server.facets()["dimensions"]
+    threading.Thread(target=server.warm, daemon=True).start()
     print(f"grid on {url}")
     print(f"  host allowlist  {sorted(server.allowed_hosts)}")
     print(f"  catalog         {roots.catalog_db}")
