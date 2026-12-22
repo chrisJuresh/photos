@@ -14,10 +14,10 @@ export const MAX_H = 340; // ...and the final one is not stretched past this to 
 // How a stack is drawn: its other photographs stand behind the cover like a deck of
 // cards, square on, each showing a strip of itself above the one in front. `steps` is
 // how far each card shows, nearest the cover first, so its length is how many are drawn.
-// Each shows a little over half of what the one in front does, as if seen going away.
+// Each shows less than the one in front, as if seen going away.
 // `lean` is how far a card draws in at each side for every pixel it stands above the cover.
 export const DECKS = {
-  deck: { steps: [13, 8, 5, 3, 2], lean: 0.5 },
+  deck: { steps: [5, 4, 3, 2, 1], lean: 0.3 },
   solitaire: { steps: [14, 8, 5, 3], lean: 0 },
   framed: { steps: [14, 9, 6], lean: 0 },
 };
