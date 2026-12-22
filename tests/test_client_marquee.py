@@ -22,7 +22,7 @@ from client_js import call, needs_node
 LAYOUT = "ui/src/lib/layout.js"
 
 GAP = 4  # layout.js's, restated so the boxes below are readable as arithmetic
-LEAD = 12  # room above the first row and between rows, as a stacked look opens
+LEAD = 12  # room above the first row and between rows, so the two are told apart
 ROW_GAP = GAP + LEAD
 H = 220
 AVAIL = H * 3 + GAP * 2  # 668
@@ -119,3 +119,18 @@ def test_the_last_tile_of_a_row_reaches_the_right_edge():
     items = [{"w": 3, "h": 2}, {"w": 4, "h": 5}, {"w": 1, "h": 1}]
     rows = [{"top": 0, "height": 137, "from": 0, "to": 3}]
     assert swept(1439, 0, 1440, 100, rows=rows, items=items, avail=1440) == [2]
+
+
+@needs_node
+def test_a_deck_above_its_cover_is_not_part_of_the_tile():
+    stack = {"id": 0, "w": 100, "h": 100, "m": [{"id": 0}, {"id": 1}, {"id": 2}]}
+    items = [stack, *ITEMS[1:]]
+    cover = call(LAYOUT, "strip", "deck", stack)
+    assert cover > 8
+
+    def caught(top, bottom):
+        rect = {"left": 10, "top": top, "right": 50, "bottom": bottom}
+        return call(LAYOUT, "tilesIn", ROWS, items, AVAIL, rect, "deck")
+
+    assert caught(LEAD + 2, LEAD + 8) == []
+    assert caught(LEAD + 2, LEAD + cover + 2) == [0]

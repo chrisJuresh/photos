@@ -15,7 +15,7 @@ LEVELS = [
     {"value": "balanced", "label": "Balanced"},
     {"value": "loose", "label": "Looser"},
 ]
-DEFAULT = {"on": True, "look": "solitaire", "level": None}
+DEFAULT = {"on": True, "look": "deck", "level": None}
 
 
 def setting(level=None, on=True, look="solitaire"):
