@@ -157,17 +157,22 @@
 
   form > * {
     min-height: 40px;
+    padding: 0 var(--s-5);
+    border-radius: var(--r-pill);
   }
 
   input {
     flex: 1;
     min-width: 0;
-    padding: 0 var(--s-3);
+  }
+
+  input::placeholder {
+    font-family: var(--font);
+    font-size: var(--fs-300);
   }
 
   .primary,
   .primary:hover:not(:disabled) {
-    padding: 0 var(--s-5);
     color: var(--accent-ink);
     background: var(--accent);
     border-color: transparent;

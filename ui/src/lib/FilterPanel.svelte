@@ -158,7 +158,7 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: var(--s-3) 0 0;
+    padding: var(--s-2) 0 0; /* the heading level with the first filter beside it */
   }
 
   header {

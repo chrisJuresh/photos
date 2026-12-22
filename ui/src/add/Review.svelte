@@ -5,7 +5,7 @@
   import { bytes, count } from "../lib/api.js";
   import { refract } from "../lib/glass.js";
   import ContextMenu from "../lib/ContextMenu.svelte";
-import { heading, imports, things } from "./api.js";
+  import { heading, imports, things } from "./api.js";
   import Ask from "./Ask.svelte";
   import { bestOf, groupsOf, inView, lay, move, VIEWS } from "./review.js";
   import Shot from "./Shot.svelte";
@@ -326,10 +326,10 @@ import { heading, imports, things } from "./api.js";
     <p>What you decided here is forgotten. The library and the photos stay as they are.</p>
   </Ask>
 {:else if asking === "keys"}
-  <Ask title="Keys" yes="Got it" onno={() => (asking = "")} onyes={() => (asking = "")}>
+  <Ask title="Keys" yes="Got it" back={false} onno={() => (asking = "")} onyes={() => (asking = "")}>
     <dl>
       {#each [["Arrows", "move"], ["Enter", "open or close the large view"], ["X", "discard, or take it back"], ["K", "keep"], ["B", "keep only the best of the look-alikes"], ["A", "keep all of the look-alikes"], ["Shift X", "discard all of the look-alikes"], ["U", "undo"]] as [key, does] (key)}
-        <dt>{key}</dt>
+        <dt>{#each key.split(" ") as cap (cap)}<kbd>{cap}</kbd>{/each}</dt>
         <dd>{does}</dd>
       {/each}
     </dl>
@@ -505,16 +505,28 @@ import { heading, imports, things } from "./api.js";
   dl {
     display: grid;
     grid-template-columns: auto 1fr;
+    align-items: center;
     gap: var(--s-2) var(--s-4);
     margin: 0;
   }
 
   dt {
-    font-weight: 600;
+    display: flex;
+    gap: var(--s-1);
+  }
+
+  kbd {
+    min-width: 24px;
+    padding: 2px 7px;
+    font: 500 var(--fs-200) / 1.5 var(--font);
+    text-align: center;
+    background: color-mix(in srgb, var(--glass-ink) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--glass-text) 22%, transparent);
+    border-radius: 5px;
   }
 
   dd {
     margin: 0;
-    color: var(--text-2);
+    color: color-mix(in srgb, var(--glass-text) 76%, transparent);
   }
 </style>

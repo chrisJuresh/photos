@@ -101,7 +101,8 @@ function heightOf(pieces, width) {
 
 function place(rows, pieces, top, width) {
   const full = heightOf(pieces, width);
-  const height = Math.round(full <= TALLEST ? full : TARGET); // a short last row is not stretched
+  const exact = full <= TALLEST ? full : TARGET; // a short last row is not stretched
+  const height = Math.round(exact);
   const panelled = pieces.some(framed);
   const y = panelled ? (pieces.some((piece) => framed(piece) && piece.first) ? STRIP : PAD) : 0;
   const tiles = [];
@@ -109,18 +110,19 @@ function place(rows, pieces, top, width) {
   let x = 0;
   pieces.forEach((piece, at) => {
     if (at) x += between(pieces[at - 1], piece);
-    const left = x;
+    const left = Math.round(x);
     if (framed(piece)) x += PAD;
     piece.items.forEach((item, n) => {
       if (n) x += GAP;
-      const w = Math.round(aspect(item) * height);
-      tiles.push({ index: item.index, twin: item.twin, x, y, w, h: height });
-      x += w;
+      // Edges are rounded and not widths, or the row creeps out past the page's.
+      const from = Math.round(x);
+      x += aspect(item) * exact;
+      tiles.push({ index: item.index, twin: item.twin, x: from, y, w: Math.round(x) - from, h: height });
     });
     if (framed(piece)) {
       x += PAD;
       const { g, size } = piece.unit;
-      panels.push({ g, size, x: left, w: x - left, h: y + height + PAD, label: piece.first });
+      panels.push({ g, size, x: left, w: Math.round(x) - left, h: y + height + PAD, label: piece.first });
     }
   });
   const total = y + height + (panelled ? PAD : 0);

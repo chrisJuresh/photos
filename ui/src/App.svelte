@@ -1056,6 +1056,18 @@
       />
     {/if}
 
+    {#if mode === "grid" && shown.total === 0 && !shown.loading}
+      <div class="nothing">
+        {#if Object.values(filters).some((values) => values.length) && !day}
+          <h2>No photos match these filters</h2>
+          <button onclick={() => (filters = {})}>Clear filters</button>
+        {:else}
+          <h2>No photos here yet</h2>
+          <button onclick={() => location.assign("/add")}>Add photos</button>
+        {/if}
+      </div>
+    {/if}
+
     {#if day}
       <Sheet
         bind:this={daySheet}
@@ -1099,6 +1111,26 @@
 {/if}
 
 <style>
+  .nothing {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--s-4);
+    padding-top: 26vh;
+  }
+
+  .nothing h2 {
+    margin: 0;
+    font-size: var(--fs-400);
+    font-weight: 500;
+    color: var(--text-2);
+  }
+
+  .nothing button {
+    padding: 0 var(--s-4);
+    border-radius: var(--r-pill);
+  }
+
   .modes {
     display: flex;
     gap: var(--s-1);

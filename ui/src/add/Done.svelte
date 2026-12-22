@@ -131,14 +131,20 @@
     margin-top: var(--s-5);
   }
 
+  .primary,
+  footer button {
+    min-height: 34px;
+    padding: 0 var(--s-4);
+    border-radius: var(--r-pill);
+  }
+
   .primary {
     display: inline-flex;
     align-items: center;
-    padding: 0 var(--s-4);
     font-weight: 500;
+    line-height: 1;
     color: var(--accent-ink);
     text-decoration: none;
     background: var(--accent);
-    border-radius: var(--r-2);
   }
 </style>

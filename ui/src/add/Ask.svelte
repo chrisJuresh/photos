@@ -2,7 +2,8 @@
   // One question, with the answer that does it on the right. Escape is no.
   import { refract } from "../lib/glass.js";
 
-  let { title, yes, onyes, onno, children } = $props();
+  // `back` is false where there is nothing to say no to.
+  let { title, yes, onyes, onno, back = true, children } = $props();
   let dialog = $state();
   $effect(() => dialog.showModal());
 </script>
@@ -20,7 +21,7 @@
   <h2>{title}</h2>
   {@render children()}
   <footer>
-    <button class="menu" onclick={onno}>Back</button>
+    {#if back}<button class="menu" onclick={onno}>Back</button>{/if}
     <button class="menu go" onclick={onyes}>{yes}</button>
   </footer>
 </dialog>
