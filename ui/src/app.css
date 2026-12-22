@@ -746,9 +746,9 @@ code,
   display: block;
 }
 
+/* No fade: it delays every photograph, and a screenful fading at once is a layer each. */
 .tile-photo img {
   opacity: 0;
-  transition: opacity 140ms var(--ease);
 }
 
 .tile.loaded .tile-photo img {
