@@ -97,10 +97,10 @@
   --header-top: 14px;
   --header-side: 650px;
   /* The bar never gets narrower than one row of pills at its widest: the longest sort,
-     "Worst quality" of the ten, with a two-figure filter count and the widest stack count
-     beside it, measured at 652 of pills and 24 of padding. A floor that only fits the
-     default gives way to a sort. Past it the side margin gives way instead, which keeps
-     the shipped 650 from collapsing the header on a window under about 2000px.
+     "Worst quality" of the ten, with a two-figure filter count beside it, and some room
+     to spare. A floor that only fits the default gives way to a sort. Past it the side
+     margin gives way instead, which keeps the shipped 650 from collapsing the header on a
+     window under about 2000px.
 
      The filter chips are not in it: they take a row of their own under the pills until the
      window is wide enough to hold them beside one another. */
