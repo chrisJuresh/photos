@@ -235,21 +235,21 @@
   }
 
   .deck i:nth-child(1) {
-    transform: translateY(-9px) scale(0.82);
+    transform: translateY(-11px) scale(0.84);
   }
 
   .deck i:nth-child(2) {
-    transform: translateY(-5px) scale(0.91);
+    transform: translateY(-7px) scale(0.9);
   }
 
   .solitaire i:nth-child(1),
   .framed i:nth-child(1) {
-    transform: translateY(-12px);
+    transform: translateY(-11px);
   }
 
   .solitaire i:nth-child(2),
   .framed i:nth-child(2) {
-    transform: translateY(-6px);
+    transform: translateY(-7px);
   }
 
   .framed i {

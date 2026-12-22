@@ -238,6 +238,7 @@ export function createSheet(canvas, sentinel, options) {
       img.addEventListener("load", () => card.classList.add("in"));
       card.appendChild(img);
       el.insertBefore(card, el.firstChild); // each one deeper than the last
+      card.style.setProperty("--deep", String(bits.cards.length + 1));
       bits.cards.push(card);
     }
     bits.tally = document.createElement("span");

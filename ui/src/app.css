@@ -172,13 +172,15 @@
 
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
+  /* For a card finding its place: unhurried, and no overshoot. */
+  --settle: cubic-bezier(0.2, 0.7, 0.2, 1);
 
   /* A print's cut edge catching the light, and the shadow it drops on the one below.
      Only a few pixels of each print show, so on black the shadow stays tight: a wide one
      covers the whole strip and hides the photograph. The edge does most of the work. */
   --print-edge: 0 0 0 1px rgba(255, 255, 255, 0.5);
   --print-shadow: 0 0 5px rgba(0, 0, 0, 0.5);
-  --print-dim: 0.05;
+  --print-dim: 0.1;
 }
 
 /* The other half of the toggle. Only what has to change changes: the surfaces,
@@ -230,7 +232,7 @@
 
   --print-edge: 0 0 0 1px rgba(255, 255, 255, 0.9);
   --print-shadow: 0 1px 2px rgba(20, 20, 40, 0.28), 0 6px 16px rgba(20, 20, 40, 0.2);
-  --print-dim: 0.04;
+  --print-dim: 0.07;
 }
 
 * {
@@ -722,8 +724,6 @@ code,
   left: 0;
   cursor: pointer;
   contain: layout size style;
-  /* Lowered again only once the prints are back behind the cover. */
-  transition: z-index 0s 320ms;
 }
 
 .tile-photo {
@@ -767,7 +767,7 @@ code,
   transform: scale(0.98);
   box-shadow: var(--print-edge), var(--print-shadow);
   transition:
-    transform 420ms var(--spring),
+    transform 380ms var(--settle),
     opacity 200ms var(--ease);
 }
 
@@ -780,13 +780,15 @@ code,
   transform: var(--rest);
 }
 
-/* Depth: the further back the card, the less light reaches it. */
+/* Depth: the further back the card, the less light reaches it. `--deep` is 1 for the
+   card behind the cover, 2 for the next. */
 .print::after {
   content: "";
   position: absolute;
   inset: 0;
   background: #000;
-  opacity: var(--print-dim);
+  opacity: calc(var(--print-dim) * var(--deep));
+  transition: opacity 380ms var(--settle);
 }
 
 .tile.stacked .tile-photo,
@@ -805,13 +807,16 @@ code,
   box-shadow: var(--print-edge), var(--print-shadow);
 }
 
-.tile.stacked:hover {
-  z-index: 2;
-  transition-delay: 0s;
-}
-
+/* Pointed at, the deck eases open from the front card to the back and catches a little
+   more light. The wait keeps a pointer crossing the sheet from ruffling every deck. */
 .tile.stacked:hover .print.in {
   transform: var(--open);
+  transition-delay: calc(50ms + var(--deep) * 16ms);
+}
+
+.tile.stacked:hover .print.in::after {
+  opacity: calc(var(--print-dim) * var(--deep) * 0.45);
+  transition-delay: calc(50ms + var(--deep) * 16ms);
 }
 
 .tally-chip {

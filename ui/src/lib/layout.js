@@ -14,12 +14,16 @@ export const MAX_H = 340; // ...but the final ragged row must not become a billb
 // How a stack is drawn: its other photographs stand behind the cover like a deck of
 // cards, square on, each showing a strip of itself above the one in front. `steps` is
 // how far each card shows, nearest the cover first, so its length is how many are drawn.
-// `inset` is how much narrower each is than the last, per side.
+// Each shows a little over half of what the one in front does, as if seen going away.
+// `lean` is how far a card draws in at each side for every pixel it stands above the cover.
 export const DECKS = {
-  solitaire: { steps: [15, 15, 15], inset: 0 },
-  framed: { steps: [17, 17, 17], inset: 0 },
-  deck: { steps: [6, 6, 6, 6, 6], inset: 5 },
+  solitaire: { steps: [22, 12, 7, 4], lean: 0 },
+  framed: { steps: [22, 13, 8], lean: 0 },
+  deck: { steps: [17, 10, 6, 4, 2], lean: 0.5 },
 };
+
+// How much higher the furthest card stands when its deck is pointed at, in px.
+const OPEN = 8;
 
 // The room round each photograph, in px. The deck stands in the gap above its row, and
 // that gap is the same for every tile, stacked or not, which keeps a row's edges level.
@@ -28,7 +32,7 @@ export function spacing(look) {
   const deck = DECKS[look];
   if (!deck) return { row: GAP, lead: 0 };
   const strip = deck.steps.reduce((sum, step) => sum + step, 0);
-  return { row: strip + 6, lead: strip };
+  return { row: strip + OPEN + GAP, lead: strip };
 }
 
 export function aspect(item) {
@@ -101,17 +105,19 @@ export function peeks(item, most) {
 /**
  * Where `count` cards stand behind a `w` by `h` cover, nearest first: how far up each
  * is moved and how much it is scaled about its centre. `rest` as the deck stands,
- * `open` when it is pointed at.
+ * `open` when it is pointed at: spread a little, the furthest card most, and never as
+ * far as the row above.
  */
 export function cards(look, count, w, h) {
-  const { steps, inset } = DECKS[look];
+  const { steps, lean } = DECKS[look];
+  // Capped by the width, so a narrow portrait's deck does not become a wedge.
+  const drawn = Math.min(lean, (w * 0.1) / steps.reduce((sum, step) => sum + step, 0));
   let above = 0;
   return steps.slice(0, count).map((step, i) => {
     above += step;
-    // Capped by the width, so a narrow portrait's deck does not become a wedge.
-    const scale = 1 - (2 * (i + 1) * Math.min(inset, w * 0.025)) / w;
+    const scale = 1 - (2 * above * drawn) / w;
     const lift = (rise) => ({ y: -rise - (h * (1 - scale)) / 2, s: scale });
-    return { rest: lift(above), open: lift(above * 1.45) };
+    return { rest: lift(above), open: lift(above + (OPEN * (i + 1)) / count) };
   });
 }
 

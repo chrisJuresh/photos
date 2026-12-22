@@ -18,7 +18,7 @@
     // proposes the next one and never mutates the one it was given.
     filters = {},
     sort = "newest",
-    stacking = { on: false, look: "solitaire", level: null },
+    stacking = { on: false, look: "deck", level: null },
     // The rows the answer holds and, while stacking is on, the photographs behind them;
     // `tiles` is null when a row is already a photograph.
     total = null,

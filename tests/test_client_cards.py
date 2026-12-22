@@ -7,7 +7,7 @@ import pytest
 from client_js import call, needs_node
 
 LAYOUT = "ui/src/lib/layout.js"
-LOOKS = {"solitaire": 3, "framed": 3, "deck": 5}  # and the most cards each draws
+LOOKS = {"deck": 5, "solitaire": 4, "framed": 3}  # and the most cards each draws
 
 
 def tile(size, cover=0):
@@ -53,20 +53,24 @@ def test_cards_show_only_above_their_cover_and_inside_the_gap(look, w, h):
     room = call(LAYOUT, "spacing", look)
     cards = call(LAYOUT, "cards", look, LOOKS[look], w, h)
     assert len(cards) == LOOKS[look]
-    above = 0
+    above, shown = 0, float("inf")
     for card in cards:
         top, bottom, inset = edges(card["rest"], w, h)
-        assert -top > above  # each shows a strip above the one in front
-        assert bottom <= h and inset >= 0
-        above = -top
+        assert 0 < -top - above < shown  # a strip above the one in front, and a thinner one
+        assert bottom <= h and 0 <= inset <= w * 0.1 + 1e-6
+        above, shown = -top, -top - above
     assert above <= room["lead"] + 1e-6 < room["row"]
 
 
 @needs_node
 @pytest.mark.parametrize("look", LOOKS)
-def test_pointing_at_a_deck_raises_it(look):
-    for card in call(LAYOUT, "cards", look, 3, 260, 175):
-        assert card["open"]["y"] < card["rest"]["y"]
+@pytest.mark.parametrize("count", [1, 3, 5])
+def test_pointing_at_a_deck_spreads_it_without_touching_the_row_above(look, count):
+    risen = 0
+    for card in call(LAYOUT, "cards", look, count, 260, 175):
+        assert card["rest"]["y"] - card["open"]["y"] > risen  # further back, further up
+        risen = card["rest"]["y"] - card["open"]["y"]
+        assert -edges(card["open"], 260, 175)[0] <= call(LAYOUT, "spacing", look)["row"] - 4 + 1e-6
 
 
 @needs_node
