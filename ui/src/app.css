@@ -144,6 +144,8 @@
   /* A white rim says nothing on a white page, so the light palette draws the edge of a
      pane in ink instead. */
   --glass-edge: transparent;
+  /* How much of the rim is drawn. All of it is a hard white line on a black page. */
+  --glass-rim: 0.45;
   /* The fill behind a control on glass and the ink written on it. Separate from
      the tint because they answer a different question: the tint decides how much
      of the photograph survives, and these two decide whether the words on top of
@@ -216,6 +218,7 @@
   --glass-bright-sheet: 1.2;
   --glass-ink: #14141a;
   --glass-edge: rgba(20, 20, 40, 0.13);
+  --glass-rim: 1;
   --glass-ctl: var(--glass-ctl-light, rgba(255, 255, 255, 0.81));
   --glass-text: var(--glass-text-light, #1c1c1c);
   --glass-tint-tally: var(--glass-tint-tally-light, rgba(255, 255, 255, 0.82));
@@ -431,6 +434,7 @@ code,
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   mask-composite: exclude;
+  opacity: var(--glass-rim);
   pointer-events: none;
 }
 

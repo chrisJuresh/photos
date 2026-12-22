@@ -26,7 +26,8 @@ For changes to the grid's floating chrome: `ui/src/lib/glass.js`, the glass toke
   (`--glass-blur-sheet`) and corner. Deepening the bar's clear tint instead turns milky and
   makes the text unreadable over a bright sky.
 - **The rim is white, so on a white page it is nothing.** The light palette draws the edge of
-  a pane as a hairline of ink, `--glass-edge`, which is transparent in the dark one.
+  a pane as a hairline of ink, `--glass-edge`, which is transparent in the dark one. On black
+  it is a hard outline instead, so the dark palette draws less than half of it, `--glass-rim`.
 - **`corner-shape: superellipse(x)` takes log2 of the exponent.** `apply()` writes the
   logarithm; the map's `sdf()` uses the exponent. Passing the exponent to CSS paints a square
   corner while the map refracts a round one.
