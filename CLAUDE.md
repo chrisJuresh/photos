@@ -13,7 +13,7 @@ read or to write.
 ## Layout
 
 - `photolib/`: the website. `grid` is the server, `browse` the grid's queries, `triage*` the
-  triage half, `rebuild` the Apply-to-grid job, `immich` a one-way upload to an Immich server.
+  triage half, `rebuild` the Apply-to-grid job, `immich` what the owner's Immich shows.
   `config`, `db` and `migrate` sit under everything.
 - `photolib/pipeline/`: files into tiles. Hashing, EXIF, decoding, derivatives, RAW+JPEG
   grouping, the triage survey, state snapshots. Its `__init__` lists the modules. The website
@@ -44,7 +44,7 @@ python -m photolib.pack --dry-run       # thumbnails as GPU textures; the websit
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.restore_state --list # roll triage back to a snapshot
-python -m photolib.immich --dry-run     # what is owed to Immich
+python -m photolib.immich --dry-run     # RAW+JPEG pairs Immich has yet to stack; a backup ends by doing it
 ```
 
 `photolib.stacks` resumes where it stopped, and only new photographs take any time.
