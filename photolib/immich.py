@@ -1,12 +1,18 @@
-"""Uploads the published set to an Immich server, one way, and remembers what it sent.
+"""Shows the published set in the owner's Immich, one way, and remembers what is there.
+
+`python -m photolib.backup` puts the photographs on the server, and Immich reads its
+by-day tree in place, read-only, as the external library whose import path is
+`LIBRARY_ROOT`. So there is nothing to upload. What Immich cannot know is which RAW
+belongs to which JPEG: this pass has it scan for new files, then makes each such tile
+one Immich *stack* with the representative on top. A backup ends by running it.
+
+`--upload` is the other way, for a server that cannot see the backup: it sends every
+file. To the owner's own Immich that would add every photograph a second time.
 
 The vault is browsed here; Immich is somewhere else to browse the same photographs
-from — a phone, another machine. This pass is the only thing that crosses between
-them, and it crosses in one direction: it reads the catalog and `vault_root` and
-writes nothing to either. **Nothing here deletes**, on the server or in the vault,
-so a tile excluded after it was uploaded stays in Immich until someone removes it
-there by hand. It is a copy for browsing and not the backup of `G:\\vault` —
-`archive/PLAN.md` "Open decisions" 5 is still open, and this does not close it.
+from: a phone, another machine. Both ways only read the catalog and the vault, and
+**nothing here deletes**, on the server or in the vault, so a tile excluded later stays
+in Immich until someone removes it there by hand.
 
 What is uploaded is every member of every tile: `photo_member`, which is the
 triage-kept set and nothing else. A RAW and its JPEG are one tile here and two
@@ -51,18 +57,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from photolib import db
-from photolib.config import load
+from photolib import days, db
+from photolib.config import Config, load
 from photolib.reveal import RevealRefused, resolve
 
 DEFAULT_URL = "https://photos.chrisj.uk"
 KEY = "IMMICH"
 DOTENV = Path(__file__).resolve().parent.parent / ".env"
+LIBRARY_ROOT = "/vault"  # where that server sees the backup's by-day tree
 LEDGER = "immich.sqlite3"  # beside the catalog, on the NVMe
 DEVICE_ID = "photolib"
 CHUNK = 1 << 20
 TIMEOUT_SECONDS = 600
 PROGRESS_SECONDS = 30
+SCAN_SECONDS = 180  # how long a scan gets to find the new files
+POLL_SECONDS = 5
 
 
 class ImmichRefused(RuntimeError):
@@ -135,7 +144,7 @@ CREATE TABLE IF NOT EXISTS asset (
   server   TEXT NOT NULL,
   sha256   TEXT NOT NULL,
   asset_id TEXT NOT NULL,
-  status   TEXT NOT NULL,   -- created | duplicate, as the server answered
+  status   TEXT NOT NULL,   -- created | duplicate, as the server answered; external: its library
   at       TEXT NOT NULL,
   PRIMARY KEY (server, sha256)
 ) WITHOUT ROWID;
@@ -202,7 +211,7 @@ def _safe_filename(name: str) -> str:
 
 
 class Immich:
-    """The two calls this pass makes, and nothing else of Immich's API."""
+    """The few calls these passes make, and nothing else of Immich's API."""
 
     def __init__(self, url: str, key: str, *, timeout: float = TIMEOUT_SECONDS) -> None:
         parts = urlsplit(url)
@@ -234,12 +243,12 @@ class Immich:
         if response.status in (401, 403):
             raise ImmichRefused(
                 f"{method} {path} answered {response.status}: check the key and that it carries"
-                " the asset.upload and stack.create permissions"
+                " the asset, library and stack permissions"
             )
         if not 200 <= response.status < 300:
             raise UploadFailed(f"{method} {path} answered {response.status}: {payload[:200]!r}")
         try:
-            return response.status, json.loads(payload)
+            return response.status, json.loads(payload) if payload else {}
         except ValueError as exc:
             raise UploadFailed(f"{method} {path}: response was not JSON") from exc
 
@@ -291,8 +300,133 @@ class Immich:
         )
         return answer["id"]
 
+    def library(self, root: str) -> str:
+        """The id of the external library that reads `root`."""
+        _, found = self._send("GET", "/api/libraries", None, {"Accept": "application/json"})
+        for library in found:
+            if root in library["importPaths"]:
+                return library["id"]
+        raise ImmichRefused(f"no external library there has the import path {root}")
 
-# --- the pass ----------------------------------------------------------------
+    def scan(self, library_id: str) -> None:
+        """Ask for new files to be looked for. It answers before they are found."""
+        self._send("POST", f"/api/libraries/{library_id}/scan", None, {})
+
+    def in_folder(self, library_id: str, folder: str) -> dict[str, str]:
+        """Path -> asset id, of what the library holds under `folder`."""
+        found: dict[str, str] = {}
+        page: str | None = "1"
+        while page:
+            query = {"libraryId": library_id, "originalPath": f"{folder}/", "size": 1000}
+            _, answer = self._send(
+                "POST",
+                "/api/search/metadata",
+                json.dumps({**query, "page": int(page)}).encode(),
+                {"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            found.update((item["originalPath"], item["id"]) for item in answer["assets"]["items"])
+            page = answer["assets"]["nextPage"]
+        return found
+
+
+# --- the library pass --------------------------------------------------------
+
+
+@dataclass
+class Paired:
+    stacks: int = 0
+    waiting: int = 0  # pairs with a file Immich has not found yet; the next run tries again
+    failed: list[str] = field(default_factory=list)
+
+
+def unpaired(all_tiles: list[Tile], done_stacks: set[str]) -> list[Tile]:
+    return [t for t in all_tiles if len(t.members) > 1 and t.rep_sha256 not in done_stacks]
+
+
+def pair(
+    all_tiles: list[Tile],
+    paths: Mapping[str, str],
+    ledger: sqlite3.Connection,
+    client: Immich,
+    server: str,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> Paired:
+    """Have Immich look for new files, then stack each tile it holds all of.
+
+    `paths` is sha256 -> path below the by-day tree.
+    """
+    report = Paired()
+    library_id = client.library(LIBRARY_ROOT)
+    client.scan(library_id)
+    left = unpaired(all_tiles, stacked(ledger, server))
+    deadline = clock() + SCAN_SECONDS
+    while left:
+        where = {m.sha256: f"{LIBRARY_ROOT}/{paths[m.sha256]}" for t in left for m in t.members}
+        held: dict[str, str] = {}
+        for folder in sorted({path.rpartition("/")[0] for path in where.values()}):
+            held.update(client.in_folder(library_id, folder))
+        waiting = []
+        for tile in left:
+            ids = [held.get(where[m.sha256]) for m in tile.members]
+            if None in ids:
+                waiting.append(tile)
+                continue
+            try:
+                stack_id = client.stack(ids)
+            except UploadFailed as exc:
+                report.failed.append(f"stack {tile.rep_sha256}: {exc}")
+                continue
+            at = _now()
+            ledger.executemany(
+                "INSERT OR REPLACE INTO asset VALUES (?, ?, ?, 'external', ?)",
+                [(server, m.sha256, asset, at) for m, asset in zip(tile.members, ids, strict=True)],
+            )
+            ledger.execute(
+                "INSERT OR REPLACE INTO stack VALUES (?, ?, ?, ?)",
+                (server, tile.rep_sha256, stack_id, at),
+            )
+            report.stacks += 1
+        left = waiting
+        if not left or clock() >= deadline:
+            break
+        sleep(POLL_SECONDS)
+    report.waiting = len(left)
+    return report
+
+
+def pair_library(config: Config, url: str = DEFAULT_URL, *, dry_run: bool = False) -> int:
+    """The library pass on the real library, in words. Returns the exit code."""
+    server = server_name(url)
+    conn = db.connect(config.catalog_db, config.state_db, read_only=True)
+    try:
+        all_tiles = tiles(conn)
+        previous = days.recorded(config.catalog_db.parent / days.LEDGER, config.days_root)
+        paths = days.plan(days.tiles(conn), previous)
+    finally:
+        conn.close()
+    ledger = open_ledger(config.catalog_db.parent / LEDGER)
+    try:
+        if dry_run:
+            owed_pairs = len(unpaired(all_tiles, stacked(ledger, server)))
+            print(f"{server}: {owed_pairs:,} RAW+JPEG pairs to stack. Nothing was sent.")
+            return 0
+        report = pair(all_tiles, paths, ledger, Immich(server, api_key()), server)
+    except (ImmichRefused, UploadFailed) as exc:
+        print(f"Immich was not updated: {exc}. `python -m photolib.immich` tries again.")
+        return 2
+    finally:
+        ledger.close()
+    print(f"{server}: looking for new photographs; {report.stacks:,} RAW+JPEG pairs stacked.")
+    if report.waiting:
+        print(f"  {report.waiting:,} pairs it has not found yet; `python -m photolib.immich` tries again.")
+    for line in report.failed:
+        print(f"  failed: {line}")
+    return 1 if report.waiting or report.failed else 0
+
+
+# --- the upload pass ---------------------------------------------------------
 
 
 @dataclass
@@ -400,10 +534,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m photolib.immich", description=__doc__.split("\n")[0])
     parser.add_argument("--url", default=DEFAULT_URL, help=f"the Immich server (default {DEFAULT_URL})")
     parser.add_argument("--dry-run", action="store_true", help="say what is owed; open no connection")
+    parser.add_argument(
+        "--upload", action="store_true", help="send every file, to a server that cannot see the backup"
+    )
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(errors="backslashreplace")
 
     config = load()
+    if not args.upload:
+        return pair_library(config, args.url, dry_run=args.dry_run)
     server = server_name(args.url)
     conn = db.connect(read_only=True)
     try:

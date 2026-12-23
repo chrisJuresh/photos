@@ -1,8 +1,8 @@
 """Tests for the Immich upload pass.
 
 Every test runs against a temporary catalog, a temporary vault of a few bytes per
-file, and a fake Immich server on 127.0.0.1 that speaks the two endpoints the pass
-uses. Nothing here opens a path from config.toml or reaches the network.
+file, and a fake Immich server on 127.0.0.1 that speaks the few endpoints the passes
+use. Nothing here opens a path from config.toml or reaches the network.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from photolib.immich import (
     api_key,
     open_ledger,
     owed,
+    pair,
     run,
     sent,
     stacked,
@@ -46,6 +47,10 @@ class FakeImmich:
         self.assets: dict[str, dict] = {}  # sha1 -> {"id", "filename", fields...}
         self.stacks: list[list[str]] = []
         self.fail_uploads = False
+        self.import_paths = ["/vault"]
+        self.on_disk: set[str] = set()  # what the next scan finds
+        self.library: list[str] = []  # what it has found; a path is its own asset id
+        self.page_size = 1000
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -60,6 +65,10 @@ class FakeImmich:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def do_GET(self) -> None:
+                assert self.path == "/api/libraries"
+                self.answer(200, [{"id": "lib", "importPaths": fake.import_paths}])
+
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 if self.headers.get("x-api-key") != KEY:
@@ -68,6 +77,12 @@ class FakeImmich:
                     if fake.fail_uploads:
                         return self.answer(500, {"message": "boom"})
                     return self.answer(*fake.upload(self.headers["Content-Type"], body))
+                if self.path == "/api/libraries/lib/scan":
+                    fake.library = sorted(fake.on_disk)
+                    self.send_response(204)
+                    return self.end_headers()
+                if self.path == "/api/search/metadata":
+                    return self.answer(200, fake.search(json.loads(body)))
                 if self.path == "/api/stacks":
                     ids = json.loads(body)["assetIds"]
                     fake.stacks.append(ids)
@@ -77,6 +92,14 @@ class FakeImmich:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def search(self, query: dict) -> dict:
+        assert query["libraryId"] == "lib"
+        found = [path for path in self.library if query["originalPath"] in path]
+        start = (query["page"] - 1) * self.page_size
+        more = len(found) > start + self.page_size
+        items = [{"id": f"id:{p}", "originalPath": p} for p in found[start : start + self.page_size]]
+        return {"assets": {"items": items, "nextPage": str(query["page"] + 1) if more else None}}
 
     def upload(self, content_type: str, body: bytes) -> tuple[int, dict]:
         message = BytesParser(policy=HTTP).parsebytes(
@@ -169,7 +192,7 @@ def upload(corpus: Corpus, ledger, immich: FakeImmich, key: str = KEY) -> Report
     )
 
 
-def pair(corpus: Corpus) -> tuple[str, str]:
+def raw_and_jpeg(corpus: Corpus) -> tuple[str, str]:
     """A JPEG representative and its RAW, as one tile."""
     jpeg = corpus.file("a", ".jpg", "P1080096.JPG")
     raw = corpus.file("b", ".rw2", "P1080096.RW2")
@@ -178,7 +201,7 @@ def pair(corpus: Corpus) -> tuple[str, str]:
 
 
 def test_uploads_every_member_and_stacks_the_pair_rep_first(corpus, ledger, immich) -> None:
-    jpeg, raw = pair(corpus)
+    jpeg, raw = raw_and_jpeg(corpus)
     alone = corpus.file("c", ".jpg", "P1080097.JPG")
     corpus.tile(alone, sort_key="2024-07-04T14:52:00")
 
@@ -191,7 +214,7 @@ def test_uploads_every_member_and_stacks_the_pair_rep_first(corpus, ledger, immi
 
 
 def test_sends_the_original_name_the_bytes_and_the_capture_time(corpus, ledger, immich) -> None:
-    jpeg, _ = pair(corpus)
+    jpeg, _ = raw_and_jpeg(corpus)
 
     upload(corpus, ledger, immich)
 
@@ -213,7 +236,7 @@ def test_a_capture_time_the_catalog_lacks_falls_back_to_the_file_time(corpus, le
 
 
 def test_a_rerun_of_a_finished_pass_sends_nothing(corpus, ledger, immich) -> None:
-    pair(corpus)
+    raw_and_jpeg(corpus)
     upload(corpus, ledger, immich)
 
     report = upload(corpus, ledger, immich)
@@ -223,7 +246,7 @@ def test_a_rerun_of_a_finished_pass_sends_nothing(corpus, ledger, immich) -> Non
 
 
 def test_a_file_the_server_already_holds_is_recorded_and_still_stacked(corpus, ledger, immich) -> None:
-    jpeg, raw = pair(corpus)
+    jpeg, raw = raw_and_jpeg(corpus)
     # The phone app got there first, under a name of its own.
     immich.assets[hashlib.sha1(b"aaa").hexdigest()] = {"id": "from-the-phone", "deviceAssetId": "IMG_0001"}
 
@@ -235,7 +258,7 @@ def test_a_file_the_server_already_holds_is_recorded_and_still_stacked(corpus, l
 
 
 def test_a_bad_key_stops_the_pass_before_anything_is_recorded(corpus, ledger, immich) -> None:
-    pair(corpus)
+    raw_and_jpeg(corpus)
 
     with pytest.raises(ImmichRefused):
         upload(corpus, ledger, immich, key="wrong")
@@ -245,7 +268,7 @@ def test_a_bad_key_stops_the_pass_before_anything_is_recorded(corpus, ledger, im
 
 
 def test_a_failed_upload_is_named_and_a_rerun_retries_it(corpus, ledger, immich) -> None:
-    jpeg, raw = pair(corpus)
+    jpeg, raw = raw_and_jpeg(corpus)
     immich.fail_uploads = True
 
     report = upload(corpus, ledger, immich)
@@ -284,7 +307,7 @@ def test_only_published_tile_members_are_owed(corpus, ledger) -> None:
 
 
 def test_the_ledger_is_per_server(corpus, ledger, immich) -> None:
-    pair(corpus)
+    raw_and_jpeg(corpus)
     upload(corpus, ledger, immich)
 
     report = Report()
@@ -309,3 +332,61 @@ def test_no_key_anywhere_is_refused_without_echoing_anything(tmp_path: Path) -> 
 def test_a_url_that_is_not_http_is_refused() -> None:
     with pytest.raises(ImmichRefused):
         Immich("photos.chrisj.uk", KEY)
+
+
+# --- the library pass --------------------------------------------------------
+
+JPEG_AT, RAW_AT = "2024/2024-07-04/P1080096.JPG", "2024/2024-07-04/P1080096.RW2"
+
+
+def pair_up(corpus: Corpus, ledger, immich: FakeImmich, paths: dict[str, str], sleep=lambda _: None):
+    ticks = iter(range(0, 10_000, 100))  # so that a scan gets two looks, not three minutes
+    client = Immich(immich.url, KEY)
+    return pair(
+        tiles(corpus.conn), paths, ledger, client, immich.url, sleep=sleep, clock=lambda: next(ticks)
+    )
+
+
+def test_a_new_pair_in_the_library_is_stacked_once_rep_first(corpus, ledger, immich) -> None:
+    jpeg, raw = raw_and_jpeg(corpus)
+    paths = {jpeg: JPEG_AT, raw: RAW_AT}
+    immich.on_disk = {f"/vault/{JPEG_AT}", f"/vault/{RAW_AT}", "/vault/2024/2024-07-04/other.JPG"}
+    immich.page_size = 1  # so the folder takes several pages
+
+    report = pair_up(corpus, ledger, immich, paths)
+    again = pair_up(corpus, ledger, immich, paths)
+
+    assert (report.stacks, report.waiting, report.failed) == (1, 0, [])
+    assert again.stacks == 0
+    assert immich.stacks == [[f"id:/vault/{JPEG_AT}", f"id:/vault/{RAW_AT}"]]
+    assert sent(ledger, immich.url)[raw] == f"id:/vault/{RAW_AT}"
+    assert immich.assets == {}  # nothing was uploaded
+
+
+def test_a_scan_that_is_still_running_is_waited_for(corpus, ledger, immich) -> None:
+    jpeg, raw = raw_and_jpeg(corpus)
+    immich.on_disk = {f"/vault/{JPEG_AT}"}
+
+    def found_meanwhile(_: float) -> None:
+        immich.library.append(f"/vault/{RAW_AT}")
+
+    report = pair_up(corpus, ledger, immich, {jpeg: JPEG_AT, raw: RAW_AT}, found_meanwhile)
+
+    assert (report.stacks, report.waiting) == (1, 0)
+
+
+def test_a_pair_immich_has_half_of_waits_for_the_next_run(corpus, ledger, immich) -> None:
+    jpeg, raw = raw_and_jpeg(corpus)
+    immich.on_disk = {f"/vault/{JPEG_AT}"}
+
+    report = pair_up(corpus, ledger, immich, {jpeg: JPEG_AT, raw: RAW_AT})
+
+    assert (report.stacks, report.waiting) == (0, 1)
+    assert (immich.stacks, stacked(ledger, immich.url)) == ([], set())
+
+
+def test_a_server_without_the_library_is_refused(corpus, ledger, immich) -> None:
+    immich.import_paths = ["/photos/other"]
+
+    with pytest.raises(ImmichRefused, match="/vault"):
+        pair_up(corpus, ledger, immich, {})

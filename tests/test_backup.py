@@ -800,3 +800,18 @@ def test_the_command_line(site, tmp_path, monkeypatch, capsys):
     assert backup.main(["--target", str(site.library.vault / "x"), "--init"]) == 2
     with pytest.raises(SystemExit):
         backup.main(["--only", "everything"])
+
+
+def test_only_a_real_backup_of_the_photographs_updates_immich(site, tmp_path, monkeypatch):
+    root = tmp_path / "copy"
+    config = dataclasses.replace(site.config, backup_target=str(root))
+    monkeypatch.setattr(backup, "load", lambda: config)
+    updated = []
+    monkeypatch.setattr(backup.immich, "pair_library", updated.append)
+
+    backup.main(["--target", str(root), "--init", "--only", "photos"])
+    backup.main(["--only", "photos", "--dry-run"])
+    backup.main(["--only", "thumbs"])
+    assert updated == []
+    assert backup.main(["--only", "photos"]) == 0
+    assert updated == [config]
