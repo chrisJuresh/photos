@@ -7,6 +7,9 @@ The capture-time chain, first hit wins, recorded in `file.taken_src`:
     mtime       the earliest across every copy; often a copy date, so last
     none
 
+`match` is not in the chain: it is the date of the original an edited export was made from,
+written over an `mtime` one once the two pictures were matched.
+
 An EXIF time with no UTC offset is a resolved *local* time, not an ambiguous one.
 QuickTime's CreateDate is UTC by specification and is taken as written, like every
 other video already in the catalog.

@@ -98,9 +98,11 @@ def test_untrustworthy_dates_get_their_own_folder(library):
     library.tile(library.file("m", ["m.jpg"], src="mtime"))
     library.tile(library.file("n", ["n.jpg"], taken=None, src="none"))
     library.tile(library.file("f", ["20200102_030405.jpg"], taken="2020-01-02T03:04:05", src="filename"))
+    library.tile(library.file("e", ["e-border.jpg"], taken="2021-06-18T11:28:20", src="match"))
     library.run()
     assert library.tree() == [
         "2020/2020-01-02/20200102_030405.jpg",
+        "2021/2021-06-18/e-border.jpg",
         f"{UNDATED}/m.jpg",
         f"{UNDATED}/n.jpg",
     ]

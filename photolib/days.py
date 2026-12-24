@@ -64,11 +64,12 @@ def folder_for(taken: Iterable[tuple[str | None, str | None]]) -> str:
     """The day folder for a tile, from its members' (taken_at, taken_src).
 
     `taken_at` is already local wall-clock time, so its date is the day. A date
-    that came from a file's mtime is a copy date, not a capture date.
+    that came from a file's mtime is a copy date, not a capture date. `match` is
+    the date of the original an edited copy was made from.
     """
     days = []
     for taken_at, source in taken:
-        if taken_at and source and (source.startswith("exif:") or source == "filename"):
+        if taken_at and source and (source.startswith("exif:") or source in ("filename", "match")):
             try:
                 days.append(date.fromisoformat(taken_at[:10]))
             except ValueError:
