@@ -230,6 +230,7 @@ ENUMS: dict[str, dict[str, str]] = {
         "exif": "substr(f.taken_src, 1, 5) = 'exif:'",
         "filename": "f.taken_src = 'filename'",
         "mtime": "f.taken_src = 'mtime'",
+        "match": "f.taken_src = 'match'",
     },
 }
 
@@ -559,7 +560,7 @@ _ORDERED = {
     "gps": ("yes", "no"),
     "pair": ("pair", "single"),
     "dup": ("dup", "unique"),
-    "dated": ("exif", "filename", "mtime"),
+    "dated": ("exif", "filename", "match", "mtime"),
     "orient": ("landscape", "portrait", "square", "unknown"),
 }
 
@@ -595,7 +596,8 @@ LABELS: dict[str, dict[str, str]] = {
     "gps": {"yes": "Has location", "no": "No location"},
     "pair": {"pair": "RAW + JPEG", "single": "Single file"},
     "dup": {"dup": "Has an identical frame", "unique": "Unique"},
-    "dated": {"exif": "From EXIF", "filename": "From filename", "mtime": "From file date"},
+    "dated": {"exif": "From EXIF", "filename": "From filename", "match": "From a matching photo",
+              "mtime": "From file date"},
 }
 
 # What each dimension is called, and where it needs a sentence. Both live here
