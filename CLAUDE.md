@@ -44,7 +44,7 @@ python -m photolib.pack --dry-run       # thumbnails as GPU textures; the websit
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.restore_state --list # roll triage back to a snapshot
-python -m photolib.immich --dry-run     # RAW+JPEG pairs Immich has yet to stack; a backup ends by doing it
+python -m photolib.immich --dry-run     # what Immich has yet to stack or put in its album; a backup ends by doing it
 ```
 
 `photolib.stacks` resumes where it stopped, and only new photographs take any time.

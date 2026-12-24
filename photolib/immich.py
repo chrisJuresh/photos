@@ -3,8 +3,14 @@
 `python -m photolib.backup` puts the photographs on the server, and Immich reads its
 by-day tree in place, read-only, as the external library whose import path is
 `LIBRARY_ROOT`. So there is nothing to upload. What Immich cannot know is which RAW
-belongs to which JPEG: this pass has it scan for new files, then makes each such tile
-one Immich *stack* with the representative on top. A backup ends by running it.
+belongs to which JPEG, or which of its photographs are these: this pass has it scan for
+new files, makes each such tile one Immich *stack* with the representative on top, and
+puts every tile in the album `ALBUM`. A backup ends by running it.
+
+The album holds each tile's representative and not its RAW, so it counts what the grid
+counts, and the RAW is in the stack behind it. The ledger remembers the album by id and
+what was put in it, so it can be renamed there, and a photograph taken out of it there
+stays out. If the album is deleted, the next run makes it again.
 
 `--upload` is the other way, for a server that cannot see the backup: it sends every
 file. To the owner's own Immich that would add every photograph a second time.
@@ -65,6 +71,7 @@ DEFAULT_URL = "https://photos.chrisj.uk"
 KEY = "IMMICH"
 DOTENV = Path(__file__).resolve().parent.parent / ".env"
 LIBRARY_ROOT = "/vault"  # where that server sees the backup's by-day tree
+ALBUM = "Photo vault"  # what the album is called when it is made
 LEDGER = "immich.sqlite3"  # beside the catalog, on the NVMe
 DEVICE_ID = "photolib"
 CHUNK = 1 << 20
@@ -72,6 +79,8 @@ TIMEOUT_SECONDS = 600
 PROGRESS_SECONDS = 30
 SCAN_SECONDS = 180  # how long a scan gets to find the new files
 POLL_SECONDS = 5
+MANY_FOLDERS = 40  # past this, listing the whole library takes fewer requests
+ALBUM_BATCH = 1000  # photographs put in the album per request
 
 
 class ImmichRefused(RuntimeError):
@@ -155,6 +164,16 @@ CREATE TABLE IF NOT EXISTS stack (
   at             TEXT NOT NULL,
   PRIMARY KEY (server, primary_sha256)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS album (
+  server   TEXT PRIMARY KEY,
+  album_id TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS album_photo (
+  album_id TEXT NOT NULL,
+  sha256   TEXT NOT NULL,
+  at       TEXT NOT NULL,
+  PRIMARY KEY (album_id, sha256)
+) WITHOUT ROWID;
 """
 
 
@@ -176,6 +195,14 @@ def sent(ledger: sqlite3.Connection, server: str) -> dict[str, str]:
 
 def stacked(ledger: sqlite3.Connection, server: str) -> set[str]:
     rows = ledger.execute("SELECT primary_sha256 FROM stack WHERE server = ?", (server,))
+    return {row[0] for row in rows}
+
+
+def in_album(ledger: sqlite3.Connection, server: str) -> set[str]:
+    """The sha256s already put in this server's album."""
+    rows = ledger.execute(
+        "SELECT sha256 FROM album_photo JOIN album USING (album_id) WHERE server = ?", (server,)
+    )
     return {row[0] for row in rows}
 
 
@@ -243,7 +270,7 @@ class Immich:
         if response.status in (401, 403):
             raise ImmichRefused(
                 f"{method} {path} answered {response.status}: check the key and that it carries"
-                " the asset, library and stack permissions"
+                " the asset, library, stack and album permissions"
             )
         if not 200 <= response.status < 300:
             raise UploadFailed(f"{method} {path} answered {response.status}: {payload[:200]!r}")
@@ -328,6 +355,33 @@ class Immich:
             page = answer["assets"]["nextPage"]
         return found
 
+    def albums(self) -> set[str]:
+        _, found = self._send("GET", "/api/albums", None, {"Accept": "application/json"})
+        return {album["id"] for album in found}
+
+    def make_album(self, name: str) -> str:
+        _, answer = self._send(
+            "POST",
+            "/api/albums",
+            json.dumps({"albumName": name}).encode(),
+            {"Content-Type": "application/json", "Accept": "application/json"},
+        )
+        return answer["id"]
+
+    def add_to_album(self, album_id: str, asset_ids: list[str]) -> dict[str, str]:
+        """Asset id -> why not, for each it would not add. Already being there is no failure."""
+        _, answer = self._send(
+            "PUT",
+            f"/api/albums/{album_id}/assets",
+            json.dumps({"ids": asset_ids}).encode(),
+            {"Content-Type": "application/json", "Accept": "application/json"},
+        )
+        return {
+            item["id"]: item.get("error", "no reason given")
+            for item in answer
+            if not item["success"] and item.get("error") != "duplicate"
+        }
+
 
 # --- the library pass --------------------------------------------------------
 
@@ -335,12 +389,44 @@ class Immich:
 @dataclass
 class Paired:
     stacks: int = 0
-    waiting: int = 0  # pairs with a file Immich has not found yet; the next run tries again
+    added: int = 0  # to the album
+    waiting: int = 0  # tiles with a file Immich has not found yet; the next run tries again
     failed: list[str] = field(default_factory=list)
 
 
 def unpaired(all_tiles: list[Tile], done_stacks: set[str]) -> list[Tile]:
     return [t for t in all_tiles if len(t.members) > 1 and t.rep_sha256 not in done_stacks]
+
+
+def unshown(all_tiles: list[Tile], shown: set[str]) -> list[Tile]:
+    """Tiles with nothing in the album. Any member counts, as the representative can change."""
+    return [t for t in all_tiles if not any(m.sha256 in shown for m in t.members)]
+
+
+def open_album(ledger: sqlite3.Connection, client: Immich, server: str) -> str:
+    """The id of the album this pass keeps, made if it was never made or is gone."""
+    row = ledger.execute("SELECT album_id FROM album WHERE server = ?", (server,)).fetchone()
+    if row and row[0] in client.albums():
+        return row[0]
+    album_id = client.make_album(ALBUM)
+    ledger.execute("INSERT OR REPLACE INTO album VALUES (?, ?)", (server, album_id))
+    return album_id
+
+
+def show(
+    found: list[tuple[str, str]], album_id: str, ledger: sqlite3.Connection, client: Immich, report: Paired
+) -> None:
+    """Put these (sha256, asset id) in the album, and remember which went in."""
+    for batch in itertools.batched(found, ALBUM_BATCH):
+        try:
+            refused = client.add_to_album(album_id, [asset for _, asset in batch])
+        except UploadFailed as exc:
+            report.failed.append(f"album, {len(batch):,} photographs: {exc}")
+            continue
+        added = [(album_id, sha256, _now()) for sha256, asset in batch if asset not in refused]
+        ledger.executemany("INSERT OR REPLACE INTO album_photo VALUES (?, ?, ?)", added)
+        report.added += len(added)
+        report.failed += [f"album {sha}: {refused[asset]}" for sha, asset in batch if asset in refused]
 
 
 def pair(
@@ -353,25 +439,36 @@ def pair(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> Paired:
-    """Have Immich look for new files, then stack each tile it holds all of.
+    """Have Immich look for new files, then stack and put in the album each tile it holds all of.
 
     `paths` is sha256 -> path below the by-day tree.
     """
     report = Paired()
     library_id = client.library(LIBRARY_ROOT)
     client.scan(library_id)
-    left = unpaired(all_tiles, stacked(ledger, server))
+    album_id = open_album(ledger, client, server)
+    to_stack = {t.rep_sha256 for t in unpaired(all_tiles, stacked(ledger, server))}
+    to_show = {t.rep_sha256 for t in unshown(all_tiles, in_album(ledger, server))}
+    left = [t for t in all_tiles if t.rep_sha256 in to_stack or t.rep_sha256 in to_show]
     deadline = clock() + SCAN_SECONDS
     while left:
         where = {m.sha256: f"{LIBRARY_ROOT}/{paths[m.sha256]}" for t in left for m in t.members}
         held: dict[str, str] = {}
-        for folder in sorted({path.rpartition("/")[0] for path in where.values()}):
+        folders = {path.rpartition("/")[0] for path in where.values()}
+        if len(folders) > MANY_FOLDERS:
+            folders = {LIBRARY_ROOT}
+        for folder in sorted(folders):
             held.update(client.in_folder(library_id, folder))
         waiting = []
+        found = []
         for tile in left:
             ids = [held.get(where[m.sha256]) for m in tile.members]
             if None in ids:
                 waiting.append(tile)
+                continue
+            if tile.rep_sha256 in to_show:
+                found.append((tile.rep_sha256, ids[0]))
+            if tile.rep_sha256 not in to_stack:
                 continue
             try:
                 stack_id = client.stack(ids)
@@ -388,6 +485,7 @@ def pair(
                 (server, tile.rep_sha256, stack_id, at),
             )
             report.stacks += 1
+        show(found, album_id, ledger, client, report)
         left = waiting
         if not left or clock() >= deadline:
             break
@@ -410,7 +508,11 @@ def pair_library(config: Config, url: str = DEFAULT_URL, *, dry_run: bool = Fals
     try:
         if dry_run:
             owed_pairs = len(unpaired(all_tiles, stacked(ledger, server)))
-            print(f"{server}: {owed_pairs:,} RAW+JPEG pairs to stack. Nothing was sent.")
+            owed_album = len(unshown(all_tiles, in_album(ledger, server)))
+            print(
+                f"{server}: {owed_pairs:,} RAW+JPEG pairs to stack,"
+                f" {owed_album:,} photographs to put in the album. Nothing was sent."
+            )
             return 0
         report = pair(all_tiles, paths, ledger, Immich(server, api_key()), server)
     except (ImmichRefused, UploadFailed) as exc:
@@ -418,9 +520,15 @@ def pair_library(config: Config, url: str = DEFAULT_URL, *, dry_run: bool = Fals
         return 2
     finally:
         ledger.close()
-    print(f"{server}: looking for new photographs; {report.stacks:,} RAW+JPEG pairs stacked.")
+    print(
+        f"{server}: looking for new photographs; {report.stacks:,} RAW+JPEG pairs stacked,"
+        f" {report.added:,} photographs put in the album."
+    )
     if report.waiting:
-        print(f"  {report.waiting:,} pairs it has not found yet; `python -m photolib.immich` tries again.")
+        print(
+            f"  {report.waiting:,} photographs it has not found yet;"
+            " `python -m photolib.immich` tries again."
+        )
     for line in report.failed:
         print(f"  failed: {line}")
     return 1 if report.waiting or report.failed else 0
