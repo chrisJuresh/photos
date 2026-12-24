@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -157,17 +157,11 @@ def fill(
     substrate_root: Path,
     *,
     finder: Callable[[], Callable] = load_finder,
-    first: Iterable[str] = (),
 ) -> int:
-    """Look at every described photograph that has no row yet. Commits as it goes.
-
-    `first` are the ones to do before the rest.
-    """
+    """Look at every described photograph that has no row yet. Commits as it goes."""
     todo = [row[0] for row in conn.execute(_WANTED, (VERSION,))]
     if not todo:
         return 0
-    sooner = set(first)
-    todo.sort(key=lambda sha256: sha256 not in sooner)
     find = finder()
     started = said = time.perf_counter()
     rows: list[tuple] = []
@@ -177,7 +171,8 @@ def fill(
             rows.append((sha256, VERSION, find(rgb).tobytes()))
         if len(rows) >= BATCH or done == len(todo):
             conn.execute("BEGIN")
-            conn.executemany("INSERT INTO people (sha256, version, found) VALUES (?, ?, ?) ON CONFLICT(sha256) "
+            conn.executemany(
+                "INSERT INTO people (sha256, version, found) VALUES (?, ?, ?) ON CONFLICT(sha256) "
                 "DO UPDATE SET version = excluded.version, found = excluded.found", rows)
             conn.execute("COMMIT")
             rows = []
