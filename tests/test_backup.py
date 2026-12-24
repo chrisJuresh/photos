@@ -807,7 +807,7 @@ def test_only_a_real_backup_of_the_photographs_updates_immich(site, tmp_path, mo
     config = dataclasses.replace(site.config, backup_target=str(root))
     monkeypatch.setattr(backup, "load", lambda: config)
     updated = []
-    monkeypatch.setattr(backup.immich, "pair_library", updated.append)
+    monkeypatch.setattr(backup.immich, "mirror_library", updated.append)
 
     backup.main(["--target", str(root), "--init", "--only", "photos"])
     backup.main(["--only", "photos", "--dry-run"])
