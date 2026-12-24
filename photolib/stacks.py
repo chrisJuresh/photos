@@ -11,6 +11,11 @@ whole, which is what stops a chain of small steps walking across an afternoon.
 
 A copy of a picture (same image, any date) joins its original whatever the clock says.
 
+Then the people have the last word. The photograph on top shows everybody who is in the
+stack, and a photograph with nobody in it is never stacked with one of somebody. Where
+no photograph shows everybody, the stack is divided until each part has one that does.
+Only the people a photograph is of count: a passer-by is too small in it to be one.
+
 Cross-validated on those sets this scores 0.87 F1, the same as the SIFT matching and
 face clustering it replaced, for seconds of work instead of hours.
 
@@ -24,10 +29,11 @@ import sqlite3
 import sys
 import time
 from datetime import datetime
+from typing import NamedTuple
 
 import numpy as np
 
-from photolib import db, looks
+from photolib import db, looks, people
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds. Between them the levels run from
@@ -44,14 +50,29 @@ COPY_ALIKE = 0.95  # vectors this close...
 COPY_BITS = 6  # ...and perceptual hashes this close are the same picture
 COPY_CONTRAST = 0.06  # flat frames all hash alike, so they prove nothing
 
+# Somebody the photograph is of, and not a passer-by: this tall, and found this surely.
+# Anyone less may still count as being there, but never divides a stack.
+SUBJECT_TALL = 0.25  # of the frame's height
+SUBJECT_SCORE = 0.9
+# Whether two people in one stack are the same one, as log-odds. Fitted to who is in 178
+# sets of this library's photographs.
+SAME = {"face": 8.0, "body": 3.5, "clothes": 5.0, "place": 2.5}
+SAME_BIAS = -5.6
+SAME_FACE = 0.5  # how alike two faces are when that says nothing either way
+READABLE_FACE = 0.04  # of the frame's height; a smaller one says nothing
+CLEAR_FACE = 0.1  # one this tall has its full say, a smaller one half, a larger up to double
+TWICE = 0.8  # of a body inside another: the detector found one person twice
+EVERYBODY = 100.0  # what each person adds to a cover's score: more than looks ever can
+
 _PHOTOS = """
 SELECT p.rep_sha256, p.sort_key, f.taken_src, f.phash, v.vector, l.colour, l.layout,
        l.focus, l.brightness, l.contrast, l.blown, l.crushed, l.vivid,
-       l.faces, l.frontal, l.face_focus
+       l.faces, l.frontal, l.face_focus, w.found, w.who
 FROM photo AS p  -- CROSS JOIN keeps `photo` outermost, since `rep_sha256` has no index
 CROSS JOIN file AS f ON f.sha256 = p.rep_sha256
 CROSS JOIN fingerprint AS v ON v.sha256 = f.sha256 AND v.model = ? AND v.version = ?
 CROSS JOIN look AS l ON l.sha256 = f.sha256 AND l.version = ?
+LEFT JOIN people AS w ON w.sha256 = f.sha256
 GROUP BY p.rep_sha256
 ORDER BY p.sort_key, p.rep_sha256
 """
@@ -132,6 +153,117 @@ def copies(vectors: np.ndarray, hashes: np.ndarray, contrast: np.ndarray) -> lis
     return pairs
 
 
+class Cast(NamedTuple):
+    """Who is in one photograph, as names that mean nothing outside its stack."""
+
+    sure: frozenset  # the people it is of
+    seen: frozenset  # and anyone else who may be
+
+    def fits(self, top: Cast) -> bool:
+        """Whether it can be under `top`: everybody it is of is there too, and a
+        photograph of nobody is not under one of somebody, nor the other way about."""
+        if not self.seen or not top.seen:
+            return not self.sure and not top.sure
+        return self.sure <= top.seen
+
+
+def overlap(found: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The area every two bodies share, and the area of each."""
+    x, y, w, h = (found[name].astype(float) for name in "xywh")
+    wide = np.minimum.outer(x + w, x + w) - np.maximum.outer(x, x)
+    high = np.minimum.outer(y + h, y + h) - np.maximum.outer(y, y)
+    return np.maximum(wide, 0) * np.maximum(high, 0), w * h
+
+
+def once(found: np.ndarray) -> np.ndarray:
+    """Each body once: the surest box, unless both have a face of their own."""
+    shared, area = overlap(found)
+    kept: list[int] = []
+    for one in np.argsort(-found["score"], kind="stable"):
+        if not any(
+            shared[one, other] > TWICE * min(area[one], area[other])
+            and not (found["face"][one] and found["face"][other])
+            for other in kept
+        ):
+            kept.append(int(one))
+    return found[sorted(kept)]
+
+
+def same_person(found: np.ndarray) -> np.ndarray:
+    """Log-odds that each two of these are one person, minutes apart at most."""
+    body, face, clothes = (
+        found[name].astype(np.float32) for name in ("body", "features", "clothes"))
+    smaller = np.minimum.outer(found["face"], found["face"])
+    clear = np.where(smaller >= READABLE_FACE, np.clip(smaller / CLEAR_FACE, 0.5, 2.0), 0.0)
+    shared, area = overlap(found)
+    return (
+        SAME_BIAS
+        + SAME["body"] * (body @ body.T)
+        + SAME["clothes"] * (clothes @ clothes.T)
+        + SAME["place"] * shared / np.maximum(np.add.outer(area, area) - shared, 1e-9)
+        + SAME["face"] * clear * (face @ face.T - SAME_FACE)
+    )
+
+
+def recognise(photos: list[np.ndarray]) -> list[Cast]:
+    """Who is in each photograph of one stack.
+
+    The likest two are taken for one person until none are likely to be, and two people
+    in one photograph never are.
+    """
+    photos = [once(found) for found in photos]
+    everyone = np.concatenate(photos)
+    photo = np.repeat(np.arange(len(photos)), [len(found) for found in photos])
+    who = np.arange(len(everyone))
+    if len(everyone):
+        score = same_person(everyone).astype(float)
+        score[photo[:, None] == photo] = -np.inf
+        size = np.ones(len(everyone))
+        while True:
+            i, j = np.unravel_index(np.argmax(score), score.shape)
+            if not score[i, j] >= 0:
+                break
+            score[i] = score[:, i] = (score[i] * size[i] + score[j] * size[j]) / (size[i] + size[j])
+            score[j] = score[:, j] = -np.inf
+            size[i] += size[j]
+            who[who == who[j]] = who[i]
+    sure = (everyone["h"] >= SUBJECT_TALL) & (everyone["score"] >= SUBJECT_SCORE)
+    return [
+        Cast(frozenset(who[(photo == index) & sure].tolist()), frozenset(who[photo == index].tolist()))
+        for index in range(len(photos))
+    ]
+
+
+def told(answers: list[str | None]) -> list[Cast] | None:
+    """The same from `people.who`, where one reviewer has seen the whole stack."""
+    if any(answer is None for answer in answers) or len({a.split(":")[0] for a in answers}) != 1:
+        return None
+    letters = [answer.split(":")[1] for answer in answers]
+    return [
+        Cast(frozenset(filter(str.isupper, here)), frozenset(here.upper())) for here in letters
+    ]
+
+
+def divide(casts: list[Cast]) -> list[int]:
+    """Which photograph each one is stacked under, by position: one that shows everybody it
+    does. Where several would do, the nearest in time."""
+    tops: list[int] = []
+    for index in sorted(range(len(casts)), key=lambda i: (-len(casts[i].sure), -len(casts[i].seen))):
+        if not any(casts[index].fits(casts[top]) for top in tops):
+            tops.append(index)
+    alike = {
+        top: [i for i, cast in enumerate(casts) if cast.sure == casts[top].sure <= cast.seen]
+        for top in tops
+    }
+    return [
+        index if index in tops else min(
+            (top for top in tops if cast.fits(casts[top])),
+            key=lambda top: min(abs(index - one) for one in alike[top]),
+        )
+        for index, cast in enumerate(casts)
+    ]
+
+
 def appeal(rows: np.ndarray) -> np.ndarray:
     """How good a cover each photograph would make. Only compared within a stack.
 
@@ -165,6 +297,8 @@ def assign(photos: list[tuple]) -> dict[str, list[tuple[str, str, float]]]:
     layouts = np.stack([np.frombuffer(row[6], "<f2") for row in photos]).astype(np.float32)
     measured = np.array([row[7:16] for row in photos], dtype=float)
     scores = appeal(measured)
+    # None before anybody has looked: that photograph stays with the nearest one that was.
+    found = [None if row[16] is None else people.unpack(row[16]) for row in photos]
 
     hashed = np.array([row[3] is not None for row in photos])
     same = copies(vectors, hashes, np.where(hashed, measured[:, 2], 0))
@@ -178,11 +312,32 @@ def assign(photos: list[tuple]) -> dict[str, list[tuple[str, str, float]]]:
             labels[run] = run[group(score, threshold)]
         for one, other in same:
             labels[labels == labels[other]] = labels[one]
+        crowd = np.zeros(len(photos))
+        order = np.argsort(labels, kind="stable")
+        for stack in np.split(order, np.flatnonzero(np.diff(labels[order])) + 1):
+            looked = [int(index) for index in stack if found[index] is not None]
+            if len(stack) < 2 or not looked:
+                continue
+            casts = told([photos[index][17] for index in looked]) or recognise(
+                [found[index] for index in looked])
+            if not any(one.seen for one in casts):
+                continue
+            tops = divide(casts)
+            for top in set(tops):
+                under = [i for i, one in enumerate(tops) if one == top]
+                everybody = frozenset().union(*(casts[i].sure for i in under))
+                for i in under:
+                    labels[looked[i]] = len(photos) + looked[top]
+                    # Only a photograph that shows everybody can be on top.
+                    shows = everybody <= casts[i].seen
+                    crowd[looked[i]] = len(casts[i].sure) + shows * (len(everybody) + 1)
+            for index in set(stack.tolist()) - set(looked):
+                labels[index] = labels[min(looked, key=lambda one: abs(one - index))]
         earliest: dict[int, str] = {}
         for index, label in enumerate(labels):  # photos are in capture order
             earliest.setdefault(int(label), names[index])
         result[level] = [
-            (names[index], earliest[int(label)], float(scores[index]))
+            (names[index], earliest[int(label)], float(scores[index] + EVERYBODY * crowd[index]))
             for index, label in enumerate(labels)
         ]
     return result
@@ -203,7 +358,7 @@ def store(conn: sqlite3.Connection, assigned: dict[str, list[tuple[str, str, flo
         raise
 
 
-def run(config: Config | None = None, **fill) -> int:
+def run(config: Config | None = None, *, finder=people.load_finder, **fill) -> int:
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db)
     try:
@@ -211,6 +366,7 @@ def run(config: Config | None = None, **fill) -> int:
         print(f"described {report['described']:,} new photographs", flush=True)
         for sha256 in report["unreadable"]:
             print(f"  no readable preview: {sha256}")
+        people.fill(conn, config.substrate_root, finder=finder)
         started = time.perf_counter()
         photos = conn.execute(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)

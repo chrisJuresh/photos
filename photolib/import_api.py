@@ -27,7 +27,7 @@ from photolib import migrate
 from photolib.config import import_root, substrate_path, thumb_path
 from photolib.rebuild import REPO_ROOT
 
-SCHEMA = 16
+SCHEMA = 17
 MAX_BODY = 512 * 1024
 MAX_PATH_CHARS = 1000
 PICTURE = re.compile(r"^/api/import/(t|p)/([0-9a-f]{64})\.webp$")

@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from photolib import people
 from photolib.config import Config
 from photolib.pipeline import derive
 
@@ -87,6 +88,11 @@ def encoder():
 
 def detector():
     return lambda rgb: np.empty((0, 15))
+
+
+def finder():
+    """Nobody is in any of these."""
+    return lambda rgb: np.zeros(0, people.FOUND)
 
 
 def decode_here(items, **_):

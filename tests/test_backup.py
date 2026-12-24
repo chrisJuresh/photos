@@ -165,6 +165,8 @@ class Site:
         for name in (
             "checkpoints/dinov2_vits14_pretrain.pth",
             "checkpoints/47534e2_face_detection_yunet_2023mar.onnx",
+            "checkpoints/47534e2_face_recognition_sface_2021dec.onnx",
+            "checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth",
             "checkpoints/unrelated.pth",
             "facebookresearch_dinov2_main/hubconf.py",
             "facebookresearch_dinov2_main/dinov2/hub/__init__.py",
@@ -356,9 +358,12 @@ def test_rows_still_in_the_wal_are_in_the_snapshot(site, place, tmp_path):
 
 def test_the_weights_are_the_ones_the_stacking_pass_loads():
     looks = pytest.importorskip("photolib.looks")
+    people = pytest.importorskip("photolib.people")
     assert set(backup.MODEL_FILES) == {
         f"checkpoints/{looks.MODEL}_pretrain.pth",
         f"checkpoints/{looks.FACE_FILE}",
+        f"checkpoints/{people.FACE_FILE}",
+        f"checkpoints/{people.BODY_FILE}",
     }
 
 
