@@ -11,7 +11,7 @@ Only what the target lacks is sent, in batches, so an interrupted run costs one
 batch and a re-run carries on. Photographs are never deleted from the target.
 
 A backup of the photographs to config.toml's own target ends by having Immich, which
-reads the by-day tree there, look for new ones, stack each RAW with its JPEG, and add
+reads the by-day tree there, look for new ones, stack them as the grid does, and add
 them to its album.
 
 Only the gallery goes: no original, preview or blur of a photograph that was triaged
@@ -754,7 +754,7 @@ def _backup_main(argv: list[str]) -> int:
     else:
         _say(f"{target}: {report.sent:,} files sent ({report.sent_bytes / 1e9:,.2f} GB).")
         if "photos" in args.only and not args.target:
-            immich.pair_library(config)  # it reads the by-day tree; the backup stands either way
+            immich.mirror_library(config)  # it reads the by-day tree; the backup stands either way
     return _finish(report.problems)
 
 

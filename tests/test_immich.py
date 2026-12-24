@@ -23,9 +23,12 @@ from photolib.immich import (
     ImmichRefused,
     Report,
     api_key,
+    groups,
+    made,
+    mirror,
     open_ledger,
+    outdated,
     owed,
-    pair,
     run,
     sent,
     stacked,
@@ -45,7 +48,8 @@ class FakeImmich:
 
     def __init__(self) -> None:
         self.assets: dict[str, dict] = {}  # sha1 -> {"id", "filename", fields...}
-        self.stacks: list[list[str]] = []
+        self.stacks: list[list[str]] = []  # every one asked for, in order
+        self.standing: dict[str, list[str]] = {}  # id -> asset ids, primary first
         self.fail_uploads = False
         self.import_paths = ["/vault"]
         self.on_disk: set[str] = set()  # what the next scan finds
@@ -70,8 +74,19 @@ class FakeImmich:
             def do_GET(self) -> None:
                 if self.path == "/api/albums":
                     return self.answer(200, [{"id": i, "albumName": a[0]} for i, a in fake.albums.items()])
+                if self.path == "/api/stacks":
+                    found = [
+                        {"id": i, "primaryAssetId": held[0], "assets": [{"id": a} for a in held]}
+                        for i, held in fake.standing.items()
+                    ]
+                    return self.answer(200, found)
                 assert self.path == "/api/libraries"
                 self.answer(200, [{"id": "lib", "importPaths": fake.import_paths}])
+
+            def do_DELETE(self) -> None:
+                del fake.standing[self.path.removeprefix("/api/stacks/")]
+                self.send_response(204)
+                self.end_headers()
 
             def do_PUT(self) -> None:
                 ids = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["ids"]
@@ -97,13 +112,25 @@ class FakeImmich:
                     return self.answer(201, {"id": album_id})
                 if self.path == "/api/stacks":
                     ids = json.loads(body)["assetIds"]
-                    fake.stacks.append(ids)
-                    return self.answer(201, {"id": f"stack-{len(fake.stacks)}", "primaryAssetId": ids[0]})
+                    return self.answer(201, {"id": fake.stack(ids), "primaryAssetId": ids[0]})
                 return self.answer(404, {})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stack(self, ids: list[str]) -> str:
+        """As Immich 3 does: a stack whose primary is taken is folded in, whole."""
+        self.stacks.append(ids)
+        members = list(ids)
+        for stack_id, held in list(self.standing.items()):
+            if held[0] in ids:
+                members += [a for a in self.standing.pop(stack_id) if a not in members]
+            else:
+                self.standing[stack_id] = [a for a in held if a not in ids]
+        name = f"stack-{len(self.stacks)}"
+        self.standing[name] = members
+        return name
 
     def add(self, album_id: str, asset_id: str) -> dict:
         held = self.albums[album_id][1]
@@ -363,9 +390,8 @@ JPEG_AT, RAW_AT = "2024/2024-07-04/P1080096.JPG", "2024/2024-07-04/P1080096.RW2"
 def pair_up(corpus: Corpus, ledger, immich: FakeImmich, paths: dict[str, str], sleep=lambda _: None):
     ticks = iter(range(0, 10_000, 100))  # so that a scan gets two looks, not three minutes
     client = Immich(immich.url, KEY)
-    return pair(
-        tiles(corpus.conn), paths, ledger, client, immich.url, sleep=sleep, clock=lambda: next(ticks)
-    )
+    wanted = groups(corpus.conn, tiles(corpus.conn))
+    return mirror(wanted, paths, ledger, client, immich.url, sleep=sleep, clock=lambda: next(ticks))
 
 
 def test_a_new_pair_in_the_library_is_stacked_once_rep_first(corpus, ledger, immich) -> None:
@@ -472,3 +498,217 @@ def test_a_photograph_the_album_refuses_is_named_and_tried_again(corpus, ledger,
 
     assert (report.added, report.failed) == (0, [f"album {alone}: no_permission"])
     assert (again.added, again.failed) == (1, [])
+
+
+# --- the grid's stacks -------------------------------------------------------
+
+
+class Shoot:
+    """Four photographs in the library, each a JPEG with its RAW, and the grid's stacks of them."""
+
+    def __init__(self, corpus: Corpus, ledger, immich: FakeImmich) -> None:
+        self.corpus, self.ledger, self.immich = corpus, ledger, immich
+        self.paths: dict[str, str] = {}
+        self.sha: dict[str, str] = {}
+        for name, raw in zip("abcd", "1234", strict=True):
+            self.sha[name] = corpus.file(name, ".jpg", f"{name}.JPG")
+            corpus.tile(self.sha[name], corpus.file(raw, ".rw2", f"{name}.RW2"))
+            self.paths[self.sha[name]] = f"2024/2024-07-04/{name}.JPG"
+            self.paths[sha_of(raw)] = f"2024/2024-07-04/{name}.RW2"
+        immich.on_disk = {f"/vault/{path}" for path in self.paths.values()}
+
+    def stacked(self, *stacks: str, level: str = "balanced") -> None:
+        """Each a run of names, the best-scoring first. A name left out is alone."""
+        self.corpus.conn.execute("DELETE FROM stack WHERE level = ?", (level,))
+        for names in stacks:
+            for score, name in enumerate(reversed(names)):
+                self.corpus.conn.execute(
+                    "INSERT INTO stack (level, sha256, stack, score) VALUES (?, ?, ?, ?)",
+                    (level, self.sha[name], self.sha[min(names)], score),
+                )
+        self.corpus.conn.commit()
+
+    def mirror(self):
+        return pair_up(self.corpus, self.ledger, self.immich, self.paths)
+
+    def asset(self, name: str) -> str:
+        return f"id:/vault/2024/2024-07-04/{name}"
+
+    def shown(self) -> list[str]:
+        """The stacks there as "cover: every file", JPEGs in lower case and RAWs in upper."""
+
+        def short(asset: str) -> str:
+            name, _, ext = asset.rpartition("/")[2].partition(".")
+            return name.upper() if ext == "RW2" else name
+
+        return sorted(
+            f"{short(held[0])}: {''.join(sorted(map(short, held), key=lambda n: (n.lower(), n.isupper())))}"
+            for held in self.immich.standing.values()
+        )
+
+
+@pytest.fixture
+def shoot(corpus, ledger, immich) -> Shoot:
+    return Shoot(corpus, ledger, immich)
+
+
+def test_the_grids_stacks_are_mirrored_with_their_covers_and_raws(shoot) -> None:
+    shoot.stacked("ba", "cd", level="tight")
+    shoot.stacked("bac")
+
+    report = shoot.mirror()
+    again = shoot.mirror()
+
+    assert shoot.shown() == ["b: aAbBcC", "d: dD"]
+    assert (report.stacks, report.apart, report.waiting, report.failed) == (2, 0, 0, [])
+    assert (again.stacks, len(shoot.immich.stacks)) == (0, 2)
+
+
+def test_the_owners_corrections_and_cover_win(shoot) -> None:
+    shoot.stacked("ba", "cd")
+    state = shoot.corpus.conn
+    state.execute("INSERT INTO state.stack_fix VALUES (?, ?, '')", (shoot.sha["c"], shoot.sha["a"]))
+    state.execute("INSERT INTO state.stack_cover VALUES (?, '')", (shoot.sha["a"],))
+
+    shoot.mirror()
+
+    assert shoot.shown() == ["a: aAbBcC", "d: dD"]
+
+
+def test_pairs_stacked_before_this_are_folded_in_without_being_taken_apart(shoot) -> None:
+    shoot.mirror()
+    shoot.ledger.execute("DELETE FROM stack_photo")  # as the ledger was before it said
+    assert shoot.shown() == ["a: aA", "b: bB", "c: cC", "d: dD"]
+    assert shoot.mirror().stacks == 0
+
+    shoot.stacked("ba")
+    report = shoot.mirror()
+
+    assert shoot.shown() == ["b: aAbB", "c: cC", "d: dD"]
+    assert (report.stacks, report.apart) == (1, 0)
+    assert shoot.ledger.execute("SELECT count(*) FROM stack").fetchone() == (3,)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "shown"),
+    [
+        (["abcd"], ["ab", "cd"], ["a: aAbB", "c: cCdD"]),
+        (["ab", "cd"], ["ac", "bd"], ["a: aAcC", "b: bBdD"]),
+        (["abc"], ["ab"], ["a: aAbB", "c: cC", "d: dD"]),
+        (["abc"], ["bac"], ["b: aAbBcC", "d: dD"]),
+        (["ab"], [], ["a: aA", "b: bB", "c: cC", "d: dD"]),
+        (["ab", "cd"], ["abcd"], ["a: aAbBcCdD"]),
+    ],
+)
+def test_a_regrouping_is_followed(shoot, before, after, shown) -> None:
+    shoot.stacked(*before)
+    shoot.mirror()
+    shoot.stacked(*after)
+
+    report = shoot.mirror()
+    sent = len(shoot.immich.stacks)
+    shoot.mirror()
+
+    assert (shoot.shown(), report.failed) == (shown, [])
+    assert len(shoot.immich.stacks) == sent
+
+
+def test_photographs_without_raws_that_part_are_only_unstacked(corpus, ledger, immich) -> None:
+    one, two = corpus.file("a", ".jpg", "a.JPG"), corpus.file("b", ".jpg", "b.JPG")
+    corpus.tile(one)
+    corpus.tile(two)
+    paths = {one: "2024/2024-07-04/a.JPG", two: "2024/2024-07-04/b.JPG"}
+    immich.on_disk = {f"/vault/{path}" for path in paths.values()}
+    corpus.conn.execute("INSERT INTO state.stack_fix VALUES (?, ?, '')", (one, two))
+    pair_up(corpus, ledger, immich, paths)
+    assert len(immich.standing) == 1
+
+    corpus.conn.execute("DELETE FROM state.stack_fix")
+    report = pair_up(corpus, ledger, immich, paths)
+
+    assert (immich.standing, report.apart, report.stacks) == ({}, 1, 0)
+
+
+def test_a_stack_made_there_by_hand_keeps_its_photographs(shoot) -> None:
+    by_hand = [shoot.asset("c.JPG"), shoot.asset("c.RW2"), "from-the-phone"]
+    shoot.immich.standing["mine"] = by_hand
+    shoot.stacked("cab")
+
+    report = shoot.mirror()
+    shoot.mirror()
+
+    assert shoot.immich.standing["mine"] == by_hand
+    del shoot.immich.standing["mine"]
+    assert shoot.shown() == ["a: aAbB", "d: dD"]
+    assert (report.kept, report.stacks) == (1, 2)
+    assert len(shoot.immich.stacks) == 2
+
+
+def test_a_stack_taken_apart_there_stays_apart_until_it_changes_here(shoot) -> None:
+    shoot.stacked("ab")
+    shoot.mirror()
+    shoot.immich.standing.clear()
+
+    assert shoot.mirror().stacks == 0
+    shoot.stacked("abc")
+    shoot.mirror()
+
+    assert shoot.shown() == ["a: aAbBcC"]
+
+
+def test_a_stack_made_but_never_recorded_is_recognised(shoot) -> None:
+    shoot.stacked("ab")
+    shoot.mirror()
+    shoot.ledger.execute("DELETE FROM stack")
+    shoot.ledger.execute("DELETE FROM stack_photo")
+
+    report = shoot.mirror()
+
+    assert (report.stacks, report.kept) == (0, 0)
+    wanted = groups(shoot.corpus.conn, tiles(shoot.corpus.conn))
+    everything = [tile for group in wanted for tile in group]
+    assert outdated(wanted, made(shoot.ledger, shoot.immich.url, everything)) == ([], [])
+
+
+def test_a_photograph_deleted_there_does_not_hold_up_its_stack(shoot) -> None:
+    shoot.mirror()
+    gone = f"/vault/{shoot.paths[shoot.sha['b']]}"
+    shoot.immich.on_disk.remove(gone)
+    shoot.stacked("abc")
+
+    report = shoot.mirror()
+
+    assert (report.stacks, report.waiting) == (1, 0)
+    assert "a: aABcC" in shoot.shown()
+
+
+def test_a_photograph_not_found_yet_joins_on_a_later_run(shoot) -> None:
+    late = f"/vault/{shoot.paths[shoot.sha['b']]}"
+    shoot.immich.on_disk.remove(late)
+    shoot.stacked("abc")
+
+    report = shoot.mirror()
+    shoot.immich.on_disk.add(late)
+    again = shoot.mirror()
+
+    assert (report.waiting, again.waiting) == (1, 0)
+    assert shoot.shown() == ["a: aAbBcC", "d: dD"]
+
+
+def test_a_photograph_the_long_listing_misses_is_asked_for_by_folder(shoot, monkeypatch) -> None:
+    shoot.mirror()
+    monkeypatch.setattr("photolib.immich.MANY_FOLDERS", 0)
+    search, missed = shoot.immich.search, f"/vault/{shoot.paths[shoot.sha['b']]}"
+
+    def forgetful(query: dict) -> dict:
+        answer = search(query)
+        if query["originalPath"] == "/vault/":
+            items = answer["assets"]["items"]
+            answer["assets"]["items"] = [item for item in items if item["originalPath"] != missed]
+        return answer
+
+    shoot.immich.search = forgetful
+    shoot.stacked("abc")
+    shoot.mirror()
+
+    assert shoot.shown() == ["a: aAbBcC", "d: dD"]
