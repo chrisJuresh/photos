@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
-from import_media import config_in, decode_here, detector, encoder, jpeg, picture, write
+from import_media import config_in, decode_here, detector, encoder, finder, jpeg, picture, write
 from test_grid import http_request
 from test_triage_api import get, post
 
@@ -84,7 +84,7 @@ def review(server, config, tmp_path, monkeypatch):
     write(card / "P1.RW2", jpeg(picture(3, size=(750, 500)), "2025:06:14 09:00:00"))
     write(card / "P2.JPG", jpeg(picture(4), "2025:06:14 11:00:00"))
     conn = db.connect(config.catalog_db, config.state_db)
-    importer.scan(conn, config, str(card), encoder=encoder, detector=detector)
+    importer.scan(conn, config, str(card), encoder=encoder, detector=detector, finder=finder)
     found = {Path(p).name: s for p, s in conn.execute("SELECT path, sha256 FROM import_item")}
     conn.close()
     return found

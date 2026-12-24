@@ -7,7 +7,7 @@ import sqlite3
 import numpy as np
 import pytest
 
-from photolib import browse, db, looks, stack_fixes, stacks
+from photolib import browse, db, looks, people, stack_fixes, stacks
 
 RNG = np.random.default_rng(7)
 
@@ -24,8 +24,20 @@ def near(vector: np.ndarray, amount: float) -> np.ndarray:
     return unit(vector + amount * unit(RNG.normal(size=384)))
 
 
-def photo(name: str, second: float | None, vector, *, palette=0, phash=None, **look) -> tuple:
-    """One row as `stacks._PHOTOS` returns it. `second` None is a file-dated copy."""
+def person(name: str, tall: float = 0.6, score: float = 1.0) -> tuple:
+    """One `people.FOUND` record. The same name is the same face, build and clothes."""
+    seed = np.random.default_rng(ord(name))
+    body, face, clothes = (unit(seed.normal(size=size)) for size in (384, 128, 256))
+    return (0.1, 0.1, 0.2, tall, score, tall / 6, body, face, np.abs(clothes))
+
+
+def crowd(*found: tuple) -> bytes:
+    return np.array(list(found), people.FOUND).tobytes()
+
+
+def photo(name: str, second: float | None, vector, *, palette=0, phash=None, who="", told=None, **look) -> tuple:
+    """One row as `stacks._PHOTOS` returns it. `second` None is a file-dated copy.
+    `who` is a letter for each person in it, or None before anybody has looked."""
     colour = np.zeros(256, "<f2")
     colour[palette] = 1
     measures = {
@@ -38,7 +50,8 @@ def photo(name: str, second: float | None, vector, *, palette=0, phash=None, **l
         when = f"2024-06-01T{int(second // 3600):02d}:{int(second % 3600 // 60):02d}:{int(second % 60):02d}"
         source = "exif:DateTimeOriginal"
     return (name, when, source, phash, vector.tobytes(), colour.tobytes(),
-            np.zeros(192, "<f2").tobytes(), *measures.values())
+            np.zeros(192, "<f2").tobytes(), *measures.values(),
+            who if who is None or isinstance(who, bytes) else crowd(*map(person, who)), told)
 
 
 def drawn(photos, level="balanced") -> set[frozenset[str]]:
@@ -119,6 +132,88 @@ def test_the_nicer_photograph_makes_the_better_cover(better, worse):
     scores = {row[0]: row[2] for row in stacks.assign(
         [photo("better", 0, a, **better), photo("worse", 1, a, **worse)])["balanced"]}
     assert scores["better"] > scores["worse"]
+
+
+# -- who is in a stack ----------------------------------------------------
+
+
+def burst(*casts, **looks_like) -> list[tuple]:
+    """One scene shot again and again, a second apart, with these people in it."""
+    return [photo(f"p{i}", i, near(scene(1), 0.05), who=who, **looks_like.get(f"p{i}", {}))
+            for i, who in enumerate(casts)]
+
+
+def covers(photos, level="balanced") -> dict[str, set[str]]:
+    """`{the photograph on top: everything in its stack}`."""
+    rows = stacks.assign(photos)[level]
+    return {
+        max((r for r in rows if r[1] == name), key=lambda r: r[2])[0]: {r[0] for r in rows if r[1] == name}
+        for name in {r[1] for r in rows}
+    }
+
+
+@pytest.mark.parametrize("level", list(stacks.LEVELS))
+def test_everybody_in_a_stack_is_in_the_photograph_on_top(level):
+    assert covers(burst("AB", "ABCD", "ABE", "ABC", "BF"), level) == {
+        "p1": {"p0", "p1", "p3"}, "p2": {"p2"}, "p4": {"p4"}}
+
+
+def test_two_people_taken_in_turn_are_two_stacks():
+    assert set(map(frozenset, covers(burst("A", "A", "B", "B", "A")).values())) == {
+        frozenset({"p0", "p1", "p4"}), frozenset({"p2", "p3"})}
+
+
+def test_nobody_is_never_stacked_with_somebody():
+    assert set(map(frozenset, covers(burst("", "A", "A", "")).values())) == {
+        frozenset({"p0", "p3"}), frozenset({"p1", "p2"})}
+
+
+def test_a_photograph_that_fits_two_stacks_goes_to_the_nearer():
+    assert covers(burst("AB", "A", "A", "AC")) == {"p0": {"p0", "p1"}, "p3": {"p2", "p3"}}
+
+
+def test_the_better_photograph_is_on_top_only_among_those_that_show_everybody():
+    better = {"focus": 5.0, "frontal": 1.0, "faces": 1, "face_focus": 5.0}
+    assert set(covers(burst("A", "AB", "AB", p0=better, p2={"focus": 1.0}))) == {"p2"}
+
+
+def test_somebody_unsure_still_counts_as_shown_by_the_photograph_on_top():
+    photos = burst("B", crowd(person("A"), person("B", score=0.5)), "A")
+    assert covers(photos) == {"p1": {"p0", "p1", "p2"}}
+
+
+@pytest.mark.parametrize("passer_by", [person("Z", tall=0.2), person("Z", score=0.5)],
+                         ids=["small", "unsure"])
+def test_a_passer_by_neither_divides_a_stack_nor_tops_it(passer_by):
+    photos = burst("A", crowd(person("A"), passer_by), "A", p0={"focus": 3.0})
+    assert covers(photos) == {"p0": {"p0", "p1", "p2"}}
+
+
+def test_a_photograph_nobody_has_looked_at_yet_stays_where_it_was():
+    assert drawn(burst("A", None, "A")) == {frozenset({"p0", "p1", "p2"})}
+
+
+def test_two_people_in_one_photograph_are_never_one():
+    (cast,) = stacks.recognise([np.frombuffer(crowd(person("A"), person("A")), people.FOUND)])
+    assert len(cast.sure) == 2
+
+
+def test_one_body_found_twice_is_one_person():
+    again = list(person("A", score=0.95))
+    again[3], again[5] = 0.5, 0  # a shorter box inside the first, with no face of its own
+    (cast,) = stacks.recognise([np.frombuffer(crowd(person("A"), tuple(again)), people.FOUND)])
+    assert len(cast.seen) == 1
+
+
+def test_a_reviewer_who_saw_the_whole_stack_is_believed_over_the_detector():
+    a = scene(1)
+    photos = [photo(f"p{i}", i, near(a, 0.05), who=who, told=f"s1:{seen}")
+              for i, (who, seen) in enumerate([("A", "A"), ("A", "B"), ("", "Ab"), ("Z", "")])]
+    assert set(map(frozenset, covers(photos).values())) == {
+        frozenset({"p0", "p1", "p2"}), frozenset({"p3"})}
+    joined = [*photos, photo("p4", 4, near(a, 0.05), who="A")]  # taken since, so not reviewed
+    assert set(map(frozenset, covers(joined).values())) == {
+        frozenset({"p0", "p1", "p4"}), frozenset({"p2"}), frozenset({"p3"})}
 
 
 # -- describing a photograph ----------------------------------------------

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from import_media import as_exif, config_in, decode_here, detector, encoder, jpeg, picture, write
+from import_media import as_exif, config_in, decode_here, detector, encoder, finder, jpeg, picture, write
 
 from photolib import db, migrate, pack, stacks
 from photolib.config import import_root, pack_root, substrate_path, thumb_path
@@ -18,7 +18,7 @@ from photolib.pipeline.store import object_path, sha256_of
 
 pytestmark = pytest.mark.skipif(shutil.which("exiftool") is None, reason="exiftool is not on PATH")
 
-MODELS = {"encoder": encoder, "detector": detector}
+MODELS = {"encoder": encoder, "detector": detector, "finder": finder}
 MORNING = datetime(2025, 6, 14, 9, 0, 0)
 
 

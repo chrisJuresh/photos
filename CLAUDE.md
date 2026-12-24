@@ -21,7 +21,9 @@ read or to write.
 - Add photos is `photolib/pipeline/importer.py` (scan, then add), `photolib/import_api.py` and
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
-  `looks` measures. `stack_fixes` holds the owner's corrections, which always win.
+  `looks` measures and `people` finds. The owner's rule: the one on top shows everybody in its
+  stack, nobody is never stacked with somebody, and passers-by do not count. `stack_fixes` holds
+  the owner's corrections, which always win.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
