@@ -51,6 +51,8 @@ class FakeImmich:
         self.on_disk: set[str] = set()  # what the next scan finds
         self.library: list[str] = []  # what it has found; a path is its own asset id
         self.page_size = 1000
+        self.albums: dict[str, tuple[str, list[str]]] = {}  # id -> (name, asset ids)
+        self.refused: set[str] = set()  # asset ids no album will take
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -66,8 +68,14 @@ class FakeImmich:
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
+                if self.path == "/api/albums":
+                    return self.answer(200, [{"id": i, "albumName": a[0]} for i, a in fake.albums.items()])
                 assert self.path == "/api/libraries"
                 self.answer(200, [{"id": "lib", "importPaths": fake.import_paths}])
+
+            def do_PUT(self) -> None:
+                ids = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["ids"]
+                self.answer(200, [fake.add(self.path.split("/")[3], i) for i in ids])
 
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -83,6 +91,10 @@ class FakeImmich:
                     return self.end_headers()
                 if self.path == "/api/search/metadata":
                     return self.answer(200, fake.search(json.loads(body)))
+                if self.path == "/api/albums":
+                    album_id = str(uuid.uuid4())
+                    fake.albums[album_id] = (json.loads(body)["albumName"], [])
+                    return self.answer(201, {"id": album_id})
                 if self.path == "/api/stacks":
                     ids = json.loads(body)["assetIds"]
                     fake.stacks.append(ids)
@@ -92,6 +104,15 @@ class FakeImmich:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def add(self, album_id: str, asset_id: str) -> dict:
+        held = self.albums[album_id][1]
+        if asset_id in self.refused:
+            return {"id": asset_id, "success": False, "error": "no_permission"}
+        if asset_id in held:
+            return {"id": asset_id, "success": False, "error": "duplicate"}
+        held.append(asset_id)
+        return {"id": asset_id, "success": True}
 
     def search(self, query: dict) -> dict:
         assert query["libraryId"] == "lib"
@@ -390,3 +411,64 @@ def test_a_server_without_the_library_is_refused(corpus, ledger, immich) -> None
 
     with pytest.raises(ImmichRefused, match="/vault"):
         pair_up(corpus, ledger, immich, {})
+
+
+def test_every_tile_goes_in_the_album_once_without_its_raw(corpus, ledger, immich, monkeypatch) -> None:
+    monkeypatch.setattr("photolib.immich.ALBUM_BATCH", 1)  # so it takes several requests
+    jpeg, raw = raw_and_jpeg(corpus)
+    alone = corpus.file("c", ".jpg", "alone.JPG")
+    corpus.tile(alone)
+    paths = {jpeg: JPEG_AT, raw: RAW_AT, alone: "2024/2024-07-04/alone.JPG"}
+    immich.on_disk = {f"/vault/{p}" for p in paths.values()} | {"/vault/2024/2024-07-04/other.JPG"}
+
+    report = pair_up(corpus, ledger, immich, paths)
+
+    [(name, held)] = immich.albums.values()
+    assert (name, report.added, report.failed) == ("Photo vault", 2, [])
+    assert sorted(held) == [f"id:/vault/{JPEG_AT}", "id:/vault/2024/2024-07-04/alone.JPG"]
+
+    held.clear()  # taken out there by hand
+    assert pair_up(corpus, ledger, immich, paths).added == 0
+    assert [album[1] for album in immich.albums.values()] == [[]]
+
+
+def test_many_folders_are_found_by_listing_the_whole_library(corpus, ledger, immich, monkeypatch) -> None:
+    monkeypatch.setattr("photolib.immich.MANY_FOLDERS", 1)
+    first, second = corpus.file("c", ".jpg", "c.JPG"), corpus.file("d", ".jpg", "d.JPG")
+    corpus.tile(first)
+    corpus.tile(second)
+    paths = {first: "2024/2024-07-04/c.JPG", second: "2025/2025-01-01/d.JPG"}
+    immich.on_disk = {f"/vault/{p}" for p in paths.values()}
+    asked = []
+    search = immich.search
+    immich.search = lambda query: asked.append(query["originalPath"]) or search(query)
+
+    assert pair_up(corpus, ledger, immich, paths).added == 2
+    assert asked == ["/vault/"]
+
+
+def test_a_deleted_album_is_made_and_filled_again(corpus, ledger, immich) -> None:
+    jpeg, raw = raw_and_jpeg(corpus)
+    paths = {jpeg: JPEG_AT, raw: RAW_AT}
+    immich.on_disk = {f"/vault/{p}" for p in paths.values()}
+    pair_up(corpus, ledger, immich, paths)
+    immich.albums.clear()
+
+    report = pair_up(corpus, ledger, immich, paths)
+
+    assert (report.added, report.stacks) == (1, 0)
+    assert [album[1] for album in immich.albums.values()] == [[f"id:/vault/{JPEG_AT}"]]
+
+
+def test_a_photograph_the_album_refuses_is_named_and_tried_again(corpus, ledger, immich) -> None:
+    alone = corpus.file("c", ".jpg", "alone.JPG")
+    corpus.tile(alone)
+    immich.on_disk = {f"/vault/{JPEG_AT}"}
+    immich.refused = {f"id:/vault/{JPEG_AT}"}
+
+    report = pair_up(corpus, ledger, immich, {alone: JPEG_AT})
+    immich.refused = set()
+    again = pair_up(corpus, ledger, immich, {alone: JPEG_AT})
+
+    assert (report.added, report.failed) == (0, [f"album {alone}: no_permission"])
+    assert (again.added, again.failed) == (1, [])

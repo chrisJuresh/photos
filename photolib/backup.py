@@ -11,7 +11,8 @@ Only what the target lacks is sent, in batches, so an interrupted run costs one
 batch and a re-run carries on. Photographs are never deleted from the target.
 
 A backup of the photographs to config.toml's own target ends by having Immich, which
-reads the by-day tree there, look for new ones and stack each RAW with its JPEG.
+reads the by-day tree there, look for new ones, stack each RAW with its JPEG, and add
+them to its album.
 
 Only the gallery goes: no original, preview or blur of a photograph that was triaged
 out. What does go is readable there by the account that sent it and nobody else.
