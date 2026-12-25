@@ -172,7 +172,8 @@
 
   /* A print's cut edge catching the light, and the shadow it drops on the one below.
      Only a few pixels of each print show, so on black the shadow stays tight: a wide one
-     covers the whole strip and hides the photograph. The edge does most of the work. */
+     covers the whole strip and hides the photograph. The edge does most of the work.
+     `LIGHTING` in painter.js is these again, in both themes. */
   --print-edge: 0 0 0 1px rgba(0, 0, 0, 0.6);
   --print-shadow: 0 -1px 7px rgba(0, 0, 0, 0.55);
   --print-light: inset 0 1px 0 rgba(255, 255, 255, 0.2);
@@ -796,8 +797,14 @@ code,
   background-color: transparent;
 }
 
-.tile.backed:not(.loaded) .print {
+/* So is a stack's deck, until the tile's own cards are all in: see `deal` in sheet.js. */
+.tile.backed:not(.loaded.dealt) .print {
   visibility: hidden;
+}
+
+.tile.stacked.backed:not(.loaded.dealt) .tile-photo,
+.tile.stacked.backed:not(.loaded) .tile-photo::after {
+  box-shadow: none;
 }
 
 .tile img {

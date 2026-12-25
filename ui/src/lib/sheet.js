@@ -27,13 +27,12 @@
 //     `drainPlaceholders`
 
 import {
-  DECKS,
   GAP,
   TARGET_H,
+  behind,
   cards,
   dayOf,
   headings,
-  peeks,
   rowBoxes,
   stackRows,
   STRAY,
@@ -279,6 +278,15 @@ export function createSheet(canvas, sentinel, options) {
     pool.push(el);
   }
 
+  // Over the painter's deck a tile's own cards stay unseen until every one of them is in.
+  // They change places with it all at once then, and no shadow falls twice.
+  function deal(el) {
+    const bits = parts.get(el);
+    if (!bits.asked) return; // of the stack this element drew before
+    const cards = bits.cards.slice(0, bits.frames.length);
+    if (cards.every((card) => card.firstChild.complete)) el.classList.add("dealt");
+  }
+
   // The prints behind the cover and the count on it, made the first time an element
   // needs that many and recycled with it after that.
   function dress(el, count) {
@@ -291,7 +299,11 @@ export function createSheet(canvas, sentinel, options) {
       img.decoding = "async";
       img.draggable = false;
       img.fetchPriority = "low";
-      img.addEventListener("load", () => card.classList.add("in"));
+      img.addEventListener("load", () => {
+        card.classList.add("in");
+        deal(el);
+      });
+      img.addEventListener("error", () => deal(el));
       card.appendChild(img);
       el.insertBefore(card, el.firstChild); // each one deeper than the last
       card.style.setProperty("--deep", String(bits.cards.length + 1));
@@ -304,14 +316,13 @@ export function createSheet(canvas, sentinel, options) {
     bits.photo.appendChild(bits.tally);
   }
 
-  const framesOf = (item) => (look === "plain" ? [] : peeks(item, DECKS[look].steps.length));
-
   // Clear away the last stack's cards and count this one. Its own stay out of the page, and
   // untouched, until `askPeeks` wants them: styling five cards a tile is most of what a
   // fling would cost.
   function bindCards(el, item, frames, w, h) {
     const bits = parts.get(el);
     if (frames.length) dress(el, frames.length);
+    el.classList.remove("dealt");
     bits.frames = frames;
     bits.w = w;
     bits.h = h;
@@ -325,7 +336,8 @@ export function createSheet(canvas, sentinel, options) {
 
   // `still` is whether the sheet is: a card rises into place then, and is simply there when
   // the sheet is moving, because every card on its way is styled again every frame. So is one
-  // on a tile that never left the page, which would set off from where the last stack had it.
+  // on a tile that never left the page, which would set off from where the last stack had it,
+  // and one over the painter's deck, which is in its place already.
   function showCards(bits, still) {
     const spec = cards(look, bits.frames.length, bits.w, bits.h);
     bits.frames.forEach((frame, i) => {
@@ -355,7 +367,9 @@ export function createSheet(canvas, sentinel, options) {
       const bits = parts.get(mounted.get(index));
       if (!bits || bits.asked) continue;
       bits.asked = true;
-      if (bits.frames.length) showCards(bits, speed === 0 && !bits.kept && inView.has(index));
+      if (!bits.frames.length) continue;
+      const backed = mounted.get(index).classList.contains("backed");
+      showCards(bits, speed === 0 && !bits.kept && !backed && inView.has(index));
     }
   }
 
@@ -377,7 +391,7 @@ export function createSheet(canvas, sentinel, options) {
     let el = mounted.get(index);
     const item = items[index];
     if (!el) {
-      const frames = framesOf(item);
+      const frames = behind(look, item);
       el = acquire(frames.length > 0);
       el.dataset.index = String(index);
       const img = parts.get(el).img;
@@ -709,17 +723,32 @@ export function createSheet(canvas, sentinel, options) {
   let warmers = 0;
   let nearAt = 0;
 
-  // The next photograph not `done`, onwards from the reader.
-  function nextNear(done) {
+  // The next hash `seek` finds in an item, onwards from the reader. It looks in the same item
+  // again the next time, because a stack has several.
+  function nextNear(seek) {
     for (let tried = 0; tried < items.length; tried++) {
       if (nearAt >= items.length) nearAt = 0;
-      const { s } = items[nearAt++];
-      if (!done(s)) return s;
+      const s = seek(items[nearAt]);
+      if (s) return s;
+      nearAt++;
     }
     return null;
   }
 
-  const nextCold = () => nextNear((s) => warm.has(s) || painter?.has(s));
+  const nextCold = () => nextNear(({ s }) => (warm.has(s) || painter?.has(s) ? null : s));
+
+  // What the painter fetches next: every cover before any card, which has its cover's
+  // picture to stand in for it.
+  function nextPictures(most) {
+    const out = new Set();
+    const lacks = ({ s }) => !out.has(s) && !painter.asked(s);
+    const cover = (item) => (lacks(item) ? item.s : null);
+    const card = (item) => behind(look, item).find(lacks)?.s;
+    for (const seek of [cover, card]) {
+      for (let s; out.size < most && (s = nextNear(seek)); ) out.add(s);
+    }
+    return [...out];
+  }
 
   async function warmOn() {
     if (!options.readAhead || warmers >= WARMERS) return;
@@ -1046,7 +1075,7 @@ export function createSheet(canvas, sentinel, options) {
   function hirePainter() {
     if (!options.readAhead || goes-- <= 0) return;
     painter = createPainter(canvas, {
-      next: () => (active ? nextNear(painter.asked) : null),
+      next: (most) => (active ? nextPictures(most) : []),
       colour: tint,
       arrived: () => {
         if (painter.freshen()) render();
@@ -1120,6 +1149,7 @@ export function createSheet(canvas, sentinel, options) {
       look = next;
       width = canvas.clientWidth;
       repack();
+      goOn(); // another look shows other cards
     },
     /** Hand the window to another sheet, or take it back exactly where it was left. */
     setActive(next) {
