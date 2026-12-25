@@ -147,7 +147,8 @@ export const STUDIO = {
  * is the one size in this material that is a number at all: upstream's
  * `shapeWidth`/`shapeHeight` size a demo blob, and the bar here is sized by its
  * contents, but the count pane holds one answer and nothing that has to fit
- * beside it. It ships at 42 against the bar's 56, so the count is the shorter of
+ * beside it. It ships at 44 against the bar's 56 -- a difference that halves to
+ * whole pixels at 150% scaling as well -- so the count is the shorter of
  * the two and is centred in the row rather than setting its height.
  *
  * The last three are where the panes sit rather than what they are made of, and
@@ -198,7 +199,7 @@ export const SHIPPED = {
   tallyLight: { r: 255, g: 255, b: 255, a: 0.82 },
   tallyInk: { r: 237, g: 238, b: 242, a: 1 },
   tallyInkLight: { r: 28, g: 28, b: 28, a: 1 },
-  tallyHeight: 42,
+  tallyHeight: 44,
   headerTop: 14,
   headerSide: 650,
   pageTop: 14,
@@ -606,6 +607,9 @@ function pass(scale, keep, result) {
 
 // ------------------------------------------------------------------ the defs
 
+// How much black, by luminance, from a black backdrop to a white one.
+const SHADE = "0 0 0 0 0 0 .04 .16 .3 .37 .4";
+
 let defs = null;
 let seq = 0;
 
@@ -622,6 +626,14 @@ function container() {
   defs = document.createElementNS(SVG_NS, "defs");
   svg.appendChild(defs);
   document.body.appendChild(svg);
+  // Shade for the brightest part of the backdrop and nothing else: black laid over it by
+  // its own luminance. A saturated red or blue is not bright by that measure and keeps all
+  // its colour; a white sky is, and the words on the pane are white.
+  defs.innerHTML =
+    `<filter id="glass-shade" color-interpolation-filters="sRGB">` +
+    `<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .2126 .7152 .0722 0 0"/>` +
+    `<feComponentTransfer result="shade"><feFuncA type="table" tableValues="${SHADE}"/></feComponentTransfer>` +
+    `<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shade"/></feMerge></filter>`;
   return defs;
 }
 
@@ -716,10 +728,12 @@ export function refract(node) {
     // backdrop filter drops the whole declaration, which would cost the blur too.
     url = `url(#${filter.id})`;
     place();
-    if (!getComputedStyle(node).backdropFilter.includes("url(")) {
+    const taken = getComputedStyle(node).backdropFilter.includes("url(");
+    if (!taken) {
       url = "";
       place();
     }
+    node.classList.toggle("bends", taken);
     drawn = OPTICAL.map((key) => live[key]).join(" ");
   }
 
@@ -771,6 +785,7 @@ export function refract(node) {
       observer.disconnect();
       query.removeEventListener("change", rescale);
       filter.remove();
+      node.classList.remove("bends");
       node.style.removeProperty("--glass-pre");
       node.style.removeProperty("--glass-post");
       node.style.removeProperty("--glass-glare");

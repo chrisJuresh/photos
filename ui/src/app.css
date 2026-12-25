@@ -144,8 +144,13 @@
   /* A white rim says nothing on a white page, so the light palette draws the edge of a
      pane in ink instead. */
   --glass-edge: transparent;
+  /* The least light the rim carries, so the two corners the glare leaves dark still close
+     the outline on a black page. */
+  --glass-rim-floor: rgba(255, 255, 255, 0.2);
   /* How much of the rim is drawn. All of it is a hard white line on a black page. */
   --glass-rim: 0.45;
+  /* The shade a word on clear glass brings with it. */
+  --glass-halo: rgba(0, 0, 0, 0.5);
   /* The fill behind a control on glass and the ink written on it. Separate from
      the tint because they answer a different question: the tint decides how much
      of the photograph survives, and these two decide whether the words on top of
@@ -218,7 +223,9 @@
   --glass-bright-sheet: 1.2;
   --glass-ink: #14141a;
   --glass-edge: rgba(20, 20, 40, 0.13);
+  --glass-rim-floor: transparent;
   --glass-rim: 1;
+  --glass-halo: transparent;
   --glass-ctl: var(--glass-ctl-light, rgba(255, 255, 255, 0.81));
   --glass-text: var(--glass-text-light, #1c1c1c);
   --glass-tint-tally: var(--glass-tint-tally-light, rgba(255, 255, 255, 0.82));
@@ -404,11 +411,18 @@ code,
   color: var(--glass-text);
   background-color: var(--glass-tint);
   backdrop-filter: var(--glass-pre, ) blur(var(--glass-blur, 2px))
-    saturate(var(--glass-saturate, 130%)) brightness(var(--glass-bright)) var(--glass-post, );
+    saturate(var(--glass-saturate, 130%)) brightness(var(--glass-bright)) var(--glass-shade, )
+    var(--glass-post, );
   box-shadow:
     0 0 0 1px var(--glass-edge),
     var(--glass-shadow-geometry, 0 10px 25px)
       rgba(0, 0, 0, calc(var(--glass-shadow-alpha, 0.5) * var(--glass-lift)));
+}
+
+/* White words need the sky behind them shaded; black ones do not. `refract` says whether
+   this engine takes a `url()` here at all. */
+:root:not([data-theme="light"]) .bends {
+  --glass-shade: url(#glass-shade);
 }
 
 /* Where `refract` keeps its filters. In the flow it is an empty line at the foot of the
@@ -446,7 +460,7 @@ code,
 
 .glass::after {
   padding: var(--glass-glare-w, 1.1px);
-  background: var(--glass-glare, none);
+  background: var(--glass-glare, none), var(--glass-rim-floor);
   filter: blur(var(--glass-glare-blur, 1.1px));
 }
 
@@ -479,6 +493,16 @@ code,
 
 /* ------------------------------------------------------------------- pills */
 
+/* What is written straight onto clear glass carries a soft shade of the other ground with
+   it: nothing over a dark photograph, and an edge over a bright one. */
+.glass:not(.popover, .foot) :is(button.menu, strong, .muted, h1) {
+  text-shadow: 0 0 5px var(--glass-halo), 0 0 1.5px var(--glass-halo);
+}
+
+.glass:not(.popover, .foot) button.menu svg {
+  filter: drop-shadow(0 0 2px var(--glass-halo));
+}
+
 /* A control on glass. States are washes of `--glass-ink` over the fill `/tune` sets. */
 .glass button.menu {
   flex: none;
@@ -499,6 +523,16 @@ code,
 .glass button.menu:is(.open, .on):hover:not(:disabled) {
   background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
   border-color: color-mix(in srgb, var(--glass-text) 36%, transparent);
+}
+
+.glass button.menu:active:not(:disabled),
+.glass button.menu:is(.open, .on):active:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 28%, var(--glass-ctl));
+}
+
+/* The ring is the accent, and so is many a sky: the gap inside it is filled in dark. */
+.glass:not(.popover) button:focus-visible {
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6);
 }
 
 .glass button.menu.go,
@@ -641,6 +675,7 @@ code,
   font-size: 10px;
   font-weight: 700;
   line-height: 17px;
+  text-shadow: none;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }

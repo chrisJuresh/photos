@@ -8,6 +8,7 @@
   import { dayLabel } from "./day.js";
   import FilterPanel from "./FilterPanel.svelte";
   import { refract } from "./glass.js";
+  import { rise } from "./menu.js";
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
   import ThemeButton from "./ThemeButton.svelte";
@@ -94,7 +95,7 @@
 
   // Under the control that opened it, as far right as still fits.
   const width = $derived(Math.min(WIDTHS[panel] ?? 0, room));
-  const left = $derived(Math.max(0, Math.min((trigger?.offsetLeft ?? 0) - 12, room - width)));
+  const left = $derived(Math.max(0, Math.min((trigger?.offsetLeft ?? 0) - 13, room - width)));
 
   function toggle(name, event) {
     trigger = event.currentTarget;
@@ -169,13 +170,15 @@
        It counts photographs whether or not they are stacked, and then the stacks. -->
   <div class="panes">
     <div class="glass lifts tally" class:paired={stacking.on} class:loading aria-busy={loading} use:refract>
-      <strong>{photos === null ? "…" : count(photos)}</strong>
-      <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
-      {#if stacks}
-        <span class="muted">·</span>
-        <strong>{count(stacks)}</strong>
-        <span class="muted">{stacks === 1 ? "stack" : "stacks"}</span>
-      {/if}
+      <span class="nums">
+        <strong>{photos === null ? "…" : count(photos)}</strong>
+        <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
+        {#if stacks}
+          <span class="muted">·</span>
+          <strong>{count(stacks)}</strong>
+          <span class="muted">{stacks === 1 ? "stack" : "stacks"}</span>
+        {/if}
+      </span>
     </div>
   </div>
 
@@ -323,7 +326,7 @@
 
 <!-- What can be done with the selection, where an open photograph keeps its actions. -->
 {#if selecting && !day}
-  <div class="glass foot lifts selected" use:refract>
+  <div class="glass foot lifts selected" use:refract in:rise={{ duration: 180 }} out:rise={{ duration: 120 }}>
     {#if selectedTally.photos}
       <span class="nums">
         <strong>{count(selectedTally.photos)}</strong>
@@ -383,7 +386,9 @@
     display: flex;
     align-items: flex-start;
     gap: var(--s-2);
-    padding: var(--s-3);
+    /* Half of what a 30px pill leaves of the 56, so its round end keeps the same distance
+       from the bar's all the way round. */
+    padding: 13px;
     min-height: 56px;
   }
 
@@ -403,9 +408,11 @@
 
   /* Level with the middle of the bar's first row, which is 56px tall. */
   .panes {
+    position: relative;
+    z-index: 2; /* or the bar's shadow falls on it */
     flex: none;
-    height: var(--glass-tally-h, 42px);
-    margin-top: calc((56px - var(--glass-tally-h, 42px)) / 2);
+    height: var(--glass-tally-h, 44px);
+    margin-top: calc((56px - var(--glass-tally-h, 44px)) / 2);
   }
 
   /* No room beside the bar: it goes under, and the photographs start lower. */
@@ -422,6 +429,7 @@
 
     .panes {
       order: 2;
+      z-index: auto; /* an open panel hangs over it */
       height: 34px;
       margin: 0;
     }
@@ -442,7 +450,6 @@
      filters change the count. */
   .tally {
     justify-content: center;
-    gap: 6px;
     min-width: 126px;
     padding: 0 var(--s-4);
   }
@@ -465,6 +472,10 @@
 
   .selected .nums {
     margin-right: var(--s-2);
+  }
+
+  /* Two sizes of type, on one line. */
+  .nums {
     display: flex;
     align-items: baseline;
     gap: 5px;
@@ -561,6 +572,7 @@
     .bar {
       --glass-radius: 24px;
       justify-content: center;
+      align-content: center;
       padding: var(--s-2);
     }
 
@@ -619,7 +631,7 @@
     width: 9px;
     height: 6px;
     stroke-width: 1.5;
-    opacity: 0.65;
+    opacity: 0.9;
     transition: transform 180ms var(--ease);
   }
 
@@ -635,7 +647,7 @@
     border-radius: var(--r-pill);
     font-size: var(--fs-200);
     font-weight: 400;
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    background: color-mix(in srgb, var(--accent) 22%, var(--glass-ctl));
     border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   }
 
@@ -648,7 +660,7 @@
   }
 
   .fchip:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    background: color-mix(in srgb, var(--accent) 30%, var(--glass-ctl));
     border-color: color-mix(in srgb, var(--accent) 58%, transparent);
   }
 
@@ -659,7 +671,7 @@
     stroke: currentColor;
     stroke-width: 1.5;
     stroke-linecap: round;
-    opacity: 0.68;
+    opacity: 0.9;
   }
 
   .fchip:hover .x {
@@ -684,7 +696,16 @@
     }
   }
 
+  .chips .link {
+    background: var(--glass-ctl);
+  }
+
   .muted {
     color: color-mix(in srgb, var(--glass-text) 76%, transparent);
+  }
+
+  /* On clear glass and not on frosted: size and weight already set the words apart. */
+  .tally .muted {
+    color: color-mix(in srgb, var(--glass-text) 92%, transparent);
   }
 </style>
