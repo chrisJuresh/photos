@@ -738,15 +738,25 @@ export function refract(node) {
     const next = box
       ? { w: Math.round(box.inlineSize), h: Math.round(box.blockSize) }
       : { w: Math.round(entry.contentRect.width), h: Math.round(entry.contentRect.height) };
-    if (next.w === width && next.h === height && devicePixelRatio === density) return;
+    if (next.w === width && next.h === height) return;
     width = next.w;
     height = next.h;
-    density = devicePixelRatio;
     paint();
     schedule();
   });
-  // In device pixels, so zooming the page or moving it to another screen redraws the map too.
-  observer.observe(node, { box: "device-pixel-content-box" });
+  observer.observe(node);
+
+  // Zooming, or moving to another screen, can change the density and no box. The query only
+  // knows the density it was asked about, so each change asks again.
+  let query = null;
+  function rescale() {
+    query?.removeEventListener("change", rescale);
+    density = devicePixelRatio;
+    query = matchMedia(`(resolution: ${density}dppx)`);
+    query.addEventListener("change", rescale);
+    schedule();
+  }
+  rescale();
 
   const unwatch = watch(() => {
     paint();
@@ -759,6 +769,7 @@ export function refract(node) {
       if (frame) cancelAnimationFrame(frame);
       unwatch();
       observer.disconnect();
+      query.removeEventListener("change", rescale);
       filter.remove();
       node.style.removeProperty("--glass-pre");
       node.style.removeProperty("--glass-post");
