@@ -13,10 +13,25 @@ export function dayLabel(day, style = "long") {
 
 const MONTH = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 
-/** The month a day is in, by name; null is a photograph with no date.
+const BRIEF = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
+
+/** The month a day is in, by name; null is a photograph with no date. `brief` cuts it down.
  * @param {string | null} day */
-export function monthLabel(day) {
+export function monthLabel(day, brief = false) {
   if (!day) return "No date";
   const [year, month] = day.split("-").map(Number);
-  return MONTH.format(new Date(year, month - 1));
+  return (brief ? BRIEF : MONTH).format(new Date(year, month - 1));
+}
+
+const NAME = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
+const SHORT = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+
+/** The two halves of a heading: "6 September" and "Sunday". `short` has the month cut down.
+ * @param {string | null} day */
+export function dayName(day, short = false) {
+  if (!day) return { name: "No date", weekday: "" };
+  const [year, month, date] = day.split("-").map(Number);
+  const at = new Date(year, month - 1, date);
+  return { name: (short ? SHORT : NAME).format(at), weekday: WEEKDAY.format(at) };
 }
