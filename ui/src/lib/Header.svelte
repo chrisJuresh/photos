@@ -8,6 +8,7 @@
   import { dayLabel } from "./day.js";
   import FilterPanel from "./FilterPanel.svelte";
   import { refract } from "./glass.js";
+  import { rise } from "./menu.js";
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
   import ThemeButton from "./ThemeButton.svelte";
@@ -325,7 +326,7 @@
 
 <!-- What can be done with the selection, where an open photograph keeps its actions. -->
 {#if selecting && !day}
-  <div class="glass foot lifts selected" use:refract>
+  <div class="glass foot lifts selected" use:refract in:rise={{ duration: 180 }} out:rise={{ duration: 120 }}>
     {#if selectedTally.photos}
       <span class="nums">
         <strong>{count(selectedTally.photos)}</strong>
@@ -407,9 +408,11 @@
 
   /* Level with the middle of the bar's first row, which is 56px tall. */
   .panes {
+    position: relative;
+    z-index: 2; /* or the bar's shadow falls on it */
     flex: none;
-    height: var(--glass-tally-h, 42px);
-    margin-top: calc((56px - var(--glass-tally-h, 42px)) / 2);
+    height: var(--glass-tally-h, 44px);
+    margin-top: calc((56px - var(--glass-tally-h, 44px)) / 2);
   }
 
   /* No room beside the bar: it goes under, and the photographs start lower. */
@@ -426,6 +429,7 @@
 
     .panes {
       order: 2;
+      z-index: auto; /* an open panel hangs over it */
       height: 34px;
       margin: 0;
     }
@@ -627,7 +631,7 @@
     width: 9px;
     height: 6px;
     stroke-width: 1.5;
-    opacity: 0.65;
+    opacity: 0.9;
     transition: transform 180ms var(--ease);
   }
 
@@ -667,7 +671,7 @@
     stroke: currentColor;
     stroke-width: 1.5;
     stroke-linecap: round;
-    opacity: 0.68;
+    opacity: 0.9;
   }
 
   .fchip:hover .x {
@@ -692,7 +696,16 @@
     }
   }
 
+  .chips .link {
+    background: var(--glass-ctl);
+  }
+
   .muted {
     color: color-mix(in srgb, var(--glass-text) 76%, transparent);
+  }
+
+  /* On clear glass and not on frosted: size and weight already set the words apart. */
+  .tally .muted {
+    color: color-mix(in srgb, var(--glass-text) 92%, transparent);
   }
 </style>

@@ -147,7 +147,8 @@ export const STUDIO = {
  * is the one size in this material that is a number at all: upstream's
  * `shapeWidth`/`shapeHeight` size a demo blob, and the bar here is sized by its
  * contents, but the count pane holds one answer and nothing that has to fit
- * beside it. It ships at 42 against the bar's 56, so the count is the shorter of
+ * beside it. It ships at 44 against the bar's 56 -- a difference that halves to
+ * whole pixels at 150% scaling as well -- so the count is the shorter of
  * the two and is centred in the row rather than setting its height.
  *
  * The last three are where the panes sit rather than what they are made of, and
@@ -198,7 +199,7 @@ export const SHIPPED = {
   tallyLight: { r: 255, g: 255, b: 255, a: 0.82 },
   tallyInk: { r: 237, g: 238, b: 242, a: 1 },
   tallyInkLight: { r: 28, g: 28, b: 28, a: 1 },
-  tallyHeight: 42,
+  tallyHeight: 44,
   headerTop: 14,
   headerSide: 650,
   pageTop: 14,

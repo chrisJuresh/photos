@@ -525,6 +525,16 @@ code,
   border-color: color-mix(in srgb, var(--glass-text) 36%, transparent);
 }
 
+.glass button.menu:active:not(:disabled),
+.glass button.menu:is(.open, .on):active:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 28%, var(--glass-ctl));
+}
+
+/* The ring is the accent, and so is many a sky: the gap inside it is filled in dark. */
+.glass:not(.popover) button:focus-visible {
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6);
+}
+
 .glass button.menu.go,
 .glass button.menu.go:hover:not(:disabled) {
   color: var(--accent-ink);
