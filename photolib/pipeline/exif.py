@@ -8,7 +8,8 @@ The capture-time chain, first hit wins, recorded in `file.taken_src`:
     none
 
 `match` is not in the chain: it is the date of the original an edited export was made from,
-written over an `mtime` one once the two pictures were matched.
+written over an `mtime` one once the two pictures were matched. Nor is `owner`, a date the
+owner chose, which can be approximate.
 
 An EXIF time with no UTC offset is a resolved *local* time, not an ambiguous one.
 QuickTime's CreateDate is UTC by specification and is taken as written, like every
