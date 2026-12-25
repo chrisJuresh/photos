@@ -35,3 +35,17 @@ export function dayName(day, short = false) {
   const at = new Date(year, month - 1, date);
   return { name: (short ? SHORT : NAME).format(at), weekday: WEEKDAY.format(at) };
 }
+
+// Whether the grid is laid out by day when it is sorted by date. Remembered between visits,
+// as the stacking is; on until it is turned off.
+const KEY = "photos.days";
+
+export function restoreByDay() {
+  return localStorage.getItem(KEY) !== "off";
+}
+
+/** @param {boolean} on */
+export function rememberByDay(on) {
+  localStorage.setItem(KEY, on ? "on" : "off");
+  return on;
+}

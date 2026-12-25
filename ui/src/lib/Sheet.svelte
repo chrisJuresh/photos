@@ -23,8 +23,10 @@
     // Whether this sheet has the window. An inactive one is hidden and keeps its place.
     active = true,
     // "newest" or "oldest" where the order is by capture time, so that a place in it is a
-    // date: the days get headings then, and the sheet a scale of years. Null otherwise.
+    // date. Null otherwise.
     dated = null,
+    // Whether the days then get headings, and the sheet a scale of years.
+    byDay = true,
     // The saved rule set's `dir_under` excludes, lowercased. The folder chip is
     // drawn from them and not from its own state, so a folder excluded from
     // screen 6's table reddens the tiles in it too.
@@ -126,6 +128,8 @@
     }
   }
 
+  const order = $derived(byDay ? dated : null);
+
   // ------------------------------------------------- finding the way around
 
   const bearings = createBearings();
@@ -134,7 +138,7 @@
 
   function takeBearings() {
     if (behind && canvas.clientWidth > 0) {
-      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, dated);
+      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order);
       behind = false;
     }
     return bearings;
@@ -150,9 +154,9 @@
   // Page by page between frames, rather than the whole library under the first scroll.
   function survey() {
     behind = true;
-    if (!dated) return;
+    if (!order) return;
     requestIdleCallback(() => {
-      if (canvas && dated) months = takeBearings() && ended ? bearings.months() : [];
+      if (canvas && order) months = takeBearings() && ended ? bearings.months() : [];
     });
   }
 
@@ -298,7 +302,7 @@
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,
       look: untrack(() => look),
-      order: untrack(() => dated),
+      order: untrack(() => order),
       makeHead,
       fillHead,
       head: ({ day, at }, event) => {
@@ -367,16 +371,18 @@
     const size = total;
     const awake = active;
     const drawn = look;
-    const sorted = dated;
+    const sorted = order;
     if (!instance) return;
     instance.setActive(awake);
     if (!awake) return;
-    instance.setLook(drawn);
     behind = true;
     if (next !== started) {
       started = next;
       months = [];
+      instance.setLook(drawn);
       instance.reset(sorted);
+    } else {
+      instance.setLook(drawn, sorted);
     }
     if (size !== null) instance.setTotal(size);
   });
@@ -468,6 +474,8 @@
 
 {#if dated}
   <DateLabel {dayAt} quiet={scaling} />
+{/if}
+{#if order}
   <YearScale {months} hidden={!active} bind:using={scaling} />
 {/if}
 
