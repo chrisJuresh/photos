@@ -899,42 +899,31 @@ code,
   transition-delay: calc(50ms + var(--deep) * 16ms);
 }
 
-/* How many photographs a stack holds, beside a little drawing of one. The hairline is
-   what separates it from a photograph as dark as itself. */
+/* How many photographs a stack holds. The cards already say that it is one, so the count
+   waits to be pointed at and leaves the photograph alone. The shadow is what keeps it
+   legible on a white one. */
 .tally-chip {
   position: absolute;
   z-index: 1; /* over the wash of a selected one */
-  right: 8px;
+  right: 9px;
   bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 8px 0 7px;
-  border-radius: var(--r-pill);
   font-size: var(--fs-200);
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: #fff;
-  background: rgba(12, 12, 16, 0.64);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.7),
+    0 1px 6px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transition: opacity 200ms var(--ease);
   pointer-events: none;
 }
 
-.tally-chip[hidden] {
-  display: none;
-}
-
-.tally-chip svg {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.2;
-  stroke-linecap: round;
-  opacity: 0.8;
+.tile:hover .tally-chip,
+.tile:focus-visible .tally-chip {
+  opacity: 1;
+  transition-delay: 50ms;
 }
 
 /* Where the arrow keys are. In the gap around the photograph, over its neighbours. */

@@ -105,12 +105,6 @@ const PACE_MS = 40;
 
 const FLASH_MS = 2200;
 
-// The count's mark: a print with another behind it.
-const STACK_MARK =
-  '<svg viewBox="0 0 12 12" aria-hidden="true">' +
-  '<rect x="1" y="3.5" width="7.5" height="7.5" rx="1.5"/>' +
-  '<path d="M4 1h5.5A1.5 1.5 0 0 1 11 2.5V8"/></svg>';
-
 // A tile's inner elements, by the tile element that owns them.
 const parts = new WeakMap();
 
@@ -298,7 +292,7 @@ export function createSheet(canvas, sentinel, options) {
     if (bits.tally) return;
     bits.tally = document.createElement("span");
     bits.tally.className = "tally-chip";
-    bits.tally.innerHTML = STACK_MARK + "<span>0</span>";
+    bits.tally.textContent = "0";
     bits.photo.appendChild(bits.tally);
   }
 
@@ -318,7 +312,7 @@ export function createSheet(canvas, sentinel, options) {
       card.hidden = true;
       card.className = "print";
     }
-    if (bits.tally) bits.tally.lastChild.firstChild.data = String(item.n);
+    if (bits.tally) bits.tally.firstChild.data = String(item.n);
   }
 
   // `still` is whether the sheet is: a card rises into place then, and is simply there when
