@@ -71,8 +71,8 @@ cd ui && npm run check && npm run build
 ```
 
 `photolib/static/bundle.{js,css}` are build output and are committed, so the server runs without
-node. Edit `ui/src`, rebuild, and commit both. No literal `style="..."` in a `.svelte` file: the
-CSP blocks it. Use classes or `style:` directives.
+node. Edit `ui/src`, rebuild, and commit both. The build refuses to run in the main checkout. No
+literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `style:` directives.
 
 ## Hard rules
 
@@ -102,9 +102,15 @@ git fetch origin development
 git worktree add .claude/worktrees/<name> -b <name> origin/development
 # edit, test, stage paths by name (never `git add -A`), commit, then from the worktree:
 python .claude/scripts/land.py
+python .claude/scripts/update_main.py   # then bring the main checkout up to date
 ```
 
 Land without waiting to be asked. `land.py` pushes, opens the PR, squash-merges it and deletes
 the remote branch. If a merge command fails, check `gh pr view <n> --json state` before retrying:
 it has often merged. Then, from the main checkout, `git worktree remove --force
 .claude/worktrees/<name>` and `git branch -D <name>`. Never `git stash`; every worktree shares it.
+
+Updating the main checkout is the session's job, never the owner's: do not hand them git commands
+for it. `update_main.py` runs from anywhere, clears files that differ only in line endings, and
+pulls. If it stops on a real edit, find out whose it is and leave it. A running site needs a
+restart to pick up changed Python.
