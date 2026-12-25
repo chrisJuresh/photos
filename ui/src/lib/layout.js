@@ -96,7 +96,7 @@ const RUN = 64; // photographs in small days that are arranged together
 // A stack stands where its first photograph does and is dated by its cover, which can be
 // from the other side of midnight. So a tile's day is what the next few agree the sheet
 // has reached.
-const STRAY = 8;
+export const STRAY = 8;
 
 /** The day a place in the sheet is in; null if undated. `order` is "newest" or "oldest". */
 export function dayOf(items, at, order) {
@@ -266,8 +266,10 @@ export function rowBoxes(row, items, avail, look) {
 
 // px a day needs for its name in full. If one on the row has less they are all cut short.
 const NAMED = 160;
+// And a month for its own, which is larger.
+const TITLED = 210;
 
-/** Where a row's headings go: `{at, day, month, x, w, top, height, short}` each, as wide as
+/** Where a row's headings go: `{at, day, month, x, w, top, height, short, brief}` each, as wide as
  * the day's own photographs so that no name runs into the next one's. */
 export function headings(row, items, avail, look) {
   if (!row.days.length) return [];
@@ -280,7 +282,8 @@ export function headings(row, items, avail, look) {
     return { ...one, x: first.x, w: end - first.x, top: row.top - height, height };
   });
   const short = out.some((one) => one.w < NAMED);
-  return out.map((one) => ({ ...one, short }));
+  const brief = out.some((one) => one.month && one.w < TITLED);
+  return out.map((one) => ({ ...one, short, brief }));
 }
 
 /** Which of a stack's other frames show behind its cover: up to `most`, spread through

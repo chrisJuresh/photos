@@ -834,6 +834,8 @@ code,
 }
 
 .day-month {
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-bottom: 8px;
   font-size: 26px;
   font-weight: 600;

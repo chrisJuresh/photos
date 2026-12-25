@@ -36,6 +36,7 @@ import {
   peeks,
   rowBoxes,
   stackRows,
+  STRAY,
   tilesIn,
   visibleRows,
 } from "./layout.js";
@@ -1194,17 +1195,20 @@ export function createSheet(canvas, sentinel, options) {
       sweeping = value;
     },
     /** Everything from one day, by the index of any tile in it: `{from, day, items}`. Reads
-     * pages until the day is whole. */
+     * pages until the day is whole, and has no items if that could not be done: a page
+     * failed, or the sheet was changed meanwhile. */
     async dayAround(at) {
+      const mine = generation;
       const day = dayOf(items, at, order);
       let from = at;
       while (from > 0 && dayOf(items, from - 1, order) === day) from--;
       for (;;) {
         const found = dayItems(from);
         const before = items.length;
-        if (exhausted || from + found.length < before) return { from, day, items: found };
+        // The days of the last few wait on the next page: see `dayOf`.
+        if (exhausted || from + found.length < before - STRAY) return { from, day, items: found };
         await loadNext();
-        if (items.length === before) return { from, day, items: found };
+        if (mine !== generation || items.length === before) return { from: at, day: null, items: [] };
       }
     },
     // The items between two indices, inclusive, in the order the sheet holds

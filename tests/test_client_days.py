@@ -127,6 +127,13 @@ def test_small_days_share_a_row_and_their_names_keep_apart():
         assert one["x"] + one["w"] < other["x"]
 
 
+def test_a_month_is_cut_short_where_the_next_one_is_close():
+    items = [item for n in range(12, 3, -1) for item in day(f"2024-{n:02}-11", 1, 2, 3)]
+    rows = pack(items + day("2024-03-01", 60))
+    assert all(head["brief"] for head in rows[0]["heads"])  # all of a row's, or none
+    assert not any(head["brief"] for row in rows[1:] for head in row["heads"] if head["w"] == 1400)
+
+
 def test_a_day_alone_on_the_sheet_is_not_stretched_over_it():
     (row,) = pack(day("2026-03-02", 1, 2, 3))
     assert row["loose"]

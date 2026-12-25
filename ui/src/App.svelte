@@ -718,13 +718,14 @@
     selectAnchor = at;
   }
 
-  // A whole day, or whatever of it the filters let through: selected if any of it was not.
-  async function pickDay(at) {
+  // A whole day, or whatever of it the filters let through: selected if any of it was not,
+  // and otherwise deselected, unless `adding`.
+  async function pickDay(at, adding = false) {
     const view = sheetKey;
     const { from, items } = (await sheetView?.dayAround(at)) ?? { from: at, items: [] };
     if (!items.length || view !== sheetKey) return;
     selecting = true;
-    selected = sweep(selected, items.map(stackOf), !items.every(isSelected));
+    selected = sweep(selected, items.map(stackOf), adding || !items.every(isSelected));
     selectAnchor = from;
   }
 
@@ -899,7 +900,7 @@
         ? []
         : [{ label: isSelected(item) ? "Deselect" : "Select", run: () => pickTile(item, at) }]),
       ...(!day && (sort === "newest" || sort === "oldest")
-        ? [{ label: "Select whole day", run: () => pickDay(at) }]
+        ? [{ label: "Select whole day", run: () => pickDay(at, true) }]
         : []),
     ];
   }

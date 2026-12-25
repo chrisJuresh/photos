@@ -248,8 +248,13 @@
     el.className = "day";
     const month = document.createElement("div");
     month.className = "day-month";
+    month.setAttribute("role", "heading");
+    month.setAttribute("aria-level", "2");
     const line = document.createElement("div");
     line.className = "day-line";
+    const title = document.createElement("div");
+    title.setAttribute("role", "heading");
+    title.setAttribute("aria-level", "3");
     const name = document.createElement("button");
     name.type = "button";
     name.className = "day-name";
@@ -260,16 +265,18 @@
     all.type = "button";
     all.className = "day-all";
     all.tabIndex = -1;
-    line.append(name, all, weekday);
+    title.append(name);
+    line.append(title, all, weekday);
     el.append(month, line);
     return el;
   }
 
-  function fillHead(el, { day, month, short }, held) {
-    const [title, line] = el.children;
-    const [name, all, weekday] = line.children;
-    title.hidden = !month;
-    title.textContent = month && day ? monthLabel(day) : "";
+  function fillHead(el, { day, month, short, brief }, held) {
+    const [over, line] = el.children;
+    const [title, all, weekday] = line.children;
+    const name = title.firstChild;
+    over.hidden = !month;
+    over.textContent = month && day ? monthLabel(day, brief) : "";
     const words = dayName(day);
     name.textContent = dayName(day, short).name;
     name.title = selecting || !day ? "" : `See only ${words.name}`;
@@ -278,7 +285,7 @@
     const state = !taken ? "none" : taken === held.length ? "all" : "some";
     all.dataset.state = state;
     all.title = state === "all" ? "Deselect the whole day" : "Select the whole day";
-    all.setAttribute("aria-label", `${all.title}, ${words.name}`);
+    all.setAttribute("aria-label", `Select the whole day, ${words.name}`);
     all.setAttribute("aria-pressed", state === "some" ? "mixed" : String(state === "all"));
   }
 
