@@ -7,7 +7,8 @@
   import { refract } from "./glass.js";
 
   // The day at the top of the window, null if undated, undefined if not known yet.
-  let { dayAt } = $props();
+  // `quiet` while the year scale is in use, which names the month itself.
+  let { dayAt, quiet = false } = $props();
 
   const LINGER_MS = 700;
 
@@ -49,7 +50,7 @@
   });
 </script>
 
-<div class="glass date" aria-hidden="true" bind:this={label} use:refract>&nbsp;</div>
+<div class="glass date" class:quiet aria-hidden="true" bind:this={label} use:refract>&nbsp;</div>
 
 <style>
   .date {
@@ -81,6 +82,10 @@
     visibility: visible;
     transition-duration: 120ms, 0s;
     transition-delay: 0s;
+  }
+
+  .date.quiet {
+    visibility: hidden;
   }
 
   /* No room beside the bar, so under it. */

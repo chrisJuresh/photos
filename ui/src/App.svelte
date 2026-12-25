@@ -718,6 +718,23 @@
     selectAnchor = at;
   }
 
+  // A whole day, or whatever of it the filters let through: selected if any of it was not.
+  async function pickDay(at) {
+    const view = sheetKey;
+    const { from, items } = (await sheetView?.dayAround(at)) ?? { from: at, items: [] };
+    if (!items.length || view !== sheetKey) return;
+    selecting = true;
+    selected = sweep(selected, items.map(stackOf), !items.every(isSelected));
+    selectAnchor = from;
+  }
+
+  // A day's name opens the day, as Same day does; while selecting it selects it, like
+  // everything else on the sheet.
+  function pressDay(name, at, whole) {
+    if (whole || selecting) pickDay(at);
+    else if (name) openDay({ day: name }, at);
+  }
+
   // Whether there is a tile that way. `step` is the whole of it: the sheet's
   // count and its `exhausted` are what say where the view really ends, as
   // against where the pages read so far happen to stop.
@@ -876,11 +893,14 @@
   function actionsOn({ item, tile, at }) {
     return [
       { label: item.m?.length > 1 ? "Open stack" : "Open", run: () => open(item, tile, at) },
-      ...(day ? [] : [{ label: "Same day", run: () => openDay(item.id, at) }]),
+      ...(day ? [] : [{ label: "Same day", run: () => openDay({ photo: item.id }, at) }]),
       { label: "Show in folder", run: () => revealFrame(item) },
       ...(day
         ? []
         : [{ label: isSelected(item) ? "Deselect" : "Select", run: () => pickTile(item, at) }]),
+      ...(!day && (sort === "newest" || sort === "oldest")
+        ? [{ label: "Select whole day", run: () => pickDay(at) }]
+        : []),
     ];
   }
 
@@ -904,9 +924,11 @@
   // Where in the grid the day was entered from, to point at on the way back.
   let leftAt = null;
 
-  async function openDay(photo, at) {
-    const found = await loadDay({ photo }, () => openDay(photo, at));
+  /** `from` is a `photo`'s id, which is pointed at on arrival, or a `day`. */
+  async function openDay(from, at) {
+    const found = await loadDay(from, () => openDay(from, at));
     if (!found || day) return;
+    const photo = from.photo ?? null;
     opened = null;
     leftAt = at;
     history.pushState({ photo, entered: true }, "", dayUrl(found.day));
@@ -1212,7 +1234,8 @@
           {selectedKeys}
           look={mode === "grid" ? look : "plain"}
           active={!day}
-          dated={mode === "grid" && (sort === "newest" || sort === "oldest")}
+          dated={mode === "grid" && (sort === "newest" || sort === "oldest") ? sort : null}
+          onDay={pressDay}
           onMenu={mode === "grid" ? openMenu : null}
           onActivate={activate}
           onOverride={override}
@@ -1265,7 +1288,7 @@
     {fixing}
     onfix={correctOpened}
     caption={loadCaption}
-    onsameday={day ? null : (id) => openDay(id, opened.at)}
+    onsameday={day ? null : (id) => openDay({ photo: id }, opened.at)}
     back={canStepBack}
     forward={canStepOn}
     onstep={walk}

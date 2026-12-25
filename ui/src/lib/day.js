@@ -20,3 +20,16 @@ export function monthLabel(day) {
   const [year, month] = day.split("-").map(Number);
   return MONTH.format(new Date(year, month - 1));
 }
+
+const NAME = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
+const SHORT = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+
+/** The two halves of a heading: "6 September" and "Sunday". `short` has the month cut down.
+ * @param {string | null} day */
+export function dayName(day, short = false) {
+  if (!day) return { name: "No date", weekday: "" };
+  const [year, month, date] = day.split("-").map(Number);
+  const at = new Date(year, month - 1, date);
+  return { name: (short ? SHORT : NAME).format(at), weekday: WEEKDAY.format(at) };
+}

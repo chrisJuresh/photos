@@ -816,6 +816,128 @@ code,
   opacity: 1;
 }
 
+/* ---------------------------------------------------------------- headings */
+
+/* A day's name over its photographs, and the month's over that where one starts. As wide as
+   the day is, which over a single portrait is not very: the weekday goes first. */
+.day {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  padding: 0 0 7px 1px;
+  white-space: nowrap;
+  contain: layout size style;
+}
+
+.day-month {
+  margin-bottom: 8px;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: -0.02em;
+}
+
+.day-line {
+  display: flex;
+  flex-wrap: wrap; /* what does not fit goes to a second line, which is cut off */
+  align-items: center;
+  column-gap: var(--s-2);
+  height: 23px;
+  overflow: hidden;
+}
+
+.day button {
+  flex: none;
+  height: 23px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+}
+
+.day-name {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+button.day-name:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.day-week {
+  order: 1;
+  line-height: 23px;
+  color: var(--text-2);
+}
+
+/* The tick that takes the whole day: there when it is pointed at, while selecting, and
+   always under a finger. Drawn like a tile's. */
+.day-all {
+  order: 2;
+  position: relative;
+  width: 23px;
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+
+.day-all::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1.5px solid var(--dim);
+  border-radius: 5px;
+}
+
+.day-all:hover::before {
+  border-color: var(--text);
+}
+
+.day-line:hover .day-all,
+.day-all:focus-visible,
+.canvas.selecting .day-all {
+  opacity: 1;
+}
+
+.day-all:is([data-state="all"], [data-state="some"])::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.day-all:is([data-state="all"], [data-state="some"])::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 6px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--accent-ink);
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+}
+
+.day-all[data-state="some"]::after {
+  left: 7px;
+  top: 10px;
+  width: 9px;
+  height: 0;
+  border-width: 0 0 2px;
+  rotate: none;
+}
+
+@media (hover: none) {
+  .day-all {
+    opacity: 1;
+  }
+}
+
 /* ------------------------------------------------------------------ stacks */
 
 /* The other photographs of a stack, as cards standing behind the cover. `--rest` and

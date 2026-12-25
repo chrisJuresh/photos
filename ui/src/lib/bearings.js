@@ -2,7 +2,7 @@
 // and the arrow keys. `sheet.js` keeps its rows to itself, so they are packed again here
 // by the same function, and only when one of the two asks.
 
-import { GAP, packRows, rowBoxes, visibleRows } from "./layout.js";
+import { dayOf, rowBoxes, stackRows, visibleRows } from "./layout.js";
 
 export function createBearings() {
   let items = [];
@@ -10,31 +10,35 @@ export function createBearings() {
   let packed = 0;
   let width = 0;
   let look = "plain";
+  let order = null;
 
   return {
     /** Catch up with the sheet. Rows never change once packed, so a page only adds some;
      * another first item is another view. */
-    update(next, avail, drawn, atEnd) {
-      if (next[0] !== items[0] || next.length < packed || avail !== width || drawn !== look) {
+    update(next, avail, drawn, atEnd, sorted = null) {
+      if (next[0] !== items[0] || next.length < packed || avail !== width || drawn !== look || sorted !== order) {
         rows = [];
         packed = 0;
         width = avail;
         look = drawn;
+        order = sorted;
       }
       items = next;
       if (width <= 0) return;
-      const last = rows[rows.length - 1];
-      let top = last ? last.top + last.height + GAP : 0;
-      packed = packRows(items, packed, width, atEnd, (from, to, height) => {
-        rows.push({ top, height, from, to });
-        top += height + GAP;
-      }, look);
+      packed = stackRows(rows, items, packed, width, atEnd, look, order);
     },
-    /** The first item of the row at `y`, or null before there is one. */
-    itemAt(y) {
+    /** The day of the row at `y`: null if undated, undefined before there is a row. */
+    dayAt(y) {
       const span = visibleRows(rows, y, y);
-      return span && items[rows[span[0]].from];
+      return span ? dayOf(items, rows[span[0]].from, order) : undefined;
     },
+    /** Every month there is and how far down it starts: `{day, top}`. */
+    months: () =>
+      rows.flatMap((row) =>
+        (row.days ?? [])
+          .filter((one) => one.month)
+          .map((one) => ({ day: one.day, top: row.top - row.lead })),
+      ),
     /** The row an item is in. */
     rowOf: (at) => rows[rowIndex(rows, at)],
     /** The first item whose whole row is below `y`. */
