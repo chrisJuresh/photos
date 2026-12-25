@@ -496,6 +496,14 @@ function sdf(x, y, halfWidth, halfHeight, radius, k) {
 // The offset is `tan(θᵢ − θₜ)` times the thickness, which is a slope times a
 // depth and so is already in pixels: no gain constant, and `refThickness` sets
 // both how wide the band is and how hard it bends.
+//
+// The curve is vertical at the outline: the bend falls from 35px to 19 within the first
+// half pixel. Sampled there, whichever pixels happen to centre on the edge fetch the
+// backdrop from far inside and their neighbours do not, which reads as a dotted, stepped
+// outline. So it is entered at `RIM`, and carried on past the outline rather than cut off
+// at it, because the painted edge is antialiased across both sides.
+const RIM = 0.75;
+
 function sampler(width, height, s) {
   const halfWidth = width / 2;
   const halfHeight = height / 2;
@@ -517,8 +525,7 @@ function sampler(width, height, s) {
   }
 
   return (x, y) => {
-    const inside = -at(x, y);
-    if (inside < 0) return null;
+    const inside = Math.max(-at(x, y), RIM);
     if (inside >= reach) return null;
     const magnitude = table[Math.round((inside / reach) * N)];
     if (magnitude === 0) return null;
@@ -535,8 +542,11 @@ function sampler(width, height, s) {
 }
 
 // One RGBA map, normalised so the largest displacement lands on 255, plus the
-// `scale` that turns that back into the pixel count it stood for.
-function encode(width, height, sample) {
+// `scale` that turns that back into the pixel count it stood for. Drawn in the screen's
+// pixels and not the page's: stretched over a scaled display, its own pixels show as steps.
+function encode(paneWidth, paneHeight, density, sample) {
+  const width = Math.round(paneWidth * density);
+  const height = Math.round(paneHeight * density);
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -552,7 +562,7 @@ function encode(width, height, sample) {
   let maxima = 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const point = sample(x + 0.5, y + 0.5);
+      const point = sample((x + 0.5) / density, (y + 0.5) / density);
       if (!point) continue;
       const index = y * width + x;
       xs[index] = point.dx;
@@ -638,6 +648,7 @@ export function refract(node) {
 
   let width = 0;
   let height = 0;
+  let density = 1;
   let version = 0;
   let frame = 0;
   // Only these change the map. A tint or a shadow is a custom property and
@@ -677,7 +688,7 @@ export function refract(node) {
   function draw() {
     if (width < 2 || height < 2) return;
     const s = shaped();
-    const map = encode(width, height, sampler(width, height, s));
+    const map = encode(width, height, density, sampler(width, height, s));
     // Their chromatic aberration, `offset * (1 - (N - 1) * factor)` with the
     // three indices 0.98, 1.0 and 1.02: red comes out wider than blue by twice
     // `refDispersion` percent, and at 0 the three passes coincide.
@@ -727,13 +738,15 @@ export function refract(node) {
     const next = box
       ? { w: Math.round(box.inlineSize), h: Math.round(box.blockSize) }
       : { w: Math.round(entry.contentRect.width), h: Math.round(entry.contentRect.height) };
-    if (next.w === width && next.h === height) return;
+    if (next.w === width && next.h === height && devicePixelRatio === density) return;
     width = next.w;
     height = next.h;
+    density = devicePixelRatio;
     paint();
     schedule();
   });
-  observer.observe(node);
+  // In device pixels, so zooming the page or moving it to another screen redraws the map too.
+  observer.observe(node, { box: "device-pixel-content-box" });
 
   const unwatch = watch(() => {
     paint();
