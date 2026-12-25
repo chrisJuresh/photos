@@ -152,6 +152,11 @@ def test_without_an_order_there_are_no_days():
     assert all(row["lead"] == 0 and row["heads"] == [] for row in rows)
 
 
+def test_without_an_order_a_place_is_dated_by_its_own_photograph():
+    items = [*day("2026-03-02", 1), *day("2026-03-01", 1), *day("2026-03-02", 1)]
+    assert [call(LAYOUT, "dayOf", items, at, None) for at in range(3)] == [i["d"] for i in items]
+
+
 # ------------------------------------------------------------------- the year scale
 
 MONTHS = [
