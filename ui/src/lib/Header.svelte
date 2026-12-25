@@ -94,7 +94,7 @@
 
   // Under the control that opened it, as far right as still fits.
   const width = $derived(Math.min(WIDTHS[panel] ?? 0, room));
-  const left = $derived(Math.max(0, Math.min((trigger?.offsetLeft ?? 0) - 12, room - width)));
+  const left = $derived(Math.max(0, Math.min((trigger?.offsetLeft ?? 0) - 13, room - width)));
 
   function toggle(name, event) {
     trigger = event.currentTarget;
@@ -169,13 +169,15 @@
        It counts photographs whether or not they are stacked, and then the stacks. -->
   <div class="panes">
     <div class="glass lifts tally" class:paired={stacking.on} class:loading aria-busy={loading} use:refract>
-      <strong>{photos === null ? "…" : count(photos)}</strong>
-      <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
-      {#if stacks}
-        <span class="muted">·</span>
-        <strong>{count(stacks)}</strong>
-        <span class="muted">{stacks === 1 ? "stack" : "stacks"}</span>
-      {/if}
+      <span class="nums">
+        <strong>{photos === null ? "…" : count(photos)}</strong>
+        <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
+        {#if stacks}
+          <span class="muted">·</span>
+          <strong>{count(stacks)}</strong>
+          <span class="muted">{stacks === 1 ? "stack" : "stacks"}</span>
+        {/if}
+      </span>
     </div>
   </div>
 
@@ -383,7 +385,9 @@
     display: flex;
     align-items: flex-start;
     gap: var(--s-2);
-    padding: var(--s-3);
+    /* Half of what a 30px pill leaves of the 56, so its round end keeps the same distance
+       from the bar's all the way round. */
+    padding: 13px;
     min-height: 56px;
   }
 
@@ -442,7 +446,6 @@
      filters change the count. */
   .tally {
     justify-content: center;
-    gap: 6px;
     min-width: 126px;
     padding: 0 var(--s-4);
   }
@@ -465,6 +468,10 @@
 
   .selected .nums {
     margin-right: var(--s-2);
+  }
+
+  /* Two sizes of type, on one line. */
+  .nums {
     display: flex;
     align-items: baseline;
     gap: 5px;
@@ -561,6 +568,7 @@
     .bar {
       --glass-radius: 24px;
       justify-content: center;
+      align-content: center;
       padding: var(--s-2);
     }
 
@@ -635,7 +643,7 @@
     border-radius: var(--r-pill);
     font-size: var(--fs-200);
     font-weight: 400;
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    background: color-mix(in srgb, var(--accent) 22%, var(--glass-ctl));
     border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   }
 
@@ -648,7 +656,7 @@
   }
 
   .fchip:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    background: color-mix(in srgb, var(--accent) 30%, var(--glass-ctl));
     border-color: color-mix(in srgb, var(--accent) 58%, transparent);
   }
 

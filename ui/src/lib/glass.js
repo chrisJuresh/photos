@@ -606,6 +606,9 @@ function pass(scale, keep, result) {
 
 // ------------------------------------------------------------------ the defs
 
+// How much black, by luminance, from a black backdrop to a white one.
+const SHADE = "0 0 0 0 0 0 .04 .16 .3 .37 .4";
+
 let defs = null;
 let seq = 0;
 
@@ -622,6 +625,14 @@ function container() {
   defs = document.createElementNS(SVG_NS, "defs");
   svg.appendChild(defs);
   document.body.appendChild(svg);
+  // Shade for the brightest part of the backdrop and nothing else: black laid over it by
+  // its own luminance. A saturated red or blue is not bright by that measure and keeps all
+  // its colour; a white sky is, and the words on the pane are white.
+  defs.innerHTML =
+    `<filter id="glass-shade" color-interpolation-filters="sRGB">` +
+    `<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .2126 .7152 .0722 0 0"/>` +
+    `<feComponentTransfer result="shade"><feFuncA type="table" tableValues="${SHADE}"/></feComponentTransfer>` +
+    `<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shade"/></feMerge></filter>`;
   return defs;
 }
 
@@ -716,10 +727,12 @@ export function refract(node) {
     // backdrop filter drops the whole declaration, which would cost the blur too.
     url = `url(#${filter.id})`;
     place();
-    if (!getComputedStyle(node).backdropFilter.includes("url(")) {
+    const taken = getComputedStyle(node).backdropFilter.includes("url(");
+    if (!taken) {
       url = "";
       place();
     }
+    node.classList.toggle("bends", taken);
     drawn = OPTICAL.map((key) => live[key]).join(" ");
   }
 
@@ -771,6 +784,7 @@ export function refract(node) {
       observer.disconnect();
       query.removeEventListener("change", rescale);
       filter.remove();
+      node.classList.remove("bends");
       node.style.removeProperty("--glass-pre");
       node.style.removeProperty("--glass-post");
       node.style.removeProperty("--glass-glare");
