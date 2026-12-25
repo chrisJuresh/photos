@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Bring the main checkout up to date with the integration branch. Run it from anywhere
-in the repository, and after every landed change.
+"""Bring the main checkout up to date with the integration branch. Run it after every
+landed change, once the session has left its worktree.
 
 The guard hook allows `git pull` in the main checkout and denies `restore`, `merge` and
 `reset` there. That left sessions stuck on files git lists as modified though their
