@@ -50,6 +50,16 @@ def test_a_large_stack_shows_three_spread_through_it():
 
 
 @needs_node
+@pytest.mark.parametrize("look, most", [*LOOKS.items(), ("plain", 0)])
+def test_the_painter_and_the_tiles_draw_the_same_cards_behind_a_cover(look, most):
+    """Both ask `behind`, and never for more than the look has room for."""
+    drawn = call(LAYOUT, "behind", look, tile(9))
+    assert drawn == (call(LAYOUT, "peeks", tile(9), most) if most else [])
+    assert len(drawn) == most
+    assert call(LAYOUT, "behind", look, {"id": 1, "w": 3, "h": 2}) == []
+
+
+@needs_node
 @pytest.mark.parametrize("look", LOOKS)
 @pytest.mark.parametrize("w, h", [(110, 165), (260, 175), (900, 180)])
 def test_cards_show_only_above_their_cover_and_inside_their_own_tile(look, w, h):

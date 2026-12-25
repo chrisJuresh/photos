@@ -295,6 +295,12 @@ export function peeks(item, most) {
   return Array.from({ length: most }, (_, i) => rest[Math.floor(((i + 0.5) * rest.length) / most)]);
 }
 
+/** The frames drawn behind a cover, nearest first: none for a photograph alone, or where
+ * stacks are drawn plain. */
+export function behind(look, item) {
+  return DECKS[look] ? peeks(item, DECKS[look].steps.length) : [];
+}
+
 /**
  * Where `count` cards stand behind a `w` by `h` cover, nearest first: how far up each
  * is moved and how much it is scaled about its centre. `rest` as the deck stands,
