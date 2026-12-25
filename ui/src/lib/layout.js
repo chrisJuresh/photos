@@ -98,10 +98,11 @@ const RUN = 64; // photographs in small days that are arranged together
 // has reached.
 export const STRAY = 8;
 
-/** The day a place in the sheet is in; null if undated. `order` is "newest" or "oldest". */
+/** The day a place in the sheet is in; null if undated. `order` is "newest" or "oldest", or
+ * null for the tile's own day. */
 export function dayOf(items, at, order) {
   let day = items[at].d ?? "";
-  for (let i = at + 1; i <= at + STRAY && i < items.length; i++) {
+  for (let i = at + 1; order && i <= at + STRAY && i < items.length; i++) {
     const next = items[i].d ?? "";
     if (order === "newest" ? next > day : next < day) day = next;
   }

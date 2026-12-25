@@ -124,37 +124,6 @@
     font-weight: 550;
   }
 
-  .switch {
-    flex: none;
-    position: relative;
-    width: 36px;
-    height: 22px;
-    border-radius: var(--r-pill);
-    background: color-mix(in srgb, var(--glass-ink) 20%, transparent);
-    transition: background 180ms var(--ease);
-  }
-
-  .switch::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-    transition: transform 220ms var(--spring);
-  }
-
-  .switch.on {
-    background: var(--accent);
-  }
-
-  .switch.on::after {
-    transform: translateX(14px);
-  }
-
   section,
   .quiet {
     margin: 0;
@@ -307,8 +276,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .switch,
-    .switch::after,
     .mini i {
       transition: none;
     }

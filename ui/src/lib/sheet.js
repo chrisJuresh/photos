@@ -1143,10 +1143,12 @@ export function createSheet(canvas, sentinel, options) {
       if (!options.fill) return;
       for (const [index, el] of mounted) options.fill(el, items[index]);
     },
-    /** Draw the stacks another way, or not at all. */
-    setLook(next) {
-      if (next === look) return;
+    /** Draw the stacks another way or not at all, and lay the rows out by day or not. The
+     * reader stays where they are. */
+    setLook(next, sorted = order) {
+      if (next === look && sorted === order) return;
       look = next;
+      order = sorted;
       width = canvas.clientWidth;
       repack();
       goOn(); // another look shows other cards
