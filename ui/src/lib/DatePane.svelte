@@ -358,7 +358,6 @@
     height: 2px;
     border-radius: 50%;
     background: currentColor;
-    opacity: 0.6;
   }
 
   /* The month it is: a disc that goes from letter to letter, and the letters again in the
