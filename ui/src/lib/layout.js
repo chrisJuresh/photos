@@ -268,7 +268,7 @@ export function rowBoxes(row, items, avail, look) {
 // px a day needs for its name in full. If one on the row has less they are all cut short.
 const NAMED = 160;
 // And a month for its own, which is larger.
-const TITLED = 210;
+const TITLED = 160;
 
 /** Where a row's headings go: `{at, day, month, x, w, top, height, short, brief}` each, as wide as
  * the day's own photographs so that no name runs into the next one's. */

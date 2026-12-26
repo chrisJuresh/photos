@@ -3,7 +3,7 @@
   // is Svelte state, and a scroll event that stays in one month writes nothing at all. It
   // keeps to one place: following the scrollbar cost most of a millisecond a frame.
   import { onMount } from "svelte";
-  import { monthLabel } from "./day.js";
+  import { monthName } from "./day.js";
   import { refract } from "./glass.js";
 
   // The day at the top of the window, null if undated, undefined if not known yet.
@@ -15,7 +15,7 @@
   let label = $state(null);
 
   onMount(() => {
-    const text = label.firstChild;
+    const [name, year] = label.children;
     let month = "";
     let shown = false;
     let leaving = 0;
@@ -29,7 +29,9 @@
       const next = day ? day.slice(0, 7) : "none";
       if (next !== month) {
         month = next;
-        text.data = monthLabel(day);
+        const words = monthName(day);
+        name.textContent = words.name;
+        year.textContent = words.year;
       }
       if (!shown) label.classList.toggle("shown", (shown = true));
     }
@@ -50,31 +52,45 @@
   });
 </script>
 
-<div class="glass date" class:quiet aria-hidden="true" bind:this={label} use:refract>&nbsp;</div>
+<div class="glass date" class:quiet aria-hidden="true" bind:this={label} use:refract>
+  <strong></strong> <span class="muted"></span>
+</div>
 
 <style>
+  /* The count's twin at the other side of the bar: its ground, its height and its type. */
   .date {
-    /* More ground than the bar's: these few words cross every photograph there is. */
-    --glass-tint: color-mix(in srgb, var(--bg) 62%, transparent);
-    --glass-radius: 15px;
+    --glass-tint: var(--glass-tint-tally);
+    --glass-text: var(--glass-text-tally);
     position: fixed;
-    /* Level with the bar. */
-    top: calc(var(--header-top) + 13px);
+    top: calc(var(--header-top) + (56px - var(--glass-tally-h, 44px)) / 2);
     right: var(--page-inset);
     z-index: 20;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 5px;
     /* One width, so it holds still while the months go by. */
-    width: 136px;
-    height: 30px;
-    line-height: 30px;
-    text-align: center;
+    width: 156px;
+    height: var(--glass-tally-h, 44px);
+    line-height: var(--glass-tally-h, 44px);
     white-space: nowrap;
-    font-weight: 600;
     pointer-events: none;
     opacity: 0;
     visibility: hidden;
     transition:
       opacity 200ms var(--ease),
       visibility 0s 200ms;
+  }
+
+  strong {
+    font-size: var(--fs-400);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .muted {
+    color: color-mix(in srgb, var(--glass-text) 92%, transparent);
+    font-variant-numeric: tabular-nums;
   }
 
   .date:global(.shown) {
@@ -92,6 +108,14 @@
   @media (max-width: 1240px) {
     .date {
       top: calc(var(--header-top) + var(--header-h) + var(--s-2));
+    }
+  }
+
+  /* As tall as the count is there. */
+  @media (max-width: 940px) {
+    .date {
+      height: 34px;
+      line-height: 34px;
     }
   }
 

@@ -925,6 +925,27 @@ button.day-name:hover {
   color: var(--text-2);
 }
 
+/* PROTOTYPE */
+.day-month { font-weight: 400; }
+.day-month strong { font-weight: 600; }
+.day-month span, .day-week { color: color-mix(in srgb, var(--text) 66%, transparent); }
+:root[data-dates] .day-month { font-size: var(--fs-500); letter-spacing: -0.01em; }
+:root[data-dates] .day-name { font-size: var(--fs-400); }
+:root[data-dates] .day-line { height: 24px; }
+:root[data-dates="b"] .day { padding-bottom: 6px; padding-left: 0; }
+:root[data-dates="b"] .day-line { height: 24px; }
+:root[data-dates="b"] .day-name {
+  height: 24px; padding: 0 10px; font-size: var(--fs-300); font-weight: 600; letter-spacing: 0;
+  background: var(--glass-ctl); border: 1px solid color-mix(in srgb, var(--glass-text) 14%, transparent); border-radius: var(--r-pill);
+}
+:root[data-dates="b"] button.day-name:hover { text-decoration: none; background: color-mix(in srgb, var(--glass-ink) 10%, var(--glass-ctl)); }
+:root[data-dates="b"] .day-month { margin-bottom: 6px; padding-left: 1px; }
+:root[data-dates="c"] .day-month {
+  align-self: flex-start; box-sizing: border-box; max-width: 100%; height: 34px; padding: 0 16px; line-height: 32px; font-size: var(--fs-300); margin-bottom: 8px; letter-spacing: 0;
+  background: var(--glass-tint-tally); border: 1px solid color-mix(in srgb, var(--glass-text) 20%, transparent); border-radius: var(--r-pill);
+}
+:root[data-dates="c"] .day-month strong { font-size: var(--fs-400); letter-spacing: -0.01em; }
+
 /* The tick that takes the whole day: there when it is pointed at, while selecting, and
    always under a finger. Drawn like a tile's. */
 .day-all {

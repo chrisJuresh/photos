@@ -6,7 +6,7 @@
   import { onMount, untrack } from "svelte";
   import { createBearings } from "./bearings.js";
   import DateLabel from "./DateLabel.svelte";
-  import { dayLabel, dayName, monthLabel } from "./day.js";
+  import { dayLabel, dayName, monthName } from "./day.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
@@ -254,6 +254,7 @@
     month.className = "day-month";
     month.setAttribute("role", "heading");
     month.setAttribute("aria-level", "2");
+    month.append(document.createElement("strong"), " ", document.createElement("span"));
     const line = document.createElement("div");
     line.className = "day-line";
     const title = document.createElement("div");
@@ -280,7 +281,9 @@
     const [title, all, weekday] = line.children;
     const name = title.firstChild;
     over.hidden = !month;
-    over.textContent = month && day ? monthLabel(day, brief) : "";
+    const whole = monthName(month ? day : null, brief);
+    over.firstChild.textContent = month && day ? whole.name : "";
+    over.lastChild.textContent = whole.year;
     const words = dayName(day);
     name.textContent = dayName(day, short).name;
     name.title = selecting || !day ? "" : `See only ${words.name}`;

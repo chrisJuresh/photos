@@ -11,16 +11,19 @@ export function dayLabel(day, style = "long") {
   });
 }
 
-const MONTH = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const MONTH = new Intl.DateTimeFormat(undefined, { month: "long" });
+const BRIEF = new Intl.DateTimeFormat(undefined, { month: "short" });
 
-const BRIEF = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
-
-/** The month a day is in, by name; null is a photograph with no date. `brief` cuts it down.
+/** The month a day is in, in two halves: "March" and "2024". Null is a photograph with no
+ * date. `brief` cuts the month down.
  * @param {string | null} day */
-export function monthLabel(day, brief = false) {
-  if (!day) return "No date";
+export function monthName(day, brief = false) {
+  if (!day) return { name: "No date", year: "" };
   const [year, month] = day.split("-").map(Number);
-  return (brief ? BRIEF : MONTH).format(new Date(year, month - 1));
+  return {
+    name: (brief ? BRIEF : MONTH).format(new Date(year, month - 1)),
+    year: String(year),
+  };
 }
 
 const NAME = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });

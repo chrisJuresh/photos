@@ -11,5 +11,8 @@ import { restore } from "./lib/theme.js";
 // paints before this has run is the same pane.
 restore();
 apply();
+// PROTOTYPE
+const pick = new URLSearchParams(location.search).get("dates") ?? localStorage.dates ?? "a";
+document.documentElement.dataset.dates = localStorage.dates = pick;
 
 mount(location.pathname === "/add" ? AddPhotos : App, { target: document.getElementById("app") });

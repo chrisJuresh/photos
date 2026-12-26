@@ -4,7 +4,7 @@
   // photographs keep the whole width the rest of the time. A press goes to the start of the
   // month under it, and a drag scrolls.
   import { onMount } from "svelte";
-  import { monthLabel } from "./day.js";
+  import { monthName } from "./day.js";
   import { refract } from "./glass.js";
   import { marks, monthAt } from "./scale.js";
 
@@ -62,7 +62,7 @@
     measure();
     follow(event);
     using = true;
-    track.setPointerCapture(event.pointerId);
+    event.currentTarget.setPointerCapture(event.pointerId);
     drag = { from: y, live: false };
     const month = monthAt(months, drawn, reach, tall, y);
     if (month) window.scrollTo(0, month.top);
@@ -96,29 +96,35 @@
   class:empty={drawn.length < 2}
   {hidden}
   aria-hidden="true"
-  bind:this={track}
   {onpointerdown}
   {onpointermove}
   {onpointerup}
   onpointercancel={onpointerup}
   {onpointerleave}
 >
-  <div class="face">
-    {#each drawn as mark (mark.day)}
-      <span class:year={mark.year} style:top="{mark.y}px">{mark.year ?? ""}</span>
-    {/each}
-    <i></i>
+  <div class="glass rail" use:refract>
+    <div class="track" bind:this={track}>
+      <i></i>
+      {#each drawn as mark (mark.day)}
+        <span class:year={mark.year} style:top="{mark.y}px">{mark.year ?? ""}</span>
+      {/each}
+    </div>
   </div>
   {#if pointed}
-    <div class="glass month" style:top="{y}px" use:refract>{monthLabel(pointed.day)}</div>
+    {@const words = monthName(pointed.day)}
+    <div class="glass month" style:top="{y}px" use:refract>
+      <strong>{words.name}</strong> <span class="muted">{words.year}</span>
+    </div>
   {/if}
 </div>
 
 <style>
   /* Only the page's own margin until it is used, so it covers no photograph. */
   .scale {
+    --rail: 48px;
     position: fixed;
-    top: calc(var(--header-top) + 56px);
+    /* Under the month's label, which is level with the count. */
+    top: calc(var(--header-top) + 28px + var(--glass-tally-h, 44px) / 2 + var(--s-2));
     right: 0;
     bottom: var(--page-inset);
     z-index: 19;
@@ -131,7 +137,13 @@
   /* Where the month's label is under the bar, this is under that. */
   @media (max-width: 1240px) {
     .scale {
-      top: calc(var(--header-top) + var(--header-h) + 56px);
+      top: calc(var(--header-top) + var(--header-h) + var(--glass-tally-h, 44px) + 2 * var(--s-2));
+    }
+  }
+
+  @media (max-width: 940px) {
+    .scale {
+      top: calc(var(--header-top) + var(--header-h) + 34px + 2 * var(--s-2));
     }
   }
 
@@ -140,22 +152,27 @@
   }
 
   /* One month is nowhere to go. Not `display: none`: its length is measured. */
-  .scale.empty {
+  .scale.empty,
+  .scale.empty .rail {
     visibility: hidden;
   }
 
-  .scale.empty .face {
-    display: none;
-  }
-
   .scale.using {
-    width: 60px;
+    width: calc(var(--page-inset) + var(--rail));
   }
 
-  .face {
+  /* The count's glass again, stood on end. */
+  .rail,
+  .month {
+    --glass-tint: var(--glass-tint-tally);
+    --glass-text: var(--glass-text-tally);
+  }
+
+  .rail {
+    --glass-radius: 24px;
     position: absolute;
-    inset: 0 0 0 auto;
-    width: 84px;
+    inset: 0 var(--page-inset) 0 auto;
+    width: var(--rail);
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
@@ -164,64 +181,58 @@
       visibility 0s 200ms;
   }
 
-  .shown .face {
+  .shown .rail {
     opacity: 1;
     visibility: visible;
     transition-duration: 120ms, 0s;
     transition-delay: 0s;
   }
 
-  /* The whole height of the window, or its ends would show. */
-  .face::before {
-    content: "";
-    position: fixed;
-    inset: 0 0 0 auto;
-    width: 84px;
-    background: linear-gradient(
-      to left,
-      color-mix(in srgb, var(--bg) 82%, transparent) 40%,
-      transparent
-    );
-  }
-
-  span {
+  /* Short of the ends by half the pill that travels it and the gap it keeps. */
+  .track {
     position: absolute;
-    right: 12px;
-    width: 3px;
-    height: 3px;
-    margin-top: -1.5px;
-    border-radius: 50%;
-    background: var(--dim);
+    inset: 20px 0;
   }
 
-  span.year {
-    width: auto;
+  .track span {
+    position: absolute;
+    left: calc(50% - 1px);
+    width: 2px;
+    height: 2px;
+    margin-top: -1px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--glass-text) 50%, transparent);
+  }
+
+  .track span.year {
+    left: 0;
+    width: 100%;
     height: 16px;
     margin-top: -8px;
     font-size: var(--fs-200);
-    font-weight: 600;
+    font-weight: 500;
     line-height: 16px;
+    text-align: center;
     font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 5px var(--glass-halo), 0 0 1.5px var(--glass-halo);
     background: none;
   }
 
-  /* Where the reader is. Moved by the scroll itself, so it costs nothing to keep up. */
+  /* Where the reader is: a control that is on, as the bar draws one. Moved by the scroll
+     itself, so it costs nothing to keep up. */
   i {
     position: absolute;
-    inset: 0 0 0 auto;
-    width: 8px;
+    inset: 0;
   }
 
   i::after {
     content: "";
     position: absolute;
-    right: 0;
-    top: 0;
-    width: 8px;
-    height: 2px;
-    margin-top: -1px;
-    border-radius: 1px;
-    background: var(--accent);
+    inset: calc(var(--ctl-sm) / -2) 5px auto;
+    height: var(--ctl-sm);
+    border: 1px solid color-mix(in srgb, var(--glass-text) 36%, transparent);
+    border-radius: var(--r-pill);
+    background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
   }
 
   @supports (animation-timeline: scroll()) {
@@ -247,29 +258,41 @@
   }
 
   .month {
-    --glass-tint: color-mix(in srgb, var(--bg) 62%, transparent);
-    --glass-radius: 15px;
+    --glass-radius: 17px;
     position: absolute;
-    right: 64px;
-    width: 136px;
-    height: 30px;
-    margin-top: -15px;
-    line-height: 30px;
-    text-align: center;
+    right: calc(var(--page-inset) + var(--rail) + var(--s-2));
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 5px;
+    width: 148px;
+    height: 34px;
+    margin-top: 3px; /* `y` is down the track, which starts 20px in */
+    line-height: 34px;
     white-space: nowrap;
-    font-weight: 600;
     pointer-events: none;
+  }
+
+  .month strong {
+    font-size: var(--fs-400);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .month .muted {
+    color: color-mix(in srgb, var(--glass-text) 92%, transparent);
+    font-variant-numeric: tabular-nums;
   }
 
   /* A finger has no way to point at the edge first, so it can take hold while it is up. */
   @media (hover: none) {
     .scale.shown {
-      width: 44px;
+      width: calc(var(--page-inset) + var(--rail));
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .face {
+    .rail {
       transition: none;
     }
   }
