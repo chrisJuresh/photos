@@ -1,8 +1,9 @@
 """How good a cover each photograph would make, from a small model of the owner's taste.
 
 A ConvNeXt that learned what four published quality models say of this library, and then which
-photograph a reviewer preferred in 2,500 of its stacks (`photolib.verdicts`). It was tested on 100
-stacks the owner judged and it never saw. The weights are this library's own and cannot be
+photograph Sonnet preferred in 2,223 of its stacks (`photolib.verdicts`). It never saw the 100
+stacks the owner judged: in the 38 where the owner had a favourite it picks it 79% of the time,
+where sharpness and exposure picked it 61%. The weights are this library's own and cannot be
 downloaded: they sit with the other models in torch hub's cache, and every backup sends them.
 
 Reads the 1536px substrates and the catalog, never the vault. Resumable, and only new

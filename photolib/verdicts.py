@@ -185,12 +185,14 @@ def unjudged(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> tuple[lis
         if len(names) < 2 or chosen & set(names):
             continue
         vectors = np.stack([np.frombuffer(found[n][3], "<f4") for n in names])
-        again = {max(pair) for pair in stacks.copies(
+        copies = stacks.copies(
             vectors,
             np.array([(found[n][2] or 0) & 0xFFFFFFFFFFFFFFFF for n in names], np.uint64),
-            np.array([found[n][4] if found[n][2] is not None else 0 for n in names]))}
+            np.array([found[n][4] if found[n][2] is not None else 0 for n in names]))
+        again = {max(pair) for pair in copies}
+        cover = {names[0], *(names[max(pair)] for pair in copies if 0 in pair)}
         apart = [n for i, n in enumerate(names) if i not in again][:MOST]
-        if len(apart) < 2 or seen.get(names[0], set()) & set(names[1:]):
+        if len(apart) < 2 or any(seen.get(n, set()) & set(names) - cover for n in cover):
             continue
         if private(vectors).max() > PRIVATE:
             hidden += 1

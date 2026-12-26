@@ -73,6 +73,15 @@ def test_only_a_stack_whose_cover_was_never_compared_is_asked_about(library):
     assert verdicts.unjudged(library, []) == ([first], 0)
 
 
+def test_a_cover_whose_copy_was_compared_has_been(library):
+    """The same picture twice: only one of them is ever put on a sheet."""
+    library.execute("UPDATE fingerprint SET vector = ? WHERE sha256 = ?", (scene(2).tobytes(), NAMES[1]))
+    library.execute("UPDATE file SET phash = 5 WHERE sha256 IN (?, ?)", (NAMES[1], NAMES[2]))
+    judged = verdict([NAMES[0], NAMES[1]], [NAMES[1]])
+    assert [NAMES[2], NAMES[0]] in verdicts.unjudged(library, [])[0]
+    assert verdicts.unjudged(library, [judged]) == ([[NAMES[5], NAMES[4], NAMES[3]]], 0)
+
+
 def test_one_who_cannot_be_on_top_and_a_screen_are_not_shown(library, monkeypatch):
     library.execute("UPDATE stack SET score = score + ? WHERE sha256 IN (?, ?)",
                     (stacks.EVERYBODY, NAMES[1], NAMES[2]))

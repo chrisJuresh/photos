@@ -184,6 +184,15 @@ def test_verdicts_outlive_a_regroup_that_splits_one_stack_and_adds_to_another():
     assert ranked(now, *judged) == {"a1": ["a0"], "b2": ["b0", "b1"]}
 
 
+def test_a_copy_shares_what_was_said_of_its_original():
+    a = scene(1)
+    photos = [photo("lost", 0, near(a, 0.4), phash=0b1111 << 20, taste=0.0), photo("won", 1, near(a, 0.4), phash=0, taste=0.0)]
+    copy = lambda of, taste: photo("copy", None, np.frombuffer(of[4], "<f4"), phash=of[3], taste=taste)
+    verdict = said(["lost", "won"], ["won"], 3)
+    assert ranked([*photos, copy(photos[0], 1.0)], verdict) == {"won": ["copy", "lost"]}
+    assert ranked([*photos, copy(photos[1], 0.1)], verdict) == {"copy": ["won", "lost"]}
+
+
 def test_a_verdict_does_not_put_on_top_a_photograph_that_shows_fewer_people():
     photos = burst("A", "AB", "AB")
     photos = [(*row[:-1], t) for row, t in zip(photos, [0.0, 1.0, 0.5])]

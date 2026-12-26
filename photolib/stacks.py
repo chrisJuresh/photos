@@ -296,7 +296,7 @@ def assign(
     """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned.
 
     `lost` is `verdicts.beaten`: a photograph goes down by the most it lost by to any that is
-    in its stack and shows as many of its people.
+    in its stack and shows as many of its people. So does a copy of it, which nobody was shown.
     """
     if not photos:
         return {level: [] for level in LEVELS}
@@ -309,16 +309,22 @@ def assign(
     measured = np.array([row[7:16] for row in photos], dtype=float)
     tasted = np.array([np.nan if row[18] is None else row[18] for row in photos], dtype=float)
     scores = np.where(np.isnan(tasted), UNSCORED + appeal(measured), tasted)
-    place = {name: index for index, name in enumerate(names)}
-    losses = [
-        (place[name], [(place[one], by) for best, by in defeats for one in best if one in place])
-        for name, defeats in (lost or {}).items() if name in place
-    ]
     # None before anybody has looked: that photograph stays with the nearest one that was.
     found = [None if row[16] is None else people.unpack(row[16]) for row in photos]
 
     hashed = np.array([row[3] is not None for row in photos])
     same = copies(vectors, hashes, np.where(hashed, measured[:, 2], 0))
+    twins: dict[int, set[int]] = {}
+    for one, other in same:
+        twins.setdefault(one, set()).add(other)
+        twins.setdefault(other, set()).add(one)
+    place = {name: index for index, name in enumerate(names)}
+    losses = []
+    for name, defeats in (lost or {}).items():
+        for best, by in defeats if name in place else ():
+            winners = {place[one] for one in best if one in place}
+            copied = {i for i in twins.get(place[name], ()) if not winners & {i, *twins[i]}}
+            losses += [(loser, winners, by) for loser in {place[name], *copied}]
     runs = [(run, likeness(times[run], vectors[run], colours[run], layouts[run]))
             for run in sessions(times)]
 
@@ -351,10 +357,9 @@ def assign(
             for index in set(stack.tolist()) - set(looked):
                 labels[index] = labels[min(looked, key=lambda one: abs(one - index))]
         down = np.zeros(len(photos))
-        for loser, winners in losses:
-            down[loser] = max(
-                (by for one, by in winners if labels[one] == labels[loser] and crowd[one] >= crowd[loser]),
-                default=0.0)
+        for loser, winners, by in losses:
+            if any(labels[one] == labels[loser] and crowd[one] >= crowd[loser] for one in winners):
+                down[loser] = max(down[loser], by)
         earliest: dict[int, str] = {}
         for index, label in enumerate(labels):  # photos are in capture order
             earliest.setdefault(int(label), names[index])
