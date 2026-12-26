@@ -5,13 +5,12 @@
   // signal to start over on a new predicate.
   import { onMount, untrack } from "svelte";
   import { createBearings } from "./bearings.js";
-  import DateLabel from "./DateLabel.svelte";
-  import { dayLabel, dayName, monthLabel } from "./day.js";
+  import DatePane from "./DatePane.svelte";
+  import { dayLabel, heading } from "./day.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
   import { nameOf } from "./select.js";
-  import YearScale from "./YearScale.svelte";
 
   let {
     key = "",
@@ -148,8 +147,7 @@
   // position is the canvas's y just under the header.
   const dayAt = (y) => (active ? takeBearings().dayAt(y) : undefined);
 
-  let months = $state.raw([]); // for the scale; none until the whole view has been read
-  let scaling = $state(false); // the pointer is on it
+  let months = $state.raw([]); // for the date menu; none until the whole view has been read
 
   // Page by page between frames, rather than the whole library under the first scroll.
   function survey() {
@@ -250,46 +248,37 @@
   function makeHead() {
     const el = document.createElement("div");
     el.className = "day";
-    const month = document.createElement("div");
-    month.className = "day-month";
-    month.setAttribute("role", "heading");
-    month.setAttribute("aria-level", "2");
-    const line = document.createElement("div");
-    line.className = "day-line";
-    const title = document.createElement("div");
-    title.setAttribute("role", "heading");
-    title.setAttribute("aria-level", "3");
+    el.setAttribute("role", "heading");
+    el.setAttribute("aria-level", "2");
     const name = document.createElement("button");
     name.type = "button";
     name.className = "day-name";
     name.tabIndex = -1;
-    const weekday = document.createElement("span");
-    weekday.className = "day-week";
     const all = document.createElement("button");
     all.type = "button";
     all.className = "day-all";
     all.tabIndex = -1;
-    title.append(name);
-    line.append(title, all, weekday);
-    el.append(month, line);
+    el.append(name, all);
     return el;
   }
 
-  function fillHead(el, { day, month, short, brief }, held) {
-    const [over, line] = el.children;
-    const [title, all, weekday] = line.children;
-    const name = title.firstChild;
-    over.hidden = !month;
-    over.textContent = month && day ? monthLabel(day, brief) : "";
-    const words = dayName(day);
-    name.textContent = dayName(day, short).name;
-    name.title = selecting || !day ? "" : `See only ${words.name}`;
-    weekday.textContent = words.weekday;
+  function fillHead(el, { day, month, w }, held) {
+    const [name, all] = el.children;
+    name.replaceChildren(
+      ...heading(day, month, w).flatMap(([word, after], at) => {
+        const strong = document.createElement("strong");
+        strong.textContent = word;
+        return [at ? " · " : "", strong, after && " " + after];
+      }),
+    );
+    name.classList.toggle("first", month && day !== null);
+    const full = day ? dayLabel(day) : "No date";
+    name.title = selecting || !day ? "" : `See only ${full}`;
     const taken = selecting ? held.filter((item) => lookup.has(nameOf(item))).length : 0;
     const state = !taken ? "none" : taken === held.length ? "all" : "some";
     all.dataset.state = state;
     all.title = state === "all" ? "Deselect the whole day" : "Select the whole day";
-    all.setAttribute("aria-label", `Select the whole day, ${words.name}`);
+    all.setAttribute("aria-label", `Select the whole day, ${full}`);
     all.setAttribute("aria-pressed", state === "some" ? "mixed" : String(state === "all"));
   }
 
@@ -473,10 +462,7 @@
 <svelte:window onresize={() => (behind = true)} />
 
 {#if dated}
-  <DateLabel {dayAt} quiet={scaling} />
-{/if}
-{#if order}
-  <YearScale {months} hidden={!active} bind:using={scaling} />
+  <DatePane {dayAt} {months} hidden={!active} />
 {/if}
 
 <div class="entry" hidden={!active} bind:this={entry}></div>
