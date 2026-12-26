@@ -36,7 +36,7 @@ LABELS = "labels.sqlite3"  # beside the catalog, where `backup` looks for it
 OWNER = "owner"
 SURE = (0, 1, 2, 3)  # no difference, slight, clear, obvious
 # What losing to another photograph takes off a cover's score, in `taste`'s units.
-JUDGED = 1.0  # for each step of `sure`
+JUDGED = 0.5  # for each step of `sure`
 OWNER_SAID = 15.0  # more than anybody else and `taste` together
 MOST = 12  # photographs on one sheet; more are too small to judge
 SHEET = (1500, 1050)
