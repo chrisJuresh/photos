@@ -64,14 +64,15 @@ VERIFY_SAMPLE = 200
 RETRY_WAITS = (5, 30, 120)  # seconds
 PROGRESS_SECONDS = 10
 
-# What `photolib.looks` and `photolib.people` load from torch hub's cache: DINOv2, the
-# bodies, and two for faces. Named here because importing those would need numpy; a test
+# What `photolib.looks`, `people` and `taste` load from torch hub's cache: DINOv2, the bodies,
+# two for faces, and the taste in covers, which cannot be downloaded again. Named here because importing those would need numpy; a test
 # compares them.
 MODEL_FILES = (
     "checkpoints/dinov2_vits14_pretrain.pth",
     "checkpoints/47534e2_face_detection_yunet_2023mar.onnx",
     "checkpoints/47534e2_face_recognition_sface_2021dec.onnx",
     "checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth",
+    "checkpoints/photolib_taste_1.pth",
 )
 MODEL_CODE = "facebookresearch_dinov2_main"
 

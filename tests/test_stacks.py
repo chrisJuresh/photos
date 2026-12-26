@@ -7,7 +7,7 @@ import sqlite3
 import numpy as np
 import pytest
 
-from photolib import browse, db, looks, people, stack_fixes, stacks
+from photolib import browse, db, looks, people, stack_fixes, stacks, verdicts
 
 RNG = np.random.default_rng(7)
 
@@ -35,7 +35,7 @@ def crowd(*found: tuple) -> bytes:
     return np.array(list(found), people.FOUND).tobytes()
 
 
-def photo(name: str, second: float | None, vector, *, palette=0, phash=None, who="", told=None, **look) -> tuple:
+def photo(name: str, second: float | None, vector, *, palette=0, phash=None, who="", told=None, taste=None, **look) -> tuple:
     """One row as `stacks._PHOTOS` returns it. `second` None is a file-dated copy.
     `who` is a letter for each person in it, or None before anybody has looked."""
     colour = np.zeros(256, "<f2")
@@ -51,7 +51,7 @@ def photo(name: str, second: float | None, vector, *, palette=0, phash=None, who
         source = "exif:DateTimeOriginal"
     return (name, when, source, phash, vector.tobytes(), colour.tobytes(),
             np.zeros(192, "<f2").tobytes(), *measures.values(),
-            who if who is None or isinstance(who, bytes) else crowd(*map(person, who)), told)
+            who if who is None or isinstance(who, bytes) else crowd(*map(person, who)), told, taste)
 
 
 def drawn(photos, level="balanced") -> set[frozenset[str]]:
@@ -132,6 +132,71 @@ def test_the_nicer_photograph_makes_the_better_cover(better, worse):
     scores = {row[0]: row[2] for row in stacks.assign(
         [photo("better", 0, a, **better), photo("worse", 1, a, **worse)])["balanced"]}
     assert scores["better"] > scores["worse"]
+
+
+def test_taste_decides_before_sharpness_and_an_unscored_photograph_goes_last():
+    a = scene(1)
+    photos = [photo("sharp", 0, a, taste=-1.0, focus=3.0), photo("liked", 1, a, taste=0.5, focus=-3.0),
+              photo("unscored", 2, a, focus=5.0, contrast=0.4)]
+    rows = sorted(stacks.assign(photos)["balanced"], key=lambda r: -r[2])
+    assert [r[0] for r in rows] == ["liked", "sharp", "unscored"]
+
+
+# -- what somebody said of them -------------------------------------------
+
+
+def said(shown, best, sure=2, judge="sonnet", at="2026-12-26") -> verdicts.Verdict:
+    return verdicts.Verdict(tuple(shown), frozenset(best), sure, "", judge, None, at)
+
+
+def ranked(photos, *given, level="balanced") -> dict[str, list[str]]:
+    """`{the photograph on top: the others, best first}`, with these verdicts given."""
+    library = sqlite3.connect(":memory:")
+    library.executescript("CREATE TABLE photo (id, rep_sha256); CREATE TABLE photo_member (sha256, photo_id)")
+    found: dict[str, list[str]] = {}
+    rows = stacks.assign(photos, verdicts.beaten(library, given))[level]
+    for sha256, stack, _ in sorted(rows, key=lambda r: -r[2]):
+        found.setdefault(stack, []).append(sha256)
+    return {first: rest for first, *rest in found.values()}
+
+
+def test_a_verdict_beats_taste_and_the_owner_beats_every_verdict():
+    photos = [photo(f"p{i}", i, scene(1), taste=t) for i, t in enumerate([1.0, 0.5, 0.0])]
+    assert ranked(photos) == {"p0": ["p1", "p2"]}
+    sonnet = said(["p0", "p1", "p2"], ["p1"], 3)
+    assert ranked(photos, sonnet) == {"p1": ["p0", "p2"]}
+    assert set(ranked(photos, sonnet, said(["p0", "p1", "p2"], ["p2"], 1, "owner"))) == {"p2"}
+
+
+def test_no_difference_changes_nothing():
+    photos = [photo("p0", 0, scene(1), taste=1.0), photo("p1", 1, scene(1), taste=0.0)]
+    for judge in ("sonnet", "owner"):
+        assert ranked(photos, said(["p0", "p1"], ["p0", "p1"], 0, judge)) == {"p0": ["p1"]}
+
+
+def test_verdicts_outlive_a_regroup_that_splits_one_stack_and_adds_to_another():
+    a, b = scene(1), scene(2)
+    judged = [said(["a0", "a1", "b0", "b1"], ["a1"], 3), said(["b0", "b1"], ["b0"], 3)]
+    now = [photo("a0", 0, a, taste=1.0), photo("a1", 1, a, taste=0.0),
+           photo("b0", 5, b, palette=9, taste=0.0), photo("b1", 6, b, palette=9, taste=1.0),
+           photo("b2", 7, b, palette=9, taste=0.5)]  # taken since, so in no verdict
+    # a1 is not in b's stack, so losing to it there costs b0 and b1 nothing.
+    assert ranked(now, *judged) == {"a1": ["a0"], "b2": ["b0", "b1"]}
+
+
+def test_a_copy_shares_what_was_said_of_its_original():
+    a = scene(1)
+    photos = [photo("lost", 0, near(a, 0.4), phash=0b1111 << 20, taste=0.0), photo("won", 1, near(a, 0.4), phash=0, taste=0.0)]
+    copy = lambda of, taste: photo("copy", None, np.frombuffer(of[4], "<f4"), phash=of[3], taste=taste)
+    verdict = said(["lost", "won"], ["won"], 3)
+    assert ranked([*photos, copy(photos[0], 1.0)], verdict) == {"won": ["copy", "lost"]}
+    assert ranked([*photos, copy(photos[1], 0.1)], verdict) == {"copy": ["won", "lost"]}
+
+
+def test_a_verdict_does_not_put_on_top_a_photograph_that_shows_fewer_people():
+    photos = burst("A", "AB", "AB")
+    photos = [(*row[:-1], t) for row, t in zip(photos, [0.0, 1.0, 0.5])]
+    assert set(ranked(photos, said(["p0", "p1", "p2"], ["p0"], 3))) == {"p1"}
 
 
 # -- who is in a stack ----------------------------------------------------

@@ -376,7 +376,7 @@ def _rows(conn: sqlite3.Connection, batch: int) -> list[tuple]:
         measured = json.loads(measures)
         rows.append((
             sha256, taken_at or group.SORT_KEY_UNDATED, taken_src, json.loads(result)["phash"],
-            vector, colour, layout, *(measured[c] for c in looks.LOOK_COLUMNS[4:]), found, None,
+            vector, colour, layout, *(measured[c] for c in looks.LOOK_COLUMNS[4:]), found, None, None,
         ))
     return rows
 

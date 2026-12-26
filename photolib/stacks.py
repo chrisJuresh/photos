@@ -16,6 +16,9 @@ stack, and a photograph with nobody in it is never stacked with one of somebody.
 no photograph shows everybody, the stack is divided until each part has one that does.
 Only the people a photograph is of count: a passer-by is too small in it to be one.
 
+Among those that show everybody, the one on top is the one that beat the others when somebody
+compared them (`verdicts`), and then the one `taste` scores highest.
+
 Cross-validated on those sets this scores 0.87 F1, the same as the SIFT matching and
 face clustering it replaced, for seconds of work instead of hours.
 
@@ -33,7 +36,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import db, looks, people
+from photolib import db, looks, people, taste, verdicts
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds. Between them the levels run from
@@ -62,17 +65,19 @@ SAME_FACE = 0.5  # how alike two faces are when that says nothing either way
 READABLE_FACE = 0.04  # of the frame's height; a smaller one says nothing
 CLEAR_FACE = 0.1  # one this tall has its full say, a smaller one half, a larger up to double
 TWICE = 0.8  # of a body inside another: the detector found one person twice
-EVERYBODY = 100.0  # what each person adds to a cover's score: more than looks ever can
+EVERYBODY = 100.0  # what each person adds to a cover's score: more than taste and verdicts ever can
+UNSCORED = -20.0  # a photograph `taste` has not seen goes under every one it has
 
 _PHOTOS = """
 SELECT p.rep_sha256, p.sort_key, f.taken_src, f.phash, v.vector, l.colour, l.layout,
        l.focus, l.brightness, l.contrast, l.blown, l.crushed, l.vivid,
-       l.faces, l.frontal, l.face_focus, w.found, w.who
+       l.faces, l.frontal, l.face_focus, w.found, w.who, t.score
 FROM photo AS p  -- CROSS JOIN keeps `photo` outermost, since `rep_sha256` has no index
 CROSS JOIN file AS f ON f.sha256 = p.rep_sha256
 CROSS JOIN fingerprint AS v ON v.sha256 = f.sha256 AND v.model = ? AND v.version = ?
 CROSS JOIN look AS l ON l.sha256 = f.sha256 AND l.version = ?
 LEFT JOIN people AS w ON w.sha256 = f.sha256
+LEFT JOIN taste AS t ON t.sha256 = f.sha256
 GROUP BY p.rep_sha256
 ORDER BY p.sort_key, p.rep_sha256
 """
@@ -265,7 +270,7 @@ def divide(casts: list[Cast]) -> list[int]:
 
 
 def appeal(rows: np.ndarray) -> np.ndarray:
-    """How good a cover each photograph would make. Only compared within a stack.
+    """How good a cover each photograph would make, where `taste` cannot say.
 
     Columns: focus, brightness, contrast, blown, crushed, vivid, faces, frontal,
     face_focus. Sharp, well exposed, and everybody in it facing the camera.
@@ -285,8 +290,14 @@ def appeal(rows: np.ndarray) -> np.ndarray:
     )
 
 
-def assign(photos: list[tuple]) -> dict[str, list[tuple[str, str, float]]]:
-    """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned."""
+def assign(
+    photos: list[tuple], lost: dict[str, list[tuple[frozenset[str], float]]] | None = None
+) -> dict[str, list[tuple[str, str, float]]]:
+    """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned.
+
+    `lost` is `verdicts.beaten`: a photograph goes down by the most it lost by to any that is
+    in its stack and shows as many of its people. So does a copy of it, which nobody was shown.
+    """
     if not photos:
         return {level: [] for level in LEVELS}
     names = [row[0] for row in photos]
@@ -296,12 +307,24 @@ def assign(photos: list[tuple]) -> dict[str, list[tuple[str, str, float]]]:
     colours = np.stack([np.frombuffer(row[5], "<f2") for row in photos]).astype(np.float32)
     layouts = np.stack([np.frombuffer(row[6], "<f2") for row in photos]).astype(np.float32)
     measured = np.array([row[7:16] for row in photos], dtype=float)
-    scores = appeal(measured)
+    tasted = np.array([np.nan if row[18] is None else row[18] for row in photos], dtype=float)
+    scores = np.where(np.isnan(tasted), UNSCORED + appeal(measured), tasted)
     # None before anybody has looked: that photograph stays with the nearest one that was.
     found = [None if row[16] is None else people.unpack(row[16]) for row in photos]
 
     hashed = np.array([row[3] is not None for row in photos])
     same = copies(vectors, hashes, np.where(hashed, measured[:, 2], 0))
+    twins: dict[int, set[int]] = {}
+    for one, other in same:
+        twins.setdefault(one, set()).add(other)
+        twins.setdefault(other, set()).add(one)
+    place = {name: index for index, name in enumerate(names)}
+    losses = []
+    for name, defeats in (lost or {}).items():
+        for best, by in defeats if name in place else ():
+            winners = {place[one] for one in best if one in place}
+            copied = {i for i in twins.get(place[name], ()) if not winners & {i, *twins[i]}}
+            losses += [(loser, winners, by) for loser in {place[name], *copied}]
     runs = [(run, likeness(times[run], vectors[run], colours[run], layouts[run]))
             for run in sessions(times)]
 
@@ -333,11 +356,15 @@ def assign(photos: list[tuple]) -> dict[str, list[tuple[str, str, float]]]:
                     crowd[looked[i]] = len(casts[i].sure) + shows * (len(everybody) + 1)
             for index in set(stack.tolist()) - set(looked):
                 labels[index] = labels[min(looked, key=lambda one: abs(one - index))]
+        down = np.zeros(len(photos))
+        for loser, winners, by in losses:
+            if any(labels[one] == labels[loser] and crowd[one] >= crowd[loser] for one in winners):
+                down[loser] = max(down[loser], by)
         earliest: dict[int, str] = {}
         for index, label in enumerate(labels):  # photos are in capture order
             earliest.setdefault(int(label), names[index])
         result[level] = [
-            (names[index], earliest[int(label)], float(scores[index] + EVERYBODY * crowd[index]))
+            (names[index], earliest[int(label)], float(scores[index] - down[index] + EVERYBODY * crowd[index]))
             for index, label in enumerate(labels)
         ]
     return result
@@ -358,7 +385,9 @@ def store(conn: sqlite3.Connection, assigned: dict[str, list[tuple[str, str, flo
         raise
 
 
-def run(config: Config | None = None, *, finder=people.load_finder, **fill) -> int:
+def run(
+    config: Config | None = None, *, finder=people.load_finder, taster=taste.load_taster, **fill
+) -> int:
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db)
     try:
@@ -367,11 +396,12 @@ def run(config: Config | None = None, *, finder=people.load_finder, **fill) -> i
         for sha256 in report["unreadable"]:
             print(f"  no readable preview: {sha256}")
         people.fill(conn, config.substrate_root, finder=finder)
+        taste.fill(conn, config.substrate_root, taster=taster)
         started = time.perf_counter()
         photos = conn.execute(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)
         ).fetchall()
-        assigned = assign(photos)
+        assigned = assign(photos, verdicts.beaten(conn, verdicts.read(verdicts.path(config))))
         store(conn, assigned)
         for level, rows in assigned.items():
             print(f"{level:9} {len(rows):,} photographs in {len({r[1] for r in rows}):,} tiles")

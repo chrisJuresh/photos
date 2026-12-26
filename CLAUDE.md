@@ -21,9 +21,9 @@ read or to write.
 - Add photos is `photolib/pipeline/importer.py` (scan, then add), `photolib/import_api.py` and
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
-  `looks` measures and `people` finds. The owner's rule: the one on top shows everybody in its
-  stack, nobody is never stacked with somebody, and passers-by do not count. `stack_fixes` holds
-  the owner's corrections, which always win.
+  `looks` measures, `people` finds, `taste` scores and `verdicts` holds. The owner's rule: the one
+  on top shows everybody in its stack, nobody is never stacked with somebody, and passers-by do
+  not count. `stack_fixes` holds the owner's corrections, which always win.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
@@ -31,9 +31,11 @@ read or to write.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
 `catalog.sqlite3` can be regenerated. `state.sqlite3` holds the triage decisions and cannot.
-`labels.sqlite3`, beside the catalog, holds the owner's answers about which photographs belong
-together. The weights in `stacks.py` were fitted to them and nothing reads them now. Copy a live database with SQLite's
-backup API or `VACUUM INTO`, never `cp`, which misses the WAL.
+`labels.sqlite3`, beside the catalog, cannot either. It holds the owner's answers about which
+photographs belong together, which the weights in `stacks.py` were fitted to and nothing reads now,
+and the verdicts on which photograph should be on top, the owner's and Sonnet's, which every
+`photolib.stacks` applies as pairs. Copy a live database with SQLite's backup API or
+`VACUUM INTO`, never `cp`, which misses the WAL.
 
 ## Commands
 
@@ -42,6 +44,7 @@ python -m photolib.grid --open          # the website, http://127.0.0.1:8770
 python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
 python -m photolib.stacks               # describe new photographs and regroup the stacks
+python -m photolib.verdicts             # which covers nobody has compared; `sheets` draws them to be judged
 python -m photolib.pack --dry-run       # thumbnails as GPU textures; the website keeps them up to date
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
