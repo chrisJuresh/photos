@@ -64,6 +64,24 @@ The full suite outlasts a tool call's console, which then kills it. The script r
 and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Tests use temporary
 databases and synthetic media only, never a path from `config.toml`, and never load a model.
 
+## Judging a change by eye
+
+Judge anything seen (looks, readability, layout, stacks, scrolling) on the owner's real library,
+never on a demo library or drawn pictures: those are smoother and more regular than photographs,
+and a design settled on them can be wrong. The owner has agreed to this; do not ask again. It
+applies to subagents and to the examples put to the owner. Made-up pictures are only for pytest,
+and for trying what writes to the library, such as an import or a rebuild.
+
+From the worktree, on a copy of the state database, so that nothing done there reaches the real one:
+
+```bash
+python -c "import sqlite3,sys; sqlite3.connect('file:E:/photolib/state.sqlite3?mode=ro',uri=True).backup(sqlite3.connect(sys.argv[1]))" <scratchpad>/state.sqlite3
+python -u -m photolib.grid --port 8931 --state <scratchpad>/state.sqlite3
+```
+
+The catalog is opened read-only, and a rebuild or an import is refused. Stop the server when done.
+Screenshots stay in the scratchpad: never in git, a PR, an artifact or anything else online.
+
 ## The UI
 
 ```bash
