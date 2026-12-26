@@ -7,7 +7,9 @@
   import { monthName } from "./day.js";
   import { refract } from "./glass.js";
   import { pop } from "./menu.js";
-  import { ladder, nearest, placeAt, years } from "./scale.js";
+  import { ladder, nearest, placeAt, placeOf, years } from "./scale.js";
+
+  const LOOK = new URLSearchParams(location.search).get("years") ?? "line"; // PROTOTYPE
 
   // `dayAt` is the day at the top of the window: null if undated, undefined if not known yet.
   let { dayAt, months = [], hidden = false } = $props();
@@ -20,8 +22,6 @@
   const DOTS = 58;
   const PITCH = 12;
 
-  const NAME = 16; // a year's name, down the edge
-
   let here = $state(null); // the day it was when the month last changed; null is undated
   let moving = $state(false);
   let open = $state(false);
@@ -29,14 +29,33 @@
   let grid = $state(null);
   let tall = $state(0); // the edge, in px
   let along = $state(null); // the pointer, down the edge
-  let held = false;
+  let held = $state(false);
+  let mark = $state(null); // where the page is, down the edge
+  let done = $state(null); // and the line behind it, from the start of the year
+  let wide = $state(null); // the year that is open; it waits while the edge is held
 
   const rows = $derived(open ? years(months, document.documentElement.scrollHeight) : []);
   const reach = $derived(
     months.length ? Math.max(1, document.documentElement.scrollHeight - window.innerHeight) : 1,
   );
-  const rungs = $derived(tall > 0 ? ladder(months, reach, tall) : []);
-  const aimed = $derived(along === null ? null : months.filter((one) => one.top <= aim(along) + 1).at(-1));
+  const rungs = $derived(tall > 0 ? ladder(months, reach, tall, LOOK === "letters" ? wide : null) : []);
+  const aimed = $derived(along === null || !rungs.length ? null : placeAt(rungs, along));
+  const at = $derived(rungs.find((rung) => here?.startsWith(rung.year)));
+
+  $effect(() => {
+    if (!held && here) wide = here.slice(0, 4);
+  });
+
+  // Every frame of a scroll, so it is written to the element and nothing is derived from it.
+  function place() {
+    if (!mark) return;
+    const y = placeOf(rungs, window.scrollY, here);
+    mark.hidden = y === null;
+    if (y === null) return;
+    mark.style.transform = `translateY(${y}px)`;
+    if (done) done.style.transform = `translateY(${y - at.y - at.tall}px)`;
+  }
+  $effect(place);
   const day = $derived(pointed?.day ?? aimed?.day ?? here);
   const words = $derived(monthName(day));
   const lit = $derived(day?.slice(0, 7) ?? "none");
@@ -54,6 +73,7 @@
     const onscroll = () => {
       clearTimeout(leaving);
       if (window.scrollY > 0 && look()) moving = true;
+      place();
     };
     // Not a pause between scroll events: a scrollbar held still is still being used.
     const onscrollend = () => {
@@ -86,12 +106,6 @@
     turning = setTimeout(() => (open = false), LEAVE_MS);
   }
 
-  // Where a place on the edge goes: to the year named there, or part of the way to the next.
-  function aim(y) {
-    const named = rungs.find((rung) => Math.abs(rung.y - y) <= NAME / 2);
-    return named ? named.top : placeAt(rungs, reach, tall, y);
-  }
-
   const down = (event) =>
     Math.max(0, Math.min(tall, event.clientY - event.currentTarget.getBoundingClientRect().top));
 
@@ -101,18 +115,19 @@
     event.currentTarget.setPointerCapture(event.pointerId);
     held = true;
     along = down(event);
-    window.scrollTo(0, aim(along));
+    window.scrollTo(0, placeAt(rungs, along).top);
   }
 
   function edgemove(event) {
     const before = along;
     along = down(event);
-    if (held && along !== before) window.scrollTo(0, placeAt(rungs, reach, tall, along));
+    if (held && along !== before) window.scrollTo(0, placeAt(rungs, along).top);
   }
 
   function edgeup(event) {
     held = false;
-    if (event.pointerType !== "mouse") along = null;
+    // The year it was let go in may open, and then the pointer is somewhere else.
+    if (event.pointerType !== "mouse" || LOOK === "letters") along = null;
   }
 
   function edgeleave() {
@@ -151,7 +166,7 @@
 <!-- The keys and the scrollbar already go everywhere this does. -->
 <div class="dates" aria-hidden="true" {hidden}>
   <div
-    class="edge"
+    class="edge {LOOK}"
     role="presentation"
     class:shown={(moving || along !== null) && !open && rungs.length > 1}
     class:using={along !== null}
@@ -164,7 +179,16 @@
   >
     {#each rungs as rung (rung.year)}
       <span class:here={lit.startsWith(rung.year)} style:top="{rung.y}px">{rung.year.slice(2)}</span>
+      {#if LOOK === "ticks" || (LOOK === "letters" && rung.year === wide)}
+        {#each rung.months as month (month.day)}
+          <b class:here={month.day.startsWith(lit)} style:top="{month.y + month.tall / 2}px">
+            {LOOK === "letters" ? monthName(month.day).name[0] : ""}
+          </b>
+        {/each}
+      {/if}
     {/each}
+    {#if LOOK === "line" && at}<u style:top="{at.y + 16}px" style:height="{at.tall - 16}px"><s bind:this={done}></s></u>{/if}
+    <em bind:this={mark}></em>
   </div>
   <div
     class="glass month"
@@ -238,7 +262,6 @@
     text-align: center;
     letter-spacing: -0.02em;
     height: 16px;
-    margin-top: -8px;
     font-size: var(--fs-100);
     font-weight: 500;
     line-height: 16px;
@@ -251,8 +274,97 @@
       color 120ms var(--ease);
   }
 
-  .edge.shown span {
+  .edge.shown > * {
     opacity: 1;
+  }
+
+  /* PROTOTYPE */
+  b,
+  u,
+  em {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms var(--ease);
+  }
+
+  em {
+    top: 0;
+    right: 3px;
+    width: 8px;
+    height: 2px;
+    margin-top: -1px;
+    border-radius: 1px;
+    background: var(--text);
+  }
+
+  /* line */
+  u {
+    right: 6px;
+    width: 2px;
+    border-radius: 1px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--text) 22%, transparent);
+  }
+
+  s {
+    position: absolute;
+    inset: 0;
+    background: var(--text);
+  }
+
+  .line em {
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    margin-top: -3px;
+    border-radius: 50%;
+  }
+
+  /* ticks */
+  .ticks b {
+    right: 5px;
+    width: 4px;
+    height: 1px;
+    background: color-mix(in srgb, var(--text) 38%, transparent);
+  }
+
+  .ticks em {
+    right: 2px;
+    width: 10px;
+  }
+
+  /* letters */
+  .letters b {
+    width: var(--page-inset);
+    height: 13px;
+    margin-top: -6.5px;
+    font-size: 9px;
+    font-weight: 500;
+    line-height: 13px;
+    text-align: center;
+    color: var(--dim);
+  }
+
+  .letters b,
+  .letters span {
+    transition:
+      top 200ms var(--ease),
+      opacity 200ms var(--ease);
+  }
+
+  .letters b.here {
+    right: 0.5px;
+    width: 13px;
+    border-radius: 50%;
+    font-weight: 700;
+    color: var(--bg);
+    background: var(--text);
+  }
+
+  .letters em {
+    display: none;
   }
 
   .edge span.here {

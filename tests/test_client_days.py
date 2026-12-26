@@ -162,7 +162,8 @@ def test_dates_are_above_unless_another_place_was_chosen():
       process.stdout.write(JSON.stringify([from, rememberDates("beside"), restoreDates()]));
     """
     result = subprocess.run(
-        ["node", "--input-type=module", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=60,
+        ["node", "--input-type=module", "-e", script],
+        cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == [
@@ -245,19 +246,50 @@ def test_a_place_in_the_menu_is_the_nearest_month_there_is():
     assert at(-3) == "2024-12-08"  # the year's name is the first of it on the sheet
 
 
-def test_years_down_the_edge_are_where_they_are_on_the_sheet_and_keep_apart():
-    rungs = call(SCALE, "ladder", MONTHS, 2000, 1000)
-    assert [(rung["year"], rung["y"]) for rung in rungs] == [("2026", 0), ("2024", 550)]
-    close = [{"day": f"{year}-05-01", "top": 1990 + at} for at, year in enumerate([2014, 2013, 2011])]
-    rungs = call(SCALE, "ladder", close, 2000, 1000)
-    assert [rung["y"] for rung in rungs] == [960, 980, 1000]
-    assert all(0 <= rung["y"] <= 30 for rung in call(SCALE, "ladder", close, 2000, 30))
+def test_every_year_has_the_same_room_down_the_edge_and_every_month_its_place_in_it():
+    newest = call(SCALE, "ladder", MONTHS, 12000, 416)
+    assert [(rung["year"], rung["y"], rung["tall"]) for rung in newest] == [("2026", 0, 208), ("2024", 208, 208)]
+    # 16 px of name, then 16 to a month with December first.
+    assert [month["y"] for month in newest[0]["months"]] == [16 + 160, 16 + 176]
+    assert [month["y"] for month in newest[1]["months"]] == [224, 224 + 144]
+    dated = [{"day": "2024-03-08", "top": 0}, {"day": "2026-01-09", "top": 500}]
+    oldest = call(SCALE, "ladder", dated, 1000, 416)
+    assert [rung["months"][0]["y"] for rung in oldest] == [16 + 32, 208 + 16]
+    assert call(SCALE, "ladder", [{"day": None, "top": 0}], 1000, 416) == []
 
 
-def test_a_place_on_the_edge_is_part_of_the_way_between_two_years():
-    rungs = call(SCALE, "ladder", MONTHS, 2000, 1000)
-    at = lambda y: call(SCALE, "placeAt", rungs, 2000, 1000, y)  # noqa: E731
-    assert at(0) == 0
-    assert at(275) == 550
-    assert at(550) == 1100
-    assert at(1000) == 2000
+def test_the_open_year_takes_room_from_the_others_and_the_edge_is_still_filled():
+    months = [{"day": f"{year}-05-01", "top": at * 100} for at, year in enumerate(range(2026, 2010, -1))]
+    for tall in (757, 400, 200):
+        rungs = call(SCALE, "ladder", months, 5000, tall, "2020")
+        room = {rung["year"]: rung["tall"] for rung in rungs}
+        assert room["2020"] > max(much for year, much in room.items() if year != "2020") or tall == 200
+        assert sum(room.values()) == pytest.approx(tall)
+        assert all(much > 0 for much in room.values())
+        ends = [rung["y"] + rung["tall"] for rung in rungs]
+        assert ends[:-1] == pytest.approx([rung["y"] for rung in rungs[1:]])
+
+
+def test_the_edge_and_the_page_say_the_same_place_both_ways():
+    rungs = call(SCALE, "ladder", MONTHS, 12000, 416)
+    for day, tops in (("2026-02-03", (0, 250, 999)), ("2026-01-09", (1050,)), ("2024-12-01", (1150,)),
+                      ("2024-03-01", (1200, 7000, 11199))):
+        for top in tops:
+            y = call(SCALE, "placeOf", rungs, top, day)
+            assert call(SCALE, "placeAt", rungs, y)["top"] == pytest.approx(top)
+    assert call(SCALE, "placeOf", rungs, 11900, None) is None
+
+
+def test_two_months_in_one_row_are_told_apart_by_the_day():
+    rungs = call(SCALE, "ladder", [{"day": "2016-01-04", "top": 0}, {"day": "2015-10-02", "top": 0}], 900, 416)
+    y = [call(SCALE, "placeOf", rungs, 0, day) for day in ("2016-01-04", "2015-10-02")]
+    assert y[0] < rungs[1]["y"] < y[1]
+
+
+def test_a_years_name_goes_to_its_start_and_an_empty_month_to_the_end_of_the_last():
+    rungs = call(SCALE, "ladder", MONTHS, 12000, 416)
+    at = lambda y: call(SCALE, "placeAt", rungs, y)  # noqa: E731
+    assert at(5) == {"day": "2026-02-10", "top": 0}
+    assert at(60) == {"day": "2026-02-10", "top": 0}  # before anything was taken that year
+    assert at(210) == {"day": "2024-12-08", "top": 1100}
+    assert at(300) == {"day": "2024-12-08", "top": 1200}
