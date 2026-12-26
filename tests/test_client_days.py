@@ -1,4 +1,4 @@
-"""The sheet laid out by day: `stackRows` and what is drawn from it, and the date menu.
+"""The sheet laid out by day: `stackRows` and what is drawn from it, and the years down the edge.
 
 Rows are never changed once they are on the sheet and the library arrives in pages, so the
 thing that can go wrong is a row that would have been different had the next page been here.
@@ -209,7 +209,7 @@ def test_without_an_order_a_place_is_dated_by_its_own_photograph():
     assert [call(LAYOUT, "dayOf", items, at, None) for at in range(3)] == [i["d"] for i in items]
 
 
-# ------------------------------------------------------------------- the date menu
+# ---------------------------------------------------------- the years down the edge
 
 MONTHS = [
     {"day": "2026-02-10", "top": 0},
@@ -218,34 +218,6 @@ MONTHS = [
     {"day": "2024-03-08", "top": 1200},
     {"day": None, "top": 11200},
 ]
-
-
-def test_the_menu_has_a_row_to_a_year_and_a_place_for_every_month():
-    rows = call(SCALE, "years", MONTHS, 12000)
-    assert [row["year"] for row in rows] == ["2026", "2024"]  # none for a year with nothing in it
-    assert all(len(row["months"]) == 12 for row in rows)
-    held = [[at for at, month in enumerate(row["months"]) if month] for row in rows]
-    assert held == [[0, 1], [2, 11]]
-    january, february = rows[0]["months"][:2]
-    assert (february["top"], february["much"]) == (0, pytest.approx(0.5))  # 1000 is midway from 100 to 10000
-    assert (january["top"], january["much"]) == (1000, 0)
-    assert rows[1]["months"][2]["much"] == 1
-
-
-def test_undated_photographs_have_no_place_in_the_menu():
-    assert call(SCALE, "years", [{"day": None, "top": 0}], 500) == []
-
-
-def test_a_place_in_the_menu_is_the_nearest_month_there_is():
-    row = call(SCALE, "years", MONTHS, 12000)[1]
-    at = lambda column: call(SCALE, "nearest", row, column)["day"]  # noqa: E731
-    assert at(2) == "2024-03-08"
-    assert at(5) == "2024-03-08"
-    assert at(9) == "2024-12-08"
-    assert at(40) == "2024-12-08"
-    assert at(-3) == "2024-12-08"  # the year's name is the first of it on the sheet
-
-
 YEARS = [{"day": f"{year}-05-01", "top": at * 100} for at, year in enumerate(range(2026, 2010, -1))]
 
 
@@ -262,6 +234,7 @@ def test_the_open_year_has_a_letter_to_a_month_and_the_years_are_evenly_apart():
     dated = [{"day": "2024-03-08", "top": 0}, {"day": "2026-01-09", "top": 500}]
     oldest = call(SCALE, "ladder", dated, 1000, 416)["rungs"]
     assert [[at for at, month in enumerate(rung["slots"]) if month] for rung in oldest] == [[2], [0]]
+    assert call(SCALE, "ladder", MONTHS[:2], 2000, 416)["newest"] and not call(SCALE, "ladder", dated, 1000, 416)["newest"]
     assert oldest[0]["tall"] > oldest[1]["tall"]  # the first, when none is named
     assert call(SCALE, "ladder", [{"day": None, "top": 0}], 1000, 416)["rungs"] == []
 

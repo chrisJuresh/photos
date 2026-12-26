@@ -149,7 +149,7 @@
   // position is the canvas's y just under the header.
   const dayAt = (y) => (active ? takeBearings().dayAt(y) : undefined);
 
-  let months = $state.raw([]); // for the date menu; none until the whole view has been read
+  let months = $state.raw([]); // for the years down the edge; none until the whole view has been read
 
   // Page by page between frames, rather than the whole library under the first scroll.
   function survey() {
@@ -480,7 +480,7 @@
 
 <svelte:window onresize={() => (behind = true)} />
 
-{#if dated}
+{#if order}
   <DatePane {dayAt} {months} hidden={!active} />
 {/if}
 

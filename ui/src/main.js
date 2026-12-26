@@ -11,5 +11,6 @@ import { restore } from "./lib/theme.js";
 // paints before this has run is the same pane.
 restore();
 apply();
+if (new URLSearchParams(location.search).get("bar") === "none") document.documentElement.classList.add("nobar"); // PROTOTYPE
 
 mount(location.pathname === "/add" ? AddPhotos : App, { target: document.getElementById("app") });

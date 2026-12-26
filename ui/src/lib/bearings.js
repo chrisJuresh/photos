@@ -1,4 +1,4 @@
-// Where things are on the sheet, for what sits around it: the date beside the scrollbar
+// Where things are on the sheet, for what sits around it: the years down the edge
 // and the arrow keys. `sheet.js` keeps its rows to itself, so they are packed again here
 // by the same function, and only when one of the two asks.
 

@@ -1,40 +1,12 @@
-// The date menu's arithmetic and the years' beside it, apart from the page so that it can
-// be tested.
+// The arithmetic of the years down the edge, apart from the page so that it can be tested.
 //
 // `months` is `{day, top}` in sheet order, `top` being where the page scrolls to for that
-// month to begin, and `end` how far down the last of them goes.
-
-/** A row to a year, in sheet order: `{year, months}`, the twelve of them `{day, top, much}`
- * or null where nothing was taken. `much` is 0 to 1, how much of the sheet a month takes up
- * against the longest, by its logarithm: a holiday is a hundred times an ordinary month. */
-export function years(months, end) {
-  const dated = months
-    .map(({ day, top }, at) => ({ day, top, tall: Math.max(1, (months[at + 1]?.top ?? end) - top) }))
-    .filter((one) => one.day);
-  const logs = dated.map((one) => Math.log(one.tall));
-  const least = Math.min(...logs);
-  const span = Math.max(...logs) - least || 1;
-  const out = [];
-  dated.forEach(({ day, top }, at) => {
-    const year = day.slice(0, 4);
-    if (out.at(-1)?.year !== year) out.push({ year, months: Array(12).fill(null) });
-    out.at(-1).months[Number(day.slice(5, 7)) - 1] = { day, top, much: (logs[at] - least) / span };
-  });
-  return out;
-}
-
-/** The month at `column` of a year, or the nearest there is; its first on the sheet if
- * `column` is before January, which is the year's name. */
-export function nearest(row, column) {
-  const held = row.months.map((one, at) => ({ one, at })).filter(({ one }) => one);
-  const away = column < 0 ? ({ one }) => one.top : ({ at }) => Math.abs(at - column);
-  return held.reduce((a, b) => (away(b) < away(a) ? b : a)).one;
-}
+// month to begin.
 
 /**
  * The years down an edge `tall` px long, in sheet order, with the months of the `open` one
  * under its name (the first year's, if that is not there):
- * `{rungs: [{year, y, tall, slots}], pitch, named}`.
+ * `{rungs: [{year, y, tall, slots}], pitch, named, newest}`, the last being which way it runs.
  *
  * Two distances make all of it: `pitch` from a name to a letter and from letter to letter,
  * and a wider one from a year to the next. They give way as the edge gets shorter, and what
@@ -52,7 +24,7 @@ export function ladder(months, reach, tall, open = null) {
     if (years.at(-1)?.year !== year) years.push({ year, held: [] });
     years.at(-1).held.push({ day, top, end: Math.max(top, Math.min(reach, months[at + 1]?.top ?? reach)) });
   });
-  if (!years.length) return { rungs: [], pitch: 0, named: false };
+  if (!years.length) return { rungs: [], pitch: 0, named: false, newest: true };
   const days = years.flatMap((one) => one.held);
   const newest = days[0].day > days.at(-1).day;
 
@@ -79,7 +51,7 @@ export function ladder(months, reach, tall, open = null) {
     y += rung.tall;
     return rung;
   });
-  return { rungs, pitch, named };
+  return { rungs, pitch, named, newest };
 }
 
 /** What is at `y` on the edge: `{day, top}`, where to scroll to and the month that is in. A

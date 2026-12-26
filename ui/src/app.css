@@ -256,6 +256,36 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* The page's own scrollbar: a line in the ink of the years beside it, with no track. */
+:root::-webkit-scrollbar {
+  width: 10px;
+}
+
+:root::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+:root::-webkit-scrollbar-thumb {
+  min-height: 56px;
+  border: solid var(--bg);
+  border-width: 3px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--dim) 60%, var(--bg));
+}
+
+:root::-webkit-scrollbar-thumb:hover {
+  background: var(--dim);
+}
+
+:root::-webkit-scrollbar-thumb:active {
+  background: var(--accent);
+}
+
+/* PROTOTYPE */
+:root.nobar.years::-webkit-scrollbar {
+  display: none;
+}
+
 /* Digits that do not change width. Every number on this page sits next to
    another one that is about to replace it. */
 strong,
