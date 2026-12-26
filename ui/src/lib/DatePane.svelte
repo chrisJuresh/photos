@@ -177,7 +177,7 @@
     right: 0;
     bottom: var(--s-5);
     z-index: 19;
-    width: var(--page-inset);
+    width: var(--page-right);
     cursor: pointer;
     touch-action: none;
     user-select: none;
@@ -191,7 +191,7 @@
     position: absolute;
     top: 0;
     right: 0;
-    width: var(--page-inset);
+    width: calc(var(--page-right) - 3px); /* the line is 3px into the scrollbar */
     height: var(--pitch);
     line-height: var(--pitch);
     text-align: center;
