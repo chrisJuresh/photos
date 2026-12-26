@@ -58,5 +58,5 @@ def test_a_key_with_no_meaning_here_is_left_alone():
 
 
 def test_a_photograph_without_a_date_is_not_given_one():
-    assert call("ui/src/lib/day.js", "monthLabel", None) == "No date"
-    assert "2025" in call("ui/src/lib/day.js", "monthLabel", "2025-08-14")
+    assert call("ui/src/lib/day.js", "monthName", None) == {"name": "No date", "year": ""}
+    assert call("ui/src/lib/day.js", "monthName", "2025-08-14")["year"] == "2025"

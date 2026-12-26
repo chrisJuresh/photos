@@ -80,9 +80,8 @@ export function packRows(source, from, avail, atEnd, emit, look) {
 // arrived is held back until they have.
 
 export const DAY_GAP = 28; // between two days on one row
-const HEAD = 30; // the line a day's name is on, above its photographs
-const MONTH = 44; // and the month's, above that, where one starts
-const APART = 22; // between a row and the headings of the next
+const HEAD = 34; // the line a day's name is on, above its photographs
+const APART = 24; // between a row and the headings of the next
 
 // Rows that hold several days are as near `TARGET_H` as they can be between these.
 const LOW_H = 160;
@@ -226,9 +225,7 @@ export function stackRows(rows, items, packed, avail, atEnd, look, order = null)
       if (day === before) continue;
       days.push({ at, day, month: before === undefined || day?.slice(0, 7) !== before?.slice(0, 7) });
     }
-    const lead = days.length
-      ? HEAD + (days.some((one) => one.month) ? MONTH : 0) + (from > 0 ? APART : 0)
-      : 0;
+    const lead = days.length ? HEAD + (from > 0 ? APART : 0) : 0;
     rows.push({ top: end + lead, height, from, to, lead, loose, days });
     end += lead + height + GAP;
   };
@@ -265,26 +262,17 @@ export function rowBoxes(row, items, avail, look) {
   return boxes;
 }
 
-// px a day needs for its name in full. If one on the row has less they are all cut short.
-const NAMED = 160;
-// And a month for its own, which is larger.
-const TITLED = 210;
-
-/** Where a row's headings go: `{at, day, month, x, w, top, height, short, brief}` each, as wide as
- * the day's own photographs so that no name runs into the next one's. */
+/** Where a row's headings go: `{at, day, month, x, w, top, height}` each, as wide as the
+ * day's own photographs so that no name runs into the next one's. */
 export function headings(row, items, avail, look) {
   if (!row.days.length) return [];
   const boxes = rowBoxes(row, items, avail, look);
-  const out = row.days.map((one, i) => {
+  return row.days.map((one, i) => {
     const first = boxes[one.at - row.from];
     const next = row.days[i + 1];
-    const end = next ? boxes[next.at - row.from].x - DAY_GAP : avail;
-    const height = HEAD + (one.month ? MONTH : 0);
-    return { ...one, x: first.x, w: end - first.x, top: row.top - height, height };
+    const end = next ? boxes[next.at - row.from].x - DAY_GAP / 2 : avail;
+    return { ...one, x: first.x, w: end - first.x, top: row.top - HEAD, height: HEAD };
   });
-  const short = out.some((one) => one.w < NAMED);
-  const brief = out.some((one) => one.month && one.w < TITLED);
-  return out.map((one) => ({ ...one, short, brief }));
 }
 
 /** Which of a stack's other frames show behind its cover: up to `most`, spread through

@@ -11,29 +11,42 @@ export function dayLabel(day, style = "long") {
   });
 }
 
-const MONTH = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const MONTH = new Intl.DateTimeFormat(undefined, { month: "long" });
+const BRIEF = new Intl.DateTimeFormat(undefined, { month: "short" });
+const DATE = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 
-const BRIEF = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
-
-/** The month a day is in, by name; null is a photograph with no date. `brief` cuts it down.
- * @param {string | null} day */
-export function monthLabel(day, brief = false) {
-  if (!day) return "No date";
-  const [year, month] = day.split("-").map(Number);
-  return (brief ? BRIEF : MONTH).format(new Date(year, month - 1));
+/** @param {string} day */
+function dateOf(day) {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(year, month - 1, date);
 }
 
-const NAME = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
-const SHORT = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
-const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "long" });
-
-/** The two halves of a heading: "6 September" and "Sunday". `short` has the month cut down.
+/** The month a day is in, in two halves: "March" and "2024". Null is a photograph with no
+ * date.
  * @param {string | null} day */
-export function dayName(day, short = false) {
-  if (!day) return { name: "No date", weekday: "" };
-  const [year, month, date] = day.split("-").map(Number);
-  const at = new Date(year, month - 1, date);
-  return { name: (short ? SHORT : NAME).format(at), weekday: WEEKDAY.format(at) };
+export function monthName(day) {
+  if (!day) return { name: "No date", year: "" };
+  return { name: MONTH.format(dateOf(day)), year: day.slice(0, 4) };
+}
+
+/** What a day's heading says in `width` px: pairs of a word that matters and the one after
+ * it that does not. "Jan 16" and "Mon", always in that form. The first day of a month says
+ * so instead of the month being named twice: "December" and "2022", then "29" and "Thu".
+ * @param {string | null} day
+ * @returns {[string, string][]} */
+export function heading(day, month, width) {
+  if (!day) return [["No date", ""]];
+  const at = dateOf(day);
+  const year = day.slice(0, 4);
+  const date = DATE.format(at);
+  const weekday = WEEKDAY.format(at);
+  if (month && width >= 186) {
+    const name = (width >= 224 ? MONTH : BRIEF).format(at);
+    return [[name, year], [String(at.getDate()), weekday]];
+  }
+  if (width < 134) return [[date, ""]];
+  return [[date, month ? year : weekday]];
 }
 
 // Whether the grid is laid out by day when it is sorted by date. Remembered between visits,

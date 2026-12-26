@@ -1,4 +1,4 @@
-"""The sheet laid out by day: `stackRows` and what is drawn from it, and the year scale.
+"""The sheet laid out by day: `stackRows` and what is drawn from it, and the date menu.
 
 Rows are never changed once they are on the sheet and the library arrives in pages, so the
 thing that can go wrong is a row that would have been different had the next page been here.
@@ -17,6 +17,7 @@ pytestmark = needs_node
 
 LAYOUT = "ui/src/lib/layout.js"
 SCALE = "ui/src/lib/scale.js"
+DAY = "ui/src/lib/day.js"
 
 # Packs `items` a page at a time, as the sheet does, and says where everything is.
 PACK = """
@@ -127,11 +128,19 @@ def test_small_days_share_a_row_and_their_names_keep_apart():
         assert one["x"] + one["w"] < other["x"]
 
 
-def test_a_month_is_cut_short_where_the_next_one_is_close():
-    items = [item for n in range(12, 3, -1) for item in day(f"2024-{n:02}-11", 1, 2, 3)]
-    rows = pack(items + day("2024-03-01", 60))
-    assert all(head["brief"] for head in rows[0]["heads"])  # all of a row's, or none
-    assert not any(head["brief"] for row in rows[1:] for head in row["heads"] if head["w"] == 1400)
+def test_a_heading_names_the_month_once():
+    say = lambda *how: call(DAY, "heading", *how)  # noqa: E731
+    assert say("2023-01-16", False, 1400) == [["Jan 16", "Mon"]]
+    assert say("2022-12-29", True, 1400) == [["December", "2022"], ["29", "Thu"]]
+    assert say(None, True, 1400) == [["No date", ""]]
+
+
+def test_a_heading_says_less_where_the_next_day_is_close():
+    say = lambda *how: call(DAY, "heading", *how)  # noqa: E731
+    assert say("2022-12-29", True, 200) == [["Dec", "2022"], ["29", "Thu"]]
+    assert say("2022-12-29", True, 150) == [["Dec 29", "2022"]]
+    assert say("2022-12-29", True, 120) == [["Dec 29", ""]]
+    assert say("2023-01-16", False, 120) == [["Jan 16", ""]]
 
 
 def test_a_day_alone_on_the_sheet_is_not_stretched_over_it():
@@ -157,31 +166,38 @@ def test_without_an_order_a_place_is_dated_by_its_own_photograph():
     assert [call(LAYOUT, "dayOf", items, at, None) for at in range(3)] == [i["d"] for i in items]
 
 
-# ------------------------------------------------------------------- the year scale
+# ------------------------------------------------------------------- the date menu
 
 MONTHS = [
     {"day": "2026-02-10", "top": 0},
     {"day": "2026-01-09", "top": 1000},
-    {"day": "2025-12-08", "top": 2000},
-    {"day": "2025-11-08", "top": 2010},
-    {"day": "2024-03-08", "top": 2020},
-    {"day": "2024-02-08", "top": 6000},
+    {"day": "2024-12-08", "top": 1100},
+    {"day": "2024-03-08", "top": 1200},
+    {"day": None, "top": 11200},
 ]
 
 
-def test_years_are_named_where_there_is_room_and_months_are_dots():
-    marks = call(SCALE, "marks", MONTHS, 10000, 1000)
-    # 2024 starts 2px under 2025, so its name waits for the next month that has the room.
-    assert [(mark["y"], mark["year"]) for mark in marks] == [
-        (0, "2026"), (100, None), (200, "2025"), (600, "2024"),
-    ]
+def test_the_menu_has_a_row_to_a_year_and_a_place_for_every_month():
+    rows = call(SCALE, "years", MONTHS, 12000)
+    assert [row["year"] for row in rows] == ["2026", "2024"]  # none for a year with nothing in it
+    assert all(len(row["months"]) == 12 for row in rows)
+    held = [[at for at, month in enumerate(row["months"]) if month] for row in rows]
+    assert held == [[0, 1], [2, 11]]
+    january, february = rows[0]["months"][:2]
+    assert (february["top"], february["much"]) == (0, pytest.approx(0.5))  # 1000 is midway from 100 to 10000
+    assert (january["top"], january["much"]) == (1000, 0)
+    assert rows[1]["months"][2]["much"] == 1
 
 
-def test_a_place_on_the_scale_is_the_month_that_is_there():
-    marks = call(SCALE, "marks", MONTHS, 10000, 1000)
-    at = lambda y: call(SCALE, "monthAt", MONTHS, marks, 10000, 1000, y)["day"]  # noqa: E731
-    assert at(50) == "2026-02-10"
-    assert at(150) == "2026-01-09"
-    assert at(204) == "2025-12-08"  # on the name, though a later month is there too
-    assert at(400) == "2024-03-08"
-    assert at(1000) == "2024-02-08"
+def test_undated_photographs_have_no_place_in_the_menu():
+    assert call(SCALE, "years", [{"day": None, "top": 0}], 500) == []
+
+
+def test_a_place_in_the_menu_is_the_nearest_month_there_is():
+    row = call(SCALE, "years", MONTHS, 12000)[1]
+    at = lambda column: call(SCALE, "nearest", row, column)["day"]  # noqa: E731
+    assert at(2) == "2024-03-08"
+    assert at(5) == "2024-03-08"
+    assert at(9) == "2024-12-08"
+    assert at(40) == "2024-12-08"
+    assert at(-3) == "2024-12-08"  # the year's name is the first of it on the sheet
