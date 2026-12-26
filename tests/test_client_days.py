@@ -24,12 +24,12 @@ PACK = """
 import { stackRows, rowBoxes, headings } from "./ui/src/lib/layout.js";
 let text = "";
 for await (const chunk of process.stdin) text += chunk;
-const out = JSON.parse(text).map(({ items, avail, order, look, first, page }) => {
+const out = JSON.parse(text).map(({ items, avail, order, look, first, page, beside }) => {
   const rows = [];
   let packed = 0;
   for (let have = first; ; have += page) {
     const end = have >= items.length;
-    packed = stackRows(rows, items.slice(0, have), packed, avail, end, look, order);
+    packed = stackRows(rows, items.slice(0, have), packed, avail, end, look, order, beside);
     if (end) break;
   }
   return rows.map((row) => ({
@@ -44,7 +44,10 @@ process.stdout.write(JSON.stringify(out));
 
 def pack_all(cases: list[dict]) -> list[list[dict]]:
     filled = [
-        {"avail": 1400, "order": "newest", "look": "plain", "first": 10**6, "page": 10**6, **case}
+        {
+            "avail": 1400, "order": "newest", "look": "plain", "beside": False,
+            "first": 10**6, "page": 10**6, **case,
+        }
         for case in cases
     ]
     result = subprocess.run(
@@ -82,14 +85,15 @@ def library(seed: int, order: str) -> list[dict]:
     return items + undated if order == "newest" else undated + items
 
 
+@pytest.mark.parametrize("beside", [False, True])
 @pytest.mark.parametrize("order", ["newest", "oldest"])
-def test_pages_and_the_whole_library_come_to_the_same_rows(order):
+def test_pages_and_the_whole_library_come_to_the_same_rows(order, beside):
     cases = []
     for seed in range(8):
         items = library(seed, order)
         avail = [347, 700, 1187, 1892, 3412][seed % 5]
         look = "deck" if seed % 2 else "plain"
-        whole = {"items": items, "avail": avail, "order": order, "look": look}
+        whole = {"items": items, "avail": avail, "order": order, "look": look, "beside": beside}
         cases += [whole, {**whole, "first": 200, "page": 1000}, {**whole, "first": 7, "page": 13}]
     packed = pack_all(cases)
     for at in range(0, len(cases), 3):
@@ -126,6 +130,44 @@ def test_small_days_share_a_row_and_their_names_keep_apart():
     assert len(heads) == 5
     for one, other in zip(heads, heads[1:]):
         assert one["x"] + one["w"] < other["x"]
+
+
+def test_a_date_beside_its_day_has_a_column_of_its_own():
+    items = library(3, "newest")
+    for avail in (347, 1400, 2517):
+        for row in pack(items, avail=avail, look="deck", beside=True):
+            assert row["lead"] == 0
+            assert [head["leads"] for head in row["heads"]] == [at == 0 for at in range(len(row["heads"]))]
+            starts = {box["index"]: box["x"] for box in row["boxes"]}
+            assert all(head["x"] + head["w"] + 4 == starts[head["at"]] for head in row["heads"])
+            assert all((head["top"], head["height"]) == (row["top"], row["height"]) for head in row["heads"])
+            across = sorted((one["x"], one["w"]) for one in row["boxes"] + row["heads"])
+            assert across[0][0] == 0
+            assert all(x + w < after for (x, w), (after, _) in zip(across, across[1:]))
+
+
+def test_a_date_beside_its_day_names_the_year_where_a_month_starts():
+    say = lambda *how: call(DAY, "dateParts", *how)  # noqa: E731
+    assert say("2023-01-16", False) == {"date": "16", "weekday": "Mon", "month": "Jan", "year": ""}
+    assert say("2022-12-29", True) == {"date": "29", "weekday": "Thu", "month": "Dec", "year": "2022"}
+    assert say(None, True) == {"date": "", "weekday": "", "month": "No date", "year": ""}
+
+
+def test_dates_are_above_unless_another_place_was_chosen():
+    script = """
+      import { restoreDates, rememberDates } from "./ui/src/lib/day.js";
+      let kept;
+      globalThis.localStorage = { getItem: () => kept, setItem: (_, value) => (kept = value) };
+      const from = [null, "on", "off", "beside", "above", "sideways"].map((was) => ((kept = was), restoreDates()));
+      process.stdout.write(JSON.stringify([from, rememberDates("beside"), restoreDates()]));
+    """
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [
+        ["above", "above", "off", "beside", "above", "above"], "beside", "beside",
+    ]
 
 
 def test_a_heading_names_the_month_once():

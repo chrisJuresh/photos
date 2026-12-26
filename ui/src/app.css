@@ -649,6 +649,38 @@ code,
   transform: translateX(14px);
 }
 
+.popover .legend {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-200);
+  font-weight: 500;
+  line-height: var(--lh-tight);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
+}
+
+.popover .segments {
+  display: flex;
+  padding: 3px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--glass-ink) 8%, transparent);
+}
+
+.popover .segment {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 var(--s-1);
+  border: 0;
+  border-radius: 8px;
+  font-size: var(--fs-200);
+  background: none;
+}
+
+.popover .segment.on,
+.popover .segment.on:hover:not(:disabled) {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .popover .switch,
   .popover .switch::after {
@@ -967,86 +999,47 @@ button.day-name:hover:not(:disabled) {
   }
 }
 
-/* PROTOTYPE: a day's own column beside its photographs, in three manners. */
-.datetiles .day {
+/* A date beside its day, in a column of its own against the first photograph. */
+.day.beside {
   contain: strict;
 }
 
-.datetiles .day .day-name {
+.beside .day-name {
   position: absolute;
   inset: 0;
   display: grid;
   align-content: start;
-  justify-content: start;
+  justify-content: end;
+  justify-items: end;
   width: 100%;
   height: 100%;
-  padding: 0;
+  padding-right: 3px;
   font-size: var(--fs-200);
   line-height: 16px;
-  text-align: left;
   color: color-mix(in srgb, var(--text) 58%, transparent);
 }
 
-.datetiles .day-name .date {
+.beside .date,
+.beside .first .month {
   font-weight: 600;
   color: var(--text);
 }
 
-.datetiles .day-name.first .month {
-  font-weight: 600;
-  color: var(--text);
-}
-
-/* The month once to a row, and wherever it changes. */
-.datetiles .day-name:not(.first, .leads) .month {
-  display: none;
-}
-
-.datetiles .day-all {
-  position: absolute;
-  left: -2px;
-  bottom: 0;
-}
-
-/* The date large, the rest small under it. */
-.diary .day-name .date {
-  margin: 0 0 5px -1px;
-  font-size: 22px;
-  line-height: 22px;
-  letter-spacing: -0.03em;
-}
-
-/* All of a size, against the photographs they belong to. */
-.note .day .day-name {
-  justify-content: end;
-  justify-items: end;
-  padding-right: 3px;
-}
-
-.note .day-name .date {
+.beside .date {
   font-size: var(--fs-400);
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
 
-.note .day-all {
-  left: auto;
+/* The month once to a row, and wherever it changes. */
+.beside .day-name:not(.first, .leads) .month {
+  display: none;
+}
+
+.beside .day-all {
+  position: absolute;
   right: 0;
-}
-
-/* One line down the side of the day. */
-.spine .day .day-name {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 5px;
-  writing-mode: vertical-rl;
-  rotate: 180deg;
-  line-height: 19px;
-}
-
-.spine .day-name .month {
-  order: -1;
+  bottom: 0;
 }
 
 /* ------------------------------------------------------------------ stacks */

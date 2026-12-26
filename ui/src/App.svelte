@@ -11,7 +11,7 @@
   import { PHOTOS_ROOT, SCREENS, decisionOf, folderOf, isUnder } from "./lib/screens.js";
   import Counts from "./lib/Counts.svelte";
   import ContextMenu from "./lib/ContextMenu.svelte";
-  import { dayLabel, rememberByDay, restoreByDay } from "./lib/day.js";
+  import { dayLabel, rememberDates, restoreDates } from "./lib/day.js";
   import Header from "./lib/Header.svelte";
   import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
@@ -90,10 +90,10 @@
   let filters = $state({});
   let sort = $state("newest");
   const dated = $derived(sort === "newest" || sort === "oldest");
-  let byDay = $state(restoreByDay());
+  let dates = $state(restoreDates()); // "above" their days, "beside" them, or "off"
   // Whether the frames verified to be the same photograph are drawn as one tile.
   // Restored from localStorage rather than defaulted, so the grid opens the way it
-  // was left. This and `byDay` are all of the header's state that is remembered, and the
+  // was left. This and `dates` are all of the header's state that is remembered, and the
   // reason they are is that each is a preference about the grid rather than a search in it.
   let stacking = $state(restore());
   // The open tile — its frames, the rect they came out of, and where it sits in
@@ -900,7 +900,7 @@
       ...(day
         ? []
         : [{ label: isSelected(item) ? "Deselect" : "Select", run: () => pickTile(item, at) }]),
-      ...(!day && dated && byDay
+      ...(!day && dated && dates !== "off"
         ? [{ label: "Select whole day", run: () => pickDay(at, true) }]
         : []),
     ];
@@ -1036,7 +1036,7 @@
     {facets}
     {filters}
     {sort}
-    byDay={dated ? byDay : null}
+    dates={dated ? dates : null}
     {stacking}
     total={shown.total}
     tiles={shown.tiles}
@@ -1049,7 +1049,7 @@
     {selectedTally}
     onfilter={setFilter}
     onsort={(next) => (sort = next)}
-    onbyday={(next) => (byDay = rememberByDay(next))}
+    ondates={(next) => (dates = rememberDates(next))}
     onstack={(next) => (stacking = remember(next))}
     onclear={() => (filters = {})}
     onselecting={(next) => {
@@ -1239,7 +1239,7 @@
           look={mode === "grid" ? look : "plain"}
           active={!day}
           dated={mode === "grid" && dated ? sort : null}
-          {byDay}
+          {dates}
           onDay={pressDay}
           onMenu={mode === "grid" ? openMenu : null}
           onActivate={activate}

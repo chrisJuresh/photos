@@ -140,6 +140,7 @@ export function createSheet(canvas, sentinel, options) {
   let packed = 0; // items consumed into rows
   let look = options.look ?? "plain";
   let order = options.order ?? null; // "newest" or "oldest" where rows are laid out by day
+  let beside = options.beside ?? false; // the dates beside their days, not above
   let nextTop = 0; // y of the next row to commit
   let cursor = null; // the envelope's `next`, passed straight back
   let total = null; // rows the whole query has, or null while unknown
@@ -172,7 +173,7 @@ export function createSheet(canvas, sentinel, options) {
     // is what delivers one.
     if (width <= 0) return;
     const had = rows.length;
-    packed = stackRows(rows, items, packed, width, atEnd, look, order);
+    packed = stackRows(rows, items, packed, width, atEnd, look, order, beside);
     if (rows.length > had) {
       const last = rows[rows.length - 1];
       nextTop = last.top + last.height + GAP;
@@ -1100,9 +1101,10 @@ export function createSheet(canvas, sentinel, options) {
   return {
     // Start over on a new predicate. The generation bump is what makes an
     // in-flight page from the previous one land nowhere.
-    reset(sorted = null) {
+    reset(sorted = null, aside = false) {
       generation++;
       order = sorted;
+      beside = aside;
       inflight = false;
       for (const [index, el] of Array.from(mounted)) release(index, el);
       items.length = 0;
@@ -1145,10 +1147,11 @@ export function createSheet(canvas, sentinel, options) {
     },
     /** Draw the stacks another way or not at all, and lay the rows out by day or not. The
      * reader stays where they are. */
-    setLook(next, sorted = order) {
-      if (next === look && sorted === order) return;
+    setLook(next, sorted = order, aside = beside) {
+      if (next === look && sorted === order && aside === beside) return;
       look = next;
       order = sorted;
+      beside = aside;
       width = canvas.clientWidth;
       repack();
       goOn(); // another look shows other cards

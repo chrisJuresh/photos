@@ -11,21 +11,24 @@ export function createBearings() {
   let width = 0;
   let look = "plain";
   let order = null;
+  let beside = false;
 
   return {
     /** Catch up with the sheet. Rows never change once packed, so a page only adds some;
      * another first item is another view. */
-    update(next, avail, drawn, atEnd, sorted = null) {
-      if (next[0] !== items[0] || next.length < packed || avail !== width || drawn !== look || sorted !== order) {
+    update(next, avail, drawn, atEnd, sorted = null, aside = false) {
+      const same = avail === width && drawn === look && sorted === order && aside === beside;
+      if (!same || next[0] !== items[0] || next.length < packed) {
         rows = [];
         packed = 0;
         width = avail;
         look = drawn;
         order = sorted;
+        beside = aside;
       }
       items = next;
       if (width <= 0) return;
-      packed = stackRows(rows, items, packed, width, atEnd, look, order);
+      packed = stackRows(rows, items, packed, width, atEnd, look, order, beside);
     },
     /** The day of the row at `y`: null if undated, undefined before there is a row. */
     dayAt(y) {

@@ -30,9 +30,9 @@ export function monthName(day) {
   return { name: BRIEF.format(dateOf(day)), year: day.slice(0, 4) };
 }
 
-/** What is on a day's tile. `year` only on the first of a month.
+/** The words of a date that stands beside its day. `year` only on the first of a month.
  * @param {string | null} day */
-export function dateTile(day, month) {
+export function dateParts(day, month) {
   if (!day) return { month: "No date", year: "", date: "", weekday: "" };
   const at = dateOf(day);
   return {
@@ -62,16 +62,24 @@ export function heading(day, month, width) {
   return [[date, month ? year : weekday]];
 }
 
-// Whether the grid is laid out by day when it is sorted by date. Remembered between visits,
-// as the stacking is; on until it is turned off.
+// Where the dates go when the grid is sorted by date. Remembered between visits, as the
+// stacking is.
+export const DATES = [
+  { value: "above", label: "Above" },
+  { value: "beside", label: "Beside" },
+  { value: "off", label: "Off" },
+];
+
 const KEY = "photos.days";
 
-export function restoreByDay() {
-  return localStorage.getItem(KEY) !== "off";
+/** "above" unless another was chosen. It was once a switch, whose "off" still counts. */
+export function restoreDates() {
+  const kept = localStorage.getItem(KEY);
+  return DATES.some(({ value }) => value === kept) ? kept : "above";
 }
 
-/** @param {boolean} on */
-export function rememberByDay(on) {
-  localStorage.setItem(KEY, on ? "on" : "off");
-  return on;
+/** @param {string} where */
+export function rememberDates(where) {
+  localStorage.setItem(KEY, where);
+  return where;
 }
