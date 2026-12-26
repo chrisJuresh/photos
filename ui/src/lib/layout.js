@@ -80,6 +80,39 @@ export function packRows(source, from, avail, atEnd, emit, look) {
 // arrived is held back until they have.
 
 export const DAY_GAP = 28; // between two days on one row
+
+// PROTOTYPE: `?dates=tiles` opens each day with a tile of its own instead of a heading.
+export const dates = { tiles: false };
+const DATE_ASPECT = 3 / 4;
+const dateWide = (height) => Math.round(DATE_ASPECT * height);
+
+// `packRows` with a date tile before each day's first photograph, on the same row as it.
+function packTiled(source, from, avail, atEnd, emit, look, order) {
+  const known = atEnd ? source.length : source.length - STRAY;
+  let start = from;
+  while (start < known) {
+    let end = start;
+    let sum = 0;
+    let spare = avail + GAP;
+    let height = Infinity;
+    while (end < known) {
+      const wide = aspect(source[end]);
+      sum += wide;
+      spare += wide * strip(look, source[end]) - GAP;
+      if (end === 0 || dayOf(source, end, order) !== dayOf(source, end - 1, order)) {
+        sum += DATE_ASPECT;
+        spare -= GAP;
+      }
+      end++;
+      height = spare / sum;
+      if (height <= TARGET_H) break;
+    }
+    if (height > TARGET_H && !atEnd) break;
+    emit(start, end, Math.round(height > MAX_H ? TARGET_H : height), height > MAX_H);
+    start = end;
+  }
+  return start;
+}
 const HEAD = 34; // the line a day's name is on, above its photographs
 const APART = 24; // between a row and the headings of the next
 
@@ -225,11 +258,11 @@ export function stackRows(rows, items, packed, avail, atEnd, look, order = null)
       if (day === before) continue;
       days.push({ at, day, month: before === undefined || day?.slice(0, 7) !== before?.slice(0, 7) });
     }
-    const lead = days.length ? HEAD + (from > 0 ? APART : 0) : 0;
+    const lead = days.length && !dates.tiles ? HEAD + (from > 0 ? APART : 0) : 0;
     rows.push({ top: end + lead, height, from, to, lead, loose, days });
     end += lead + height + GAP;
   };
-  return (order ? packDays : packRows)(items, packed, avail, atEnd, push, look, order);
+  return (order ? (dates.tiles ? packTiled : packDays) : packRows)(items, packed, avail, atEnd, push, look, order);
 }
 
 // The other half of `packRows`. That one solves the row equation for the height
@@ -249,7 +282,9 @@ export function rowBoxes(row, items, avail, look) {
   const boxes = [];
   let x = 0;
   for (let i = row.from; i < row.to; i++) {
-    if (i > row.from && row.days?.some((day) => day.at === i)) x += DAY_GAP - GAP;
+    if (dates.tiles) {
+      if (row.days?.some((day) => day.at === i)) x += dateWide(row.height) + GAP;
+    } else if (i > row.from && row.days?.some((day) => day.at === i)) x += DAY_GAP - GAP;
     // The last tile takes the remainder, so a row is exactly `avail` wide and
     // rounding never accumulates into a ragged right edge. Where that is far more than
     // rounding, the photographs ran out, and stretching one over it would crop it.
@@ -267,6 +302,12 @@ export function rowBoxes(row, items, avail, look) {
 export function headings(row, items, avail, look) {
   if (!row.days.length) return [];
   const boxes = rowBoxes(row, items, avail, look);
+  if (dates.tiles) {
+    const w = dateWide(row.height);
+    return row.days.map((one) => ({
+      ...one, x: boxes[one.at - row.from].x - w - GAP, w, top: row.top, height: row.height,
+    }));
+  }
   return row.days.map((one, i) => {
     const first = boxes[one.at - row.from];
     const next = row.days[i + 1];

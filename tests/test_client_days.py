@@ -137,10 +137,10 @@ def test_a_heading_names_the_month_once():
 
 def test_a_heading_says_less_where_the_next_day_is_close():
     say = lambda *how: call(DAY, "heading", *how)  # noqa: E731
-    assert say("2022-12-29", True, 200) == [["Dec", "2022"], ["29", "Thu"]]
+    assert say("2022-12-29", True, 180) == [["Dec", "2022"], ["29", "Thu"]]
     assert say("2022-12-29", True, 150) == [["Dec 29", "2022"]]
-    assert say("2022-12-29", True, 120) == [["Dec 29", ""]]
-    assert say("2023-01-16", False, 120) == [["Jan 16", ""]]
+    assert say("2022-12-29", True, 100) == [["Dec 29", ""]]
+    assert say("2023-01-16", False, 100) == [["Jan 16", ""]]
 
 
 def test_a_day_alone_on_the_sheet_is_not_stretched_over_it():
@@ -201,3 +201,21 @@ def test_a_place_in_the_menu_is_the_nearest_month_there_is():
     assert at(9) == "2024-12-08"
     assert at(40) == "2024-12-08"
     assert at(-3) == "2024-12-08"  # the year's name is the first of it on the sheet
+
+
+def test_years_down_the_edge_are_where_they_are_on_the_sheet_and_keep_apart():
+    rungs = call(SCALE, "ladder", MONTHS, 2000, 1000)
+    assert [(rung["year"], rung["y"]) for rung in rungs] == [("2026", 0), ("2024", 550)]
+    close = [{"day": f"{year}-05-01", "top": 1990 + at} for at, year in enumerate([2014, 2013, 2011])]
+    rungs = call(SCALE, "ladder", close, 2000, 1000)
+    assert [rung["y"] for rung in rungs] == [960, 980, 1000]
+    assert all(0 <= rung["y"] <= 30 for rung in call(SCALE, "ladder", close, 2000, 30))
+
+
+def test_a_place_on_the_edge_is_part_of_the_way_between_two_years():
+    rungs = call(SCALE, "ladder", MONTHS, 2000, 1000)
+    at = lambda y: call(SCALE, "placeAt", rungs, 2000, 1000, y)  # noqa: E731
+    assert at(0) == 0
+    assert at(275) == 550
+    assert at(550) == 1100
+    assert at(1000) == 2000

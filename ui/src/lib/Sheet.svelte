@@ -1,4 +1,5 @@
 <script>
+  import { dates } from "./layout.js";
   // A thin wrapper around sheet.js. Svelte owns this element's existence and
   // nothing inside it: every tile is created, recycled and positioned by the
   // imperative core, which is the code step 6 measured. `key` changing is the
@@ -6,7 +7,7 @@
   import { onMount, untrack } from "svelte";
   import { createBearings } from "./bearings.js";
   import DatePane from "./DatePane.svelte";
-  import { dayLabel, heading } from "./day.js";
+  import { dayLabel, dateTile, heading } from "./day.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
@@ -262,16 +263,36 @@
     return el;
   }
 
+  // The day's first photograph out of focus, darkened as far as white lettering needs.
+  function fillDate(el, name, day, month, first) {
+    const says = dateTile(day, month);
+    const word = (kind, text) => {
+      const span = document.createElement(kind === "month" ? "strong" : "span");
+      span.className = kind;
+      span.textContent = text;
+      return span;
+    };
+    name.replaceChildren(
+      word("month", says.month), word("year", says.year),
+      word("date", says.date), word("weekday", says.weekday),
+    );
+    const [r, g, b] = (first?.th && averageColour(first.th)) || [0.1, 0.1, 0.12];
+    const light = 0.3 * r + 0.59 * g + 0.11 * b;
+    el.style.setProperty("--shade", String(Math.max(0.08, 1 - 0.36 / Math.max(light, 0.01)).toFixed(2)));
+    if (first?.th && first.url === undefined) first.url = thumbHashToDataURL(first.th);
+    el.style.setProperty("--blur", first?.url ? `url(${first.url})` : "none");
+  }
+
   function fillHead(el, { day, month, w }, held) {
     const [name, all] = el.children;
-    name.replaceChildren(
+    if (dates.tiles) fillDate(el, name, day, month, held[0]);
+    else name.replaceChildren(
       ...heading(day, month, w).flatMap(([word, after], at) => {
         const strong = document.createElement("strong");
         strong.textContent = word;
         return [at ? " · " : "", strong, after && " " + after];
       }),
     );
-    name.classList.toggle("first", month && day !== null);
     const full = day ? dayLabel(day) : "No date";
     name.title = selecting || !day ? "" : `See only ${full}`;
     const taken = selecting ? held.filter((item) => lookup.has(nameOf(item))).length : 0;
