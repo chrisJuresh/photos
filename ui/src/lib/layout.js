@@ -81,10 +81,16 @@ export function packRows(source, from, avail, atEnd, emit, look) {
 
 export const DAY_GAP = 28; // between two days on one row
 
-// PROTOTYPE: `?dates=tiles` opens each day with a tile of its own instead of a heading.
-export const dates = { tiles: false };
-const DATE_ASPECT = 3 / 4;
-const dateWide = (height) => Math.round(DATE_ASPECT * height);
+// PROTOTYPE: `?dates=<one of these>` opens each day with a tile of its own instead of a
+// heading: `[by, plus]` is `by` times the row's height and `plus` px wide. `before` is extra
+// room between it and the day before.
+export const STYLES = {
+  diary: { by: 0, plus: 38, before: 14 },
+  note: { by: 0, plus: 28, before: 14 },
+  spine: { by: 0, plus: 19, before: 14 },
+};
+export const dates = { tiles: null };
+const dateWide = (height) => Math.round(dates.tiles.by * height) + dates.tiles.plus;
 
 // `packRows` with a date tile before each day's first photograph, on the same row as it.
 function packTiled(source, from, avail, atEnd, emit, look, order) {
@@ -100,8 +106,8 @@ function packTiled(source, from, avail, atEnd, emit, look, order) {
       sum += wide;
       spare += wide * strip(look, source[end]) - GAP;
       if (end === 0 || dayOf(source, end, order) !== dayOf(source, end - 1, order)) {
-        sum += DATE_ASPECT;
-        spare -= GAP;
+        sum += dates.tiles.by;
+        spare -= GAP + dates.tiles.plus + (end > start ? dates.tiles.before : 0);
       }
       end++;
       height = spare / sum;
@@ -283,7 +289,9 @@ export function rowBoxes(row, items, avail, look) {
   let x = 0;
   for (let i = row.from; i < row.to; i++) {
     if (dates.tiles) {
-      if (row.days?.some((day) => day.at === i)) x += dateWide(row.height) + GAP;
+      if (row.days?.some((day) => day.at === i)) {
+        x += dateWide(row.height) + GAP + (i > row.from ? dates.tiles.before : 0);
+      }
     } else if (i > row.from && row.days?.some((day) => day.at === i)) x += DAY_GAP - GAP;
     // The last tile takes the remainder, so a row is exactly `avail` wide and
     // rounding never accumulates into a ragged right edge. Where that is far more than
@@ -304,8 +312,8 @@ export function headings(row, items, avail, look) {
   const boxes = rowBoxes(row, items, avail, look);
   if (dates.tiles) {
     const w = dateWide(row.height);
-    return row.days.map((one) => ({
-      ...one, x: boxes[one.at - row.from].x - w - GAP, w, top: row.top, height: row.height,
+    return row.days.map((one, i) => ({
+      ...one, leads: i === 0, x: boxes[one.at - row.from].x - w - GAP, w, top: row.top, height: row.height,
     }));
   }
   return row.days.map((one, i) => {

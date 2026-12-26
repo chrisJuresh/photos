@@ -967,82 +967,86 @@ button.day-name:hover:not(:disabled) {
   }
 }
 
-/* PROTOTYPE: a day's own tile, the size of a photograph. */
+/* PROTOTYPE: a day's own column beside its photographs, in three manners. */
 .datetiles .day {
-  overflow: hidden;
-  border-radius: 3px;
-  background: var(--tile-empty);
-  container-type: size;
   contain: strict;
-}
-
-/* Averaged down this far a photograph's colours go grey, so they are given some back. */
-.datetiles .day::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--blur, none) center / cover;
-  filter: saturate(1.6);
 }
 
 .datetiles .day .day-name {
   position: absolute;
   inset: 0;
+  display: grid;
+  align-content: start;
+  justify-content: start;
   width: 100%;
   height: 100%;
-  border-radius: 0;
-  background: rgba(8, 8, 12, var(--shade, 0.3));
-  color: rgba(255, 255, 255, 0.72);
-  transition: background 160ms var(--ease);
-}
-
-.datetiles .day button.day-name:hover:not(:disabled) {
-  background: rgba(8, 8, 12, calc(var(--shade, 0.3) * 0.6));
-  color: rgba(255, 255, 255, 0.72);
-}
-
-.datetiles .day-name > * {
-  position: absolute;
-  line-height: 1;
-}
-
-.datetiles .day-name .month {
-  position: static;
-  color: #fff;
-}
-
-.datetiles .day-name .year {
-  position: static;
-  margin-left: 5px;
-}
-
-.datetiles .day-name {
-  align-items: flex-start;
-  justify-content: flex-start;
-  padding: 7cqh 8cqw;
+  padding: 0;
+  font-size: var(--fs-200);
+  line-height: 16px;
+  text-align: left;
+  color: color-mix(in srgb, var(--text) 58%, transparent);
 }
 
 .datetiles .day-name .date {
-  left: 6cqw;
-  bottom: 5cqh;
-  font: 300 46cqh / 0.8 "Segoe UI Variable Display", "Segoe UI Light", "Segoe UI", system-ui, sans-serif;
-  letter-spacing: -0.045em;
-  color: #fff;
+  font-weight: 600;
+  color: var(--text);
 }
 
-.datetiles .day-name .weekday {
-  right: 8cqw;
-  bottom: 7cqh;
+.datetiles .day-name.first .month {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* The month once to a row, and wherever it changes. */
+.datetiles .day-name:not(.first, .leads) .month {
+  display: none;
 }
 
 .datetiles .day-all {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  left: -2px;
+  bottom: 0;
 }
 
-.datetiles .day-all::before {
-  border-color: #fff;
+/* The date large, the rest small under it. */
+.diary .day-name .date {
+  margin: 0 0 5px -1px;
+  font-size: 22px;
+  line-height: 22px;
+  letter-spacing: -0.03em;
+}
+
+/* All of a size, against the photographs they belong to. */
+.note .day .day-name {
+  justify-content: end;
+  justify-items: end;
+  padding-right: 3px;
+}
+
+.note .day-name .date {
+  font-size: var(--fs-400);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.note .day-all {
+  left: auto;
+  right: 0;
+}
+
+/* One line down the side of the day. */
+.spine .day .day-name {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  writing-mode: vertical-rl;
+  rotate: 180deg;
+  line-height: 19px;
+}
+
+.spine .day-name .month {
+  order: -1;
 }
 
 /* ------------------------------------------------------------------ stacks */

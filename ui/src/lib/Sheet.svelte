@@ -263,29 +263,23 @@
     return el;
   }
 
-  // The day's first photograph out of focus, darkened as far as white lettering needs.
-  function fillDate(el, name, day, month, first) {
+  function fillDate(name, day, month, leads) {
     const says = dateTile(day, month);
-    const word = (kind, text) => {
-      const span = document.createElement(kind === "month" ? "strong" : "span");
-      span.className = kind;
-      span.textContent = text;
-      return span;
-    };
     name.replaceChildren(
-      word("month", says.month), word("year", says.year),
-      word("date", says.date), word("weekday", says.weekday),
+      ...["date", "weekday", "month", "year"].map((kind) => {
+        const span = document.createElement("span");
+        span.className = kind;
+        span.textContent = says[kind];
+        return span;
+      }),
     );
-    const [r, g, b] = (first?.th && averageColour(first.th)) || [0.1, 0.1, 0.12];
-    const light = 0.3 * r + 0.59 * g + 0.11 * b;
-    el.style.setProperty("--shade", String(Math.max(0.08, 1 - 0.36 / Math.max(light, 0.01)).toFixed(2)));
-    if (first?.th && first.url === undefined) first.url = thumbHashToDataURL(first.th);
-    el.style.setProperty("--blur", first?.url ? `url(${first.url})` : "none");
+    name.classList.toggle("first", month);
+    name.classList.toggle("leads", leads);
   }
 
-  function fillHead(el, { day, month, w }, held) {
+  function fillHead(el, { day, month, w, leads }, held) {
     const [name, all] = el.children;
-    if (dates.tiles) fillDate(el, name, day, month, held[0]);
+    if (dates.tiles) fillDate(name, day, month, leads);
     else name.replaceChildren(
       ...heading(day, month, w).flatMap(([word, after], at) => {
         const strong = document.createElement("strong");

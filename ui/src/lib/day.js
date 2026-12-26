@@ -36,7 +36,7 @@ export function dateTile(day, month) {
   if (!day) return { month: "No date", year: "", date: "", weekday: "" };
   const at = dateOf(day);
   return {
-    month: (month ? MONTH : BRIEF).format(at),
+    month: BRIEF.format(at),
     year: month ? day.slice(0, 4) : "",
     date: String(at.getDate()),
     weekday: WEEKDAY.format(at),
