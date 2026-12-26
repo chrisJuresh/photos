@@ -5,7 +5,7 @@
   // It knows no filter names: titles, labels, counts and sorts come from /api/facets.
   import { onMount } from "svelte";
   import { count } from "./api.js";
-  import { dayLabel } from "./day.js";
+  import { DATES, dayLabel } from "./day.js";
   import FilterPanel from "./FilterPanel.svelte";
   import { refract } from "./glass.js";
   import { rise } from "./menu.js";
@@ -19,8 +19,8 @@
     // proposes the next one and never mutates the one it was given.
     filters = {},
     sort = "newest",
-    // Whether the days get headings, and null where the order is not by date.
-    byDay = null,
+    // Where the days' dates go, one of `DATES`; null where the order is not by date.
+    dates = null,
     stacking = { on: false, look: "deck", level: null },
     // The rows the answer holds and, while stacking is on, the photographs behind them;
     // `tiles` is null when a row is already a photograph.
@@ -35,7 +35,7 @@
     selectedTally = { stacks: 0, photos: 0 },
     onfilter = () => {},
     onsort = () => {},
-    onbyday = () => {},
+    ondates = () => {},
     onstack = () => {},
     onclear = () => {},
     onday = () => {},
@@ -297,12 +297,23 @@
             </button>
           {/each}
         </div>
-        {#if byDay !== null}
+        {#if dates !== null}
           <div class="under" data-col>
-            <button class="item" role="switch" aria-checked={byDay} data-item onclick={() => onbyday(!byDay)}>
-              <span class="name">Day headings</span>
-              <span class="switch" class:on={byDay} aria-hidden="true"></span>
-            </button>
+            <h2 class="legend">Dates</h2>
+            <div class="segments" role="radiogroup" aria-label="Dates" data-row>
+              {#each DATES as entry (entry.value)}
+                <button
+                  class="segment"
+                  class:on={entry.value === dates}
+                  role="radio"
+                  aria-checked={entry.value === dates}
+                  data-item
+                  onclick={() => ondates(entry.value)}
+                >
+                  {entry.label}
+                </button>
+              {/each}
+            </div>
           </div>
         {/if}
       </Popover>
@@ -632,8 +643,13 @@
   }
 
   .under {
-    padding: var(--s-1) var(--s-2) var(--s-2);
+    padding: var(--s-3);
     border-top: 1px solid var(--glass-line);
+  }
+
+  /* In line with the words of the menu above. */
+  .under .legend {
+    padding-left: 6px;
   }
 
   /* ---------------------------------------------------------------- buttons */

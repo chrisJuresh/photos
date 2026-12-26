@@ -6,7 +6,7 @@
   import { onMount, untrack } from "svelte";
   import { createBearings } from "./bearings.js";
   import DatePane from "./DatePane.svelte";
-  import { dayLabel, heading } from "./day.js";
+  import { dayLabel, dateParts, heading } from "./day.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
@@ -24,8 +24,9 @@
     // "newest" or "oldest" where the order is by capture time, so that a place in it is a
     // date. Null otherwise.
     dated = null,
-    // Whether the days then get headings, and the sheet a scale of years.
-    byDay = true,
+    // Where their dates then go: "above" the days, "beside" them, or "off", which is also
+    // without the years down the edge.
+    dates = "above",
     // The saved rule set's `dir_under` excludes, lowercased. The folder chip is
     // drawn from them and not from its own state, so a folder excluded from
     // screen 6's table reddens the tiles in it too.
@@ -127,7 +128,8 @@
     }
   }
 
-  const order = $derived(byDay ? dated : null);
+  const order = $derived(dates === "off" ? null : dated);
+  const beside = $derived(dates === "beside");
 
   // ------------------------------------------------- finding the way around
 
@@ -137,7 +139,7 @@
 
   function takeBearings() {
     if (behind && canvas.clientWidth > 0) {
-      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order);
+      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order, beside);
       behind = false;
     }
     return bearings;
@@ -262,16 +264,31 @@
     return el;
   }
 
-  function fillHead(el, { day, month, w }, held) {
-    const [name, all] = el.children;
+  function fillBeside(name, day, month, leads) {
+    const says = dateParts(day, month);
     name.replaceChildren(
+      ...["date", "weekday", "month", "year"].map((kind) => {
+        const span = document.createElement("span");
+        span.className = kind;
+        span.textContent = says[kind];
+        return span;
+      }),
+    );
+    name.classList.toggle("first", month);
+    name.classList.toggle("leads", leads);
+  }
+
+  function fillHead(el, { day, month, w, beside, leads }, held) {
+    el.classList.toggle("beside", beside === true);
+    const [name, all] = el.children;
+    if (beside) fillBeside(name, day, month, leads);
+    else name.replaceChildren(
       ...heading(day, month, w).flatMap(([word, after], at) => {
         const strong = document.createElement("strong");
         strong.textContent = word;
         return [at ? " · " : "", strong, after && " " + after];
       }),
     );
-    name.classList.toggle("first", month && day !== null);
     const full = day ? dayLabel(day) : "No date";
     name.title = selecting || !day ? "" : `See only ${full}`;
     const taken = selecting ? held.filter((item) => lookup.has(nameOf(item))).length : 0;
@@ -292,6 +309,7 @@
       fill: triage ? fill : fillTick,
       look: untrack(() => look),
       order: untrack(() => order),
+      beside: untrack(() => beside),
       makeHead,
       fillHead,
       head: ({ day, at }, event) => {
@@ -361,6 +379,7 @@
     const awake = active;
     const drawn = look;
     const sorted = order;
+    const aside = beside;
     if (!instance) return;
     instance.setActive(awake);
     if (!awake) return;
@@ -369,9 +388,9 @@
       started = next;
       months = [];
       instance.setLook(drawn);
-      instance.reset(sorted);
+      instance.reset(sorted, aside);
     } else {
-      instance.setLook(drawn, sorted);
+      instance.setLook(drawn, sorted, aside);
     }
     if (size !== null) instance.setTotal(size);
   });

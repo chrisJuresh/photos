@@ -45,7 +45,7 @@
 
   {#if stacking.on}
     <section>
-      <h2>Look</h2>
+      <h2 class="legend">Look</h2>
       <div class="looks" role="radiogroup" aria-label="Look" data-row>
         {#each LOOKS as look (look.value)}
           <button
@@ -65,7 +65,7 @@
 
     {#if levels.length}
       <section>
-        <h2>Stack together</h2>
+        <h2 class="legend">Stack together</h2>
         <div class="segments" role="radiogroup" aria-label="Stack together" data-row>
           {#each levels as entry (entry.value)}
             <button
@@ -133,14 +133,6 @@
   section:last-child,
   .quiet:last-child {
     padding-bottom: 10px;
-  }
-
-  h2 {
-    margin: 0 0 var(--s-2);
-    font-size: var(--fs-200);
-    font-weight: 500;
-    line-height: var(--lh-tight);
-    color: color-mix(in srgb, var(--glass-text) 84%, transparent);
   }
 
   .looks {
@@ -222,30 +214,6 @@
 
   .framed i {
     border: 2px solid #fff;
-  }
-
-  .segments {
-    display: flex;
-    padding: 3px;
-    border-radius: 11px;
-    background: color-mix(in srgb, var(--glass-ink) 8%, transparent);
-  }
-
-  .segment {
-    flex: 1;
-    min-width: 0;
-    min-height: 28px;
-    padding: 0 var(--s-1);
-    border: 0;
-    border-radius: 8px;
-    font-size: var(--fs-200);
-    background: none;
-  }
-
-  .segment.on,
-  .segment.on:hover:not(:disabled) {
-    color: var(--accent-ink);
-    background: var(--accent);
   }
 
   .warn {

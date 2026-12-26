@@ -24,12 +24,12 @@ PACK = """
 import { stackRows, rowBoxes, headings } from "./ui/src/lib/layout.js";
 let text = "";
 for await (const chunk of process.stdin) text += chunk;
-const out = JSON.parse(text).map(({ items, avail, order, look, first, page }) => {
+const out = JSON.parse(text).map(({ items, avail, order, look, first, page, beside }) => {
   const rows = [];
   let packed = 0;
   for (let have = first; ; have += page) {
     const end = have >= items.length;
-    packed = stackRows(rows, items.slice(0, have), packed, avail, end, look, order);
+    packed = stackRows(rows, items.slice(0, have), packed, avail, end, look, order, beside);
     if (end) break;
   }
   return rows.map((row) => ({
@@ -44,7 +44,10 @@ process.stdout.write(JSON.stringify(out));
 
 def pack_all(cases: list[dict]) -> list[list[dict]]:
     filled = [
-        {"avail": 1400, "order": "newest", "look": "plain", "first": 10**6, "page": 10**6, **case}
+        {
+            "avail": 1400, "order": "newest", "look": "plain", "beside": False,
+            "first": 10**6, "page": 10**6, **case,
+        }
         for case in cases
     ]
     result = subprocess.run(
@@ -82,14 +85,15 @@ def library(seed: int, order: str) -> list[dict]:
     return items + undated if order == "newest" else undated + items
 
 
+@pytest.mark.parametrize("beside", [False, True])
 @pytest.mark.parametrize("order", ["newest", "oldest"])
-def test_pages_and_the_whole_library_come_to_the_same_rows(order):
+def test_pages_and_the_whole_library_come_to_the_same_rows(order, beside):
     cases = []
     for seed in range(8):
         items = library(seed, order)
         avail = [347, 700, 1187, 1892, 3412][seed % 5]
         look = "deck" if seed % 2 else "plain"
-        whole = {"items": items, "avail": avail, "order": order, "look": look}
+        whole = {"items": items, "avail": avail, "order": order, "look": look, "beside": beside}
         cases += [whole, {**whole, "first": 200, "page": 1000}, {**whole, "first": 7, "page": 13}]
     packed = pack_all(cases)
     for at in range(0, len(cases), 3):
@@ -128,6 +132,44 @@ def test_small_days_share_a_row_and_their_names_keep_apart():
         assert one["x"] + one["w"] < other["x"]
 
 
+def test_a_date_beside_its_day_has_a_column_of_its_own():
+    items = library(3, "newest")
+    for avail in (347, 1400, 2517):
+        for row in pack(items, avail=avail, look="deck", beside=True):
+            assert row["lead"] == 0
+            assert [head["leads"] for head in row["heads"]] == [at == 0 for at in range(len(row["heads"]))]
+            starts = {box["index"]: box["x"] for box in row["boxes"]}
+            assert all(head["x"] + head["w"] + 4 == starts[head["at"]] for head in row["heads"])
+            assert all((head["top"], head["height"]) == (row["top"], row["height"]) for head in row["heads"])
+            across = sorted((one["x"], one["w"]) for one in row["boxes"] + row["heads"])
+            assert across[0][0] == 0
+            assert all(x + w < after for (x, w), (after, _) in zip(across, across[1:]))
+
+
+def test_a_date_beside_its_day_names_the_year_where_a_month_starts():
+    say = lambda *how: call(DAY, "dateParts", *how)  # noqa: E731
+    assert say("2023-01-16", False) == {"date": "16", "weekday": "Mon", "month": "Jan", "year": ""}
+    assert say("2022-12-29", True) == {"date": "29", "weekday": "Thu", "month": "Dec", "year": "2022"}
+    assert say(None, True) == {"date": "", "weekday": "", "month": "No date", "year": ""}
+
+
+def test_dates_are_above_unless_another_place_was_chosen():
+    script = """
+      import { restoreDates, rememberDates } from "./ui/src/lib/day.js";
+      let kept;
+      globalThis.localStorage = { getItem: () => kept, setItem: (_, value) => (kept = value) };
+      const from = [null, "on", "off", "beside", "above", "sideways"].map((was) => ((kept = was), restoreDates()));
+      process.stdout.write(JSON.stringify([from, rememberDates("beside"), restoreDates()]));
+    """
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [
+        ["above", "above", "off", "beside", "above", "above"], "beside", "beside",
+    ]
+
+
 def test_a_heading_names_the_month_once():
     say = lambda *how: call(DAY, "heading", *how)  # noqa: E731
     assert say("2023-01-16", False, 1400) == [["Jan 16", "Mon"]]
@@ -137,10 +179,10 @@ def test_a_heading_names_the_month_once():
 
 def test_a_heading_says_less_where_the_next_day_is_close():
     say = lambda *how: call(DAY, "heading", *how)  # noqa: E731
-    assert say("2022-12-29", True, 200) == [["Dec", "2022"], ["29", "Thu"]]
+    assert say("2022-12-29", True, 180) == [["Dec", "2022"], ["29", "Thu"]]
     assert say("2022-12-29", True, 150) == [["Dec 29", "2022"]]
-    assert say("2022-12-29", True, 120) == [["Dec 29", ""]]
-    assert say("2023-01-16", False, 120) == [["Jan 16", ""]]
+    assert say("2022-12-29", True, 100) == [["Dec 29", ""]]
+    assert say("2023-01-16", False, 100) == [["Jan 16", ""]]
 
 
 def test_a_day_alone_on_the_sheet_is_not_stretched_over_it():
@@ -201,3 +243,21 @@ def test_a_place_in_the_menu_is_the_nearest_month_there_is():
     assert at(9) == "2024-12-08"
     assert at(40) == "2024-12-08"
     assert at(-3) == "2024-12-08"  # the year's name is the first of it on the sheet
+
+
+def test_years_down_the_edge_are_where_they_are_on_the_sheet_and_keep_apart():
+    rungs = call(SCALE, "ladder", MONTHS, 2000, 1000)
+    assert [(rung["year"], rung["y"]) for rung in rungs] == [("2026", 0), ("2024", 550)]
+    close = [{"day": f"{year}-05-01", "top": 1990 + at} for at, year in enumerate([2014, 2013, 2011])]
+    rungs = call(SCALE, "ladder", close, 2000, 1000)
+    assert [rung["y"] for rung in rungs] == [960, 980, 1000]
+    assert all(0 <= rung["y"] <= 30 for rung in call(SCALE, "ladder", close, 2000, 30))
+
+
+def test_a_place_on_the_edge_is_part_of_the_way_between_two_years():
+    rungs = call(SCALE, "ladder", MONTHS, 2000, 1000)
+    at = lambda y: call(SCALE, "placeAt", rungs, 2000, 1000, y)  # noqa: E731
+    assert at(0) == 0
+    assert at(275) == 550
+    assert at(550) == 1100
+    assert at(1000) == 2000

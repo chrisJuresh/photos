@@ -649,6 +649,38 @@ code,
   transform: translateX(14px);
 }
 
+.popover .legend {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-200);
+  font-weight: 500;
+  line-height: var(--lh-tight);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
+}
+
+.popover .segments {
+  display: flex;
+  padding: 3px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--glass-ink) 8%, transparent);
+}
+
+.popover .segment {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 var(--s-1);
+  border: 0;
+  border-radius: 8px;
+  font-size: var(--fs-200);
+  background: none;
+}
+
+.popover .segment.on,
+.popover .segment.on:hover:not(:disabled) {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .popover .switch,
   .popover .switch::after {
@@ -863,8 +895,8 @@ code,
 
 /* ---------------------------------------------------------------- headings */
 
-/* A day's name over its photographs: one line and one pill however the day falls, so the
-   rows keep one distance all the way down. The first of a month is a pill that is on. */
+/* A day's name over its photographs, in the count's lettering and on the page itself: one
+   line however the day falls, so the rows keep one distance all the way down. */
 .day {
   position: absolute;
   top: 0;
@@ -884,30 +916,25 @@ code,
 
 .day-name {
   gap: 0;
-  padding: 0 11px;
-  font-size: var(--fs-200);
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-300);
   font-weight: 400;
   white-space: pre;
-  color: color-mix(in srgb, var(--glass-text) 72%, transparent);
-  background: var(--glass-ctl);
-  border-color: color-mix(in srgb, var(--glass-text) 14%, transparent);
-  border-radius: var(--r-pill);
+  color: var(--dim);
+  transition: color 120ms var(--ease);
 }
 
 .day-name strong {
-  font-size: var(--fs-300);
   font-weight: 600;
-  color: var(--glass-text);
-}
-
-.day-name.first {
-  background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
-  border-color: color-mix(in srgb, var(--glass-text) 30%, transparent);
+  letter-spacing: -0.01em;
+  color: var(--text);
 }
 
 button.day-name:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--glass-ink) 26%, var(--glass-ctl));
-  border-color: color-mix(in srgb, var(--glass-text) 30%, transparent);
+  background: none;
+  color: var(--text);
 }
 
 /* The tick that takes the whole day: there when it is pointed at, while selecting, and
@@ -970,6 +997,49 @@ button.day-name:hover:not(:disabled) {
   .day-all {
     opacity: 1;
   }
+}
+
+/* A date beside its day, in a column of its own against the first photograph. */
+.day.beside {
+  contain: strict;
+}
+
+.beside .day-name {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: start;
+  justify-content: end;
+  justify-items: end;
+  width: 100%;
+  height: 100%;
+  padding-right: 3px;
+  font-size: var(--fs-200);
+  line-height: 16px;
+  color: color-mix(in srgb, var(--text) 58%, transparent);
+}
+
+.beside .date,
+.beside .first .month {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.beside .date {
+  font-size: var(--fs-400);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The month once to a row, and wherever it changes. */
+.beside .day-name:not(.first, .leads) .month {
+  display: none;
+}
+
+.beside .day-all {
+  position: absolute;
+  right: 0;
+  bottom: 0;
 }
 
 /* ------------------------------------------------------------------ stacks */
