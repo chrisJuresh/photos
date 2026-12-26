@@ -11,7 +11,7 @@
   import { PHOTOS_ROOT, SCREENS, decisionOf, folderOf, isUnder } from "./lib/screens.js";
   import Counts from "./lib/Counts.svelte";
   import ContextMenu from "./lib/ContextMenu.svelte";
-  import { dayLabel } from "./lib/day.js";
+  import { dayLabel, rememberByDay, restoreByDay } from "./lib/day.js";
   import Header from "./lib/Header.svelte";
   import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
@@ -89,11 +89,12 @@
   /** @type {Record<string, string[]>} */
   let filters = $state({});
   let sort = $state("newest");
+  const dated = $derived(sort === "newest" || sort === "oldest");
+  let byDay = $state(restoreByDay());
   // Whether the frames verified to be the same photograph are drawn as one tile.
   // Restored from localStorage rather than defaulted, so the grid opens the way it
-  // was left — the only part of the header's state that is remembered, and the
-  // reason it is remembered is that it is a preference about the grid rather than
-  // a search in it.
+  // was left. This and `byDay` are all of the header's state that is remembered, and the
+  // reason they are is that each is a preference about the grid rather than a search in it.
   let stacking = $state(restore());
   // The open tile — its frames, the rect they came out of, and where it sits in
   // the sheet's page order — or null. Held here rather than in the sheet because
@@ -718,6 +719,24 @@
     selectAnchor = at;
   }
 
+  // A whole day, or whatever of it the filters let through: selected if any of it was not,
+  // and otherwise deselected, unless `adding`.
+  async function pickDay(at, adding = false) {
+    const view = sheetKey;
+    const { from, items } = (await sheetView?.dayAround(at)) ?? { from: at, items: [] };
+    if (!items.length || view !== sheetKey) return;
+    selecting = true;
+    selected = sweep(selected, items.map(stackOf), adding || !items.every(isSelected));
+    selectAnchor = from;
+  }
+
+  // A day's name opens the day, as Same day does; while selecting it selects it, like
+  // everything else on the sheet.
+  function pressDay(name, at, whole) {
+    if (whole || selecting) pickDay(at);
+    else if (name) openDay({ day: name }, at);
+  }
+
   // Whether there is a tile that way. `step` is the whole of it: the sheet's
   // count and its `exhausted` are what say where the view really ends, as
   // against where the pages read so far happen to stop.
@@ -876,11 +895,14 @@
   function actionsOn({ item, tile, at }) {
     return [
       { label: item.m?.length > 1 ? "Open stack" : "Open", run: () => open(item, tile, at) },
-      ...(day ? [] : [{ label: "Same day", run: () => openDay(item.id, at) }]),
+      ...(day ? [] : [{ label: "Same day", run: () => openDay({ photo: item.id }, at) }]),
       { label: "Show in folder", run: () => revealFrame(item) },
       ...(day
         ? []
         : [{ label: isSelected(item) ? "Deselect" : "Select", run: () => pickTile(item, at) }]),
+      ...(!day && dated && byDay
+        ? [{ label: "Select whole day", run: () => pickDay(at, true) }]
+        : []),
     ];
   }
 
@@ -904,9 +926,11 @@
   // Where in the grid the day was entered from, to point at on the way back.
   let leftAt = null;
 
-  async function openDay(photo, at) {
-    const found = await loadDay({ photo }, () => openDay(photo, at));
+  /** `from` is a `photo`'s id, which is pointed at on arrival, or a `day`. */
+  async function openDay(from, at) {
+    const found = await loadDay(from, () => openDay(from, at));
     if (!found || day) return;
+    const photo = from.photo ?? null;
     opened = null;
     leftAt = at;
     history.pushState({ photo, entered: true }, "", dayUrl(found.day));
@@ -1012,6 +1036,7 @@
     {facets}
     {filters}
     {sort}
+    byDay={dated ? byDay : null}
     {stacking}
     total={shown.total}
     tiles={shown.tiles}
@@ -1024,6 +1049,7 @@
     {selectedTally}
     onfilter={setFilter}
     onsort={(next) => (sort = next)}
+    onbyday={(next) => (byDay = rememberByDay(next))}
     onstack={(next) => (stacking = remember(next))}
     onclear={() => (filters = {})}
     onselecting={(next) => {
@@ -1212,7 +1238,9 @@
           {selectedKeys}
           look={mode === "grid" ? look : "plain"}
           active={!day}
-          dated={mode === "grid" && (sort === "newest" || sort === "oldest")}
+          dated={mode === "grid" && dated ? sort : null}
+          {byDay}
+          onDay={pressDay}
           onMenu={mode === "grid" ? openMenu : null}
           onActivate={activate}
           onOverride={override}
@@ -1265,7 +1293,7 @@
     {fixing}
     onfix={correctOpened}
     caption={loadCaption}
-    onsameday={day ? null : (id) => openDay(id, opened.at)}
+    onsameday={day ? null : (id) => openDay({ photo: id }, opened.at)}
     back={canStepBack}
     forward={canStepOn}
     onstep={walk}

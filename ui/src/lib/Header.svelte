@@ -19,6 +19,8 @@
     // proposes the next one and never mutates the one it was given.
     filters = {},
     sort = "newest",
+    // Whether the days get headings, and null where the order is not by date.
+    byDay = null,
     stacking = { on: false, look: "deck", level: null },
     // The rows the answer holds and, while stacking is on, the photographs behind them;
     // `tiles` is null when a row is already a photograph.
@@ -33,6 +35,7 @@
     selectedTally = { stacks: 0, photos: 0 },
     onfilter = () => {},
     onsort = () => {},
+    onbyday = () => {},
     onstack = () => {},
     onclear = () => {},
     onday = () => {},
@@ -294,6 +297,14 @@
             </button>
           {/each}
         </div>
+        {#if byDay !== null}
+          <div class="under" data-col>
+            <button class="item" role="switch" aria-checked={byDay} data-item onclick={() => onbyday(!byDay)}>
+              <span class="name">Day headings</span>
+              <span class="switch" class:on={byDay} aria-hidden="true"></span>
+            </button>
+          </div>
+        {/if}
       </Popover>
     {:else if panel === "filters"}
       <Popover label="Filters" {left} {width}>
@@ -618,6 +629,11 @@
     gap: 1px;
     padding: var(--s-2);
     overflow-y: auto;
+  }
+
+  .under {
+    padding: var(--s-1) var(--s-2) var(--s-2);
+    border-top: 1px solid var(--glass-line);
   }
 
   /* ---------------------------------------------------------------- buttons */

@@ -27,13 +27,15 @@
 //     `drainPlaceholders`
 
 import {
-  DECKS,
   GAP,
   TARGET_H,
-  packRows,
+  behind,
   cards,
-  peeks,
+  dayOf,
+  headings,
   rowBoxes,
+  stackRows,
+  STRAY,
   tilesIn,
   visibleRows,
 } from "./layout.js";
@@ -127,7 +129,8 @@ export function printRects(tile) {
 
 export function createSheet(canvas, sentinel, options) {
   const items = []; // page order, never reordered
-  const rows = []; // {top, height, from, to} — immutable once pushed
+  const rows = []; // see `stackRows` — immutable once pushed
+  const heads = []; // the headings over them, in the same order
   const mounted = new Map(); // item index -> element
   const pool = []; // detached tiles, reused
   const spare = []; // the same, still in the page; empty except while `fill` runs
@@ -136,6 +139,7 @@ export function createSheet(canvas, sentinel, options) {
 
   let packed = 0; // items consumed into rows
   let look = options.look ?? "plain";
+  let order = options.order ?? null; // "newest" or "oldest" where rows are laid out by day
   let nextTop = 0; // y of the next row to commit
   let cursor = null; // the envelope's `next`, passed straight back
   let total = null; // rows the whole query has, or null while unknown
@@ -167,10 +171,13 @@ export function createSheet(canvas, sentinel, options) {
     // corrects it, so hold off until a width exists — the ResizeObserver below
     // is what delivers one.
     if (width <= 0) return;
-    packed = packRows(items, packed, width, atEnd, (from, to, height) => {
-      rows.push({ top: nextTop, height, from, to });
-      nextTop += height + GAP;
-    }, look);
+    const had = rows.length;
+    packed = stackRows(rows, items, packed, width, atEnd, look, order);
+    if (rows.length > had) {
+      const last = rows[rows.length - 1];
+      nextTop = last.top + last.height + GAP;
+      for (const row of rows.slice(had)) heads.push(...headings(row, items, width, look));
+    }
     stretch();
   }
 
@@ -271,6 +278,15 @@ export function createSheet(canvas, sentinel, options) {
     pool.push(el);
   }
 
+  // Over the painter's deck a tile's own cards stay unseen until every one of them is in.
+  // They change places with it all at once then, and no shadow falls twice.
+  function deal(el) {
+    const bits = parts.get(el);
+    if (!bits.asked) return; // of the stack this element drew before
+    const cards = bits.cards.slice(0, bits.frames.length);
+    if (cards.every((card) => card.firstChild.complete)) el.classList.add("dealt");
+  }
+
   // The prints behind the cover and the count on it, made the first time an element
   // needs that many and recycled with it after that.
   function dress(el, count) {
@@ -283,7 +299,11 @@ export function createSheet(canvas, sentinel, options) {
       img.decoding = "async";
       img.draggable = false;
       img.fetchPriority = "low";
-      img.addEventListener("load", () => card.classList.add("in"));
+      img.addEventListener("load", () => {
+        card.classList.add("in");
+        deal(el);
+      });
+      img.addEventListener("error", () => deal(el));
       card.appendChild(img);
       el.insertBefore(card, el.firstChild); // each one deeper than the last
       card.style.setProperty("--deep", String(bits.cards.length + 1));
@@ -296,14 +316,13 @@ export function createSheet(canvas, sentinel, options) {
     bits.photo.appendChild(bits.tally);
   }
 
-  const framesOf = (item) => (look === "plain" ? [] : peeks(item, DECKS[look].steps.length));
-
   // Clear away the last stack's cards and count this one. Its own stay out of the page, and
   // untouched, until `askPeeks` wants them: styling five cards a tile is most of what a
   // fling would cost.
   function bindCards(el, item, frames, w, h) {
     const bits = parts.get(el);
     if (frames.length) dress(el, frames.length);
+    el.classList.remove("dealt");
     bits.frames = frames;
     bits.w = w;
     bits.h = h;
@@ -317,7 +336,8 @@ export function createSheet(canvas, sentinel, options) {
 
   // `still` is whether the sheet is: a card rises into place then, and is simply there when
   // the sheet is moving, because every card on its way is styled again every frame. So is one
-  // on a tile that never left the page, which would set off from where the last stack had it.
+  // on a tile that never left the page, which would set off from where the last stack had it,
+  // and one over the painter's deck, which is in its place already.
   function showCards(bits, still) {
     const spec = cards(look, bits.frames.length, bits.w, bits.h);
     bits.frames.forEach((frame, i) => {
@@ -347,7 +367,9 @@ export function createSheet(canvas, sentinel, options) {
       const bits = parts.get(mounted.get(index));
       if (!bits || bits.asked) continue;
       bits.asked = true;
-      if (bits.frames.length) showCards(bits, speed === 0 && !bits.kept && inView.has(index));
+      if (!bits.frames.length) continue;
+      const backed = mounted.get(index).classList.contains("backed");
+      showCards(bits, speed === 0 && !bits.kept && !backed && inView.has(index));
     }
   }
 
@@ -369,7 +391,7 @@ export function createSheet(canvas, sentinel, options) {
     let el = mounted.get(index);
     const item = items[index];
     if (!el) {
-      const frames = framesOf(item);
+      const frames = behind(look, item);
       el = acquire(frames.length > 0);
       el.dataset.index = String(index);
       const img = parts.get(el).img;
@@ -433,6 +455,58 @@ export function createSheet(canvas, sentinel, options) {
     pending.length = 0;
     for (const index of owed.slice(done)) pending.push(index);
     if (pending.length) placeholderFrame = requestAnimationFrame(drainPlaceholders);
+  }
+
+  // ------------------------------------------------------------- headings
+
+  const named = new Map(); // index in `heads` -> element
+  const nameless = []; // elements to use again
+  let headSpan = ""; // which are up
+
+  // Put up the headings a window either side of this one. Not with the tiles, which wait for
+  // the sheet to slow: the painter draws no words, and a day going past without its name is
+  // the moment the name is wanted. There are a few to a window, so it costs next to nothing.
+  function renderHeads(top, vh) {
+    const span = heads.length ? visibleRows(heads, top - vh, top + vh * 2) : null;
+    const now = span ? span.join() : "";
+    if (now === headSpan) return;
+    headSpan = now;
+    for (const [index, el] of named) {
+      if (span && index >= span[0] && index <= span[1]) continue;
+      named.delete(index);
+      el.remove();
+      nameless.push(el);
+    }
+    for (let index = span?.[0] ?? 0; span && index <= span[1]; index++) {
+      if (named.has(index)) continue;
+      const head = heads[index];
+      const el = nameless.pop() ?? options.makeHead();
+      el.dataset.head = String(index);
+      el.style.width = head.w + "px";
+      el.style.height = head.height + "px";
+      el.style.transform = "translate(" + head.x + "px," + head.top + "px)";
+      options.fillHead(el, head, dayItems(head.at));
+      canvas.appendChild(el);
+      named.set(index, el);
+    }
+  }
+
+  function dropHeads() {
+    for (const el of named.values()) {
+      el.remove();
+      nameless.push(el);
+    }
+    named.clear();
+    heads.length = 0;
+    headSpan = "";
+  }
+
+  // What has been read of the day that starts at `at`.
+  function dayItems(at) {
+    const day = dayOf(items, at, order);
+    let end = at + 1;
+    while (end < items.length && dayOf(items, end, order) === day) end++;
+    return items.slice(at, end);
   }
 
   let nearFrom = 0; // where the reader was when `nextNear` last took its bearings
@@ -519,6 +593,7 @@ export function createSheet(canvas, sentinel, options) {
       rows, items, width, look, top, upward, vh, whole: nextTop,
       between: (a, b) => visibleRows(rows, a, b),
     });
+    renderHeads(top, vh);
     const seen = painted(top, vh);
     const above = seen ? BACKED_MARGIN : upward ? AHEAD : BEHIND;
     const below = seen ? BACKED_MARGIN : upward ? BEHIND : AHEAD;
@@ -648,17 +723,32 @@ export function createSheet(canvas, sentinel, options) {
   let warmers = 0;
   let nearAt = 0;
 
-  // The next photograph not `done`, onwards from the reader.
-  function nextNear(done) {
+  // The next hash `seek` finds in an item, onwards from the reader. It looks in the same item
+  // again the next time, because a stack has several.
+  function nextNear(seek) {
     for (let tried = 0; tried < items.length; tried++) {
       if (nearAt >= items.length) nearAt = 0;
-      const { s } = items[nearAt++];
-      if (!done(s)) return s;
+      const s = seek(items[nearAt]);
+      if (s) return s;
+      nearAt++;
     }
     return null;
   }
 
-  const nextCold = () => nextNear((s) => warm.has(s) || painter?.has(s));
+  const nextCold = () => nextNear(({ s }) => (warm.has(s) || painter?.has(s) ? null : s));
+
+  // What the painter fetches next: every cover before any card, which has its cover's
+  // picture to stand in for it.
+  function nextPictures(most) {
+    const out = new Set();
+    const lacks = ({ s }) => !out.has(s) && !painter.asked(s);
+    const cover = (item) => (lacks(item) ? item.s : null);
+    const card = (item) => behind(look, item).find(lacks)?.s;
+    for (const seek of [cover, card]) {
+      for (let s; out.size < most && (s = nextNear(seek)); ) out.add(s);
+    }
+    return [...out];
+  }
 
   async function warmOn() {
     if (!options.readAhead || warmers >= WARMERS) return;
@@ -714,6 +804,7 @@ export function createSheet(canvas, sentinel, options) {
     }
     for (const [index, el] of Array.from(mounted)) release(index, el);
     rows.length = 0;
+    dropHeads();
     pending.length = 0;
     packed = 0;
     nextTop = 0;
@@ -734,6 +825,7 @@ export function createSheet(canvas, sentinel, options) {
       window.scrollTo(0, target.top + canvas.offsetTop - anchor.offset);
     }
     render(true);
+    options.laid?.();
     if (needsMore()) loadNext();
   }
 
@@ -927,6 +1019,11 @@ export function createSheet(canvas, sentinel, options) {
       sweptClick = false;
       return;
     }
+    const name = event.target.closest(".day");
+    if (name) {
+      options.head(heads[Number(name.dataset.head)], event);
+      return;
+    }
     const tile = tileUnder(event);
     if (!tile || !canvas.contains(tile)) return;
     const index = Number(tile.dataset.index);
@@ -978,7 +1075,7 @@ export function createSheet(canvas, sentinel, options) {
   function hirePainter() {
     if (!options.readAhead || goes-- <= 0) return;
     painter = createPainter(canvas, {
-      next: () => (active ? nextNear(painter.asked) : null),
+      next: (most) => (active ? nextPictures(most) : []),
       colour: tint,
       arrived: () => {
         if (painter.freshen()) render();
@@ -1003,12 +1100,14 @@ export function createSheet(canvas, sentinel, options) {
   return {
     // Start over on a new predicate. The generation bump is what makes an
     // in-flight page from the previous one land nowhere.
-    reset() {
+    reset(sorted = null) {
       generation++;
+      order = sorted;
       inflight = false;
       for (const [index, el] of Array.from(mounted)) release(index, el);
       items.length = 0;
       rows.length = 0;
+      dropHeads();
       pending.length = 0;
       packed = 0;
       nextTop = 0;
@@ -1040,15 +1139,19 @@ export function createSheet(canvas, sentinel, options) {
     // do not own — the saved rule set — which `fill` would otherwise not be
     // asked about again until each tile happened to be recycled back into view.
     refill() {
+      for (const [index, el] of named) options.fillHead(el, heads[index], dayItems(heads[index].at));
       if (!options.fill) return;
       for (const [index, el] of mounted) options.fill(el, items[index]);
     },
-    /** Draw the stacks another way, or not at all. */
-    setLook(next) {
-      if (next === look) return;
+    /** Draw the stacks another way or not at all, and lay the rows out by day or not. The
+     * reader stays where they are. */
+    setLook(next, sorted = order) {
+      if (next === look && sorted === order) return;
       look = next;
+      order = sorted;
       width = canvas.clientWidth;
       repack();
+      goOn(); // another look shows other cards
     },
     /** Hand the window to another sheet, or take it back exactly where it was left. */
     setActive(next) {
@@ -1122,6 +1225,23 @@ export function createSheet(canvas, sentinel, options) {
     // under a sheet that outlives the toggle, exactly as the tickboxes do.
     setSweeping(value) {
       sweeping = value;
+    },
+    /** Everything from one day, by the index of any tile in it: `{from, day, items}`. Reads
+     * pages until the day is whole, and has no items if that could not be done: a page
+     * failed, or the sheet was changed meanwhile. */
+    async dayAround(at) {
+      const mine = generation;
+      const day = dayOf(items, at, order);
+      let from = at;
+      while (from > 0 && dayOf(items, from - 1, order) === day) from--;
+      for (;;) {
+        const found = dayItems(from);
+        const before = items.length;
+        // The days of the last few wait on the next page: see `dayOf`.
+        if (exhausted || from + found.length < before - STRAY) return { from, day, items: found };
+        await loadNext();
+        if (mine !== generation || items.length === before) return { from: at, day: null, items: [] };
+      }
     },
     // The items between two indices, inclusive, in the order the sheet holds
     // them — which is the order the grid is sorted in. Shift-click's range: the

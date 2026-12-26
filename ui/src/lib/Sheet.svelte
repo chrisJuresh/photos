@@ -6,11 +6,12 @@
   import { onMount, untrack } from "svelte";
   import { createBearings } from "./bearings.js";
   import DateLabel from "./DateLabel.svelte";
-  import { dayLabel } from "./day.js";
+  import { dayLabel, dayName, monthLabel } from "./day.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
   import { nameOf } from "./select.js";
+  import YearScale from "./YearScale.svelte";
 
   let {
     key = "",
@@ -21,8 +22,11 @@
     look = "plain",
     // Whether this sheet has the window. An inactive one is hidden and keeps its place.
     active = true,
-    // Whether the order is by capture time, so that a place in it is a date.
-    dated = false,
+    // "newest" or "oldest" where the order is by capture time, so that a place in it is a
+    // date. Null otherwise.
+    dated = null,
+    // Whether the days then get headings, and the sheet a scale of years.
+    byDay = true,
     // The saved rule set's `dir_under` excludes, lowercased. The folder chip is
     // drawn from them and not from its own state, so a folder excluded from
     // screen 6's table reddens the tiles in it too.
@@ -37,6 +41,8 @@
     onActivate = () => {},
     // A right-click on a tile: `(item, tile, index, x, y)`.
     onMenu = null,
+    // A day's heading, or the tick on it, was pressed: `(day, first index, whole)`.
+    onDay = () => {},
     onOverride = async () => null,
     onExcludeFolder = () => {},
     onState = () => {},
@@ -122,6 +128,8 @@
     }
   }
 
+  const order = $derived(byDay ? dated : null);
+
   // ------------------------------------------------- finding the way around
 
   const bearings = createBearings();
@@ -130,7 +138,7 @@
 
   function takeBearings() {
     if (behind && canvas.clientWidth > 0) {
-      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended);
+      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order);
       behind = false;
     }
     return bearings;
@@ -138,7 +146,19 @@
 
   // The canvas starts as far down the page as the header reaches, so the page's own scroll
   // position is the canvas's y just under the header.
-  const dayAt = (y) => (active ? takeBearings().itemAt(y)?.d : undefined);
+  const dayAt = (y) => (active ? takeBearings().dayAt(y) : undefined);
+
+  let months = $state.raw([]); // for the scale; none until the whole view has been read
+  let scaling = $state(false); // the pointer is on it
+
+  // Page by page between frames, rather than the whole library under the first scroll.
+  function survey() {
+    behind = true;
+    if (!order) return;
+    requestIdleCallback(() => {
+      if (canvas && order) months = takeBearings() && ended ? bearings.months() : [];
+    });
+  }
 
   let goal = null; // the x that Up and Down keep to
 
@@ -174,7 +194,9 @@
   // Scroll a row into the window, clear of the header and of select mode's bar, and no
   // further than that takes.
   function reveal(at) {
-    const { top, height } = bearings.rowOf(at);
+    const { top: photos, height: tall, lead } = bearings.rowOf(at);
+    const top = photos - lead; // with the day's name in sight
+    const height = tall + lead;
     const foot = selecting ? 78 : 14;
     const least = top + height + canvas.offsetTop + foot - window.innerHeight;
     if (window.scrollY > top) window.scrollTo(0, top);
@@ -221,6 +243,56 @@
     el.dataset.selected = lookup.has(nameOf(item)) ? "on" : "off";
   }
 
+  // --------------------------------------------------------------- headings
+
+  // The buttons are not in the tab order, for the reason the tiles are not: a photograph's
+  // own menu opens and selects its day.
+  function makeHead() {
+    const el = document.createElement("div");
+    el.className = "day";
+    const month = document.createElement("div");
+    month.className = "day-month";
+    month.setAttribute("role", "heading");
+    month.setAttribute("aria-level", "2");
+    const line = document.createElement("div");
+    line.className = "day-line";
+    const title = document.createElement("div");
+    title.setAttribute("role", "heading");
+    title.setAttribute("aria-level", "3");
+    const name = document.createElement("button");
+    name.type = "button";
+    name.className = "day-name";
+    name.tabIndex = -1;
+    const weekday = document.createElement("span");
+    weekday.className = "day-week";
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "day-all";
+    all.tabIndex = -1;
+    title.append(name);
+    line.append(title, all, weekday);
+    el.append(month, line);
+    return el;
+  }
+
+  function fillHead(el, { day, month, short, brief }, held) {
+    const [over, line] = el.children;
+    const [title, all, weekday] = line.children;
+    const name = title.firstChild;
+    over.hidden = !month;
+    over.textContent = month && day ? monthLabel(day, brief) : "";
+    const words = dayName(day);
+    name.textContent = dayName(day, short).name;
+    name.title = selecting || !day ? "" : `See only ${words.name}`;
+    weekday.textContent = words.weekday;
+    const taken = selecting ? held.filter((item) => lookup.has(nameOf(item))).length : 0;
+    const state = !taken ? "none" : taken === held.length ? "all" : "some";
+    all.dataset.state = state;
+    all.title = state === "all" ? "Deselect the whole day" : "Select the whole day";
+    all.setAttribute("aria-label", `Select the whole day, ${words.name}`);
+    all.setAttribute("aria-pressed", state === "some" ? "mixed" : String(state === "all"));
+  }
+
   onMount(() => {
     instance = createSheet(canvas, sentinel, {
       fetchPage: (cursor) => fetchPage(cursor),
@@ -230,6 +302,14 @@
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,
       look: untrack(() => look),
+      order: untrack(() => order),
+      makeHead,
+      fillHead,
+      head: ({ day, at }, event) => {
+        const whole = event.target.closest(".day-all") !== null;
+        if (whole || event.target.closest(".day-name")) onDay(day, at, whole);
+      },
+      laid: survey,
       menu: onMenu
         ? (item, event, tile, at) => {
             event.preventDefault();
@@ -237,10 +317,8 @@
           }
         : null,
       onState: (state) => {
-        behind = true;
         ended = state.exhausted ?? ended;
-        // Page by page between frames, rather than the whole library under the first scroll.
-        if (dated) requestIdleCallback(() => canvas && takeBearings());
+        survey();
         onState(state);
       },
       sweepStart: (item, at) => onSweepStart(item, at),
@@ -293,14 +371,18 @@
     const size = total;
     const awake = active;
     const drawn = look;
+    const sorted = order;
     if (!instance) return;
     instance.setActive(awake);
     if (!awake) return;
-    instance.setLook(drawn);
     behind = true;
     if (next !== started) {
       started = next;
-      instance.reset();
+      months = [];
+      instance.setLook(drawn);
+      instance.reset(sorted);
+    } else {
+      instance.setLook(drawn, sorted);
     }
     if (size !== null) instance.setTotal(size);
   });
@@ -346,6 +428,12 @@
     return instance?.itemsBetween(a, b) ?? [];
   }
 
+  /** Everything from the day a tile is in, reading pages until it is whole.
+   * @param {number} at */
+  export async function dayAround(at) {
+    return (await instance?.dayAround(at)) ?? { from: at, day: null, items: [] };
+  }
+
   // Redraw the folder chips after a write. `fill` runs when a tile is bound, so
   // without this the tiles already on screen keep the state they were mounted
   // with. Compared as a value rather than by identity because the counts refresh
@@ -371,10 +459,13 @@
   // sweep can leave thousands of keys and joining them into a string to compare
   // is then real work on every frame of a drag.
   let keysBound = null;
+  let modeBound = false;
   $effect(() => {
     const keys = selectedKeys;
-    if (!instance || keys === keysBound) return;
+    const mode = selecting; // a heading says other things while selecting
+    if (!instance || (keys === keysBound && mode === modeBound)) return;
     keysBound = keys;
+    modeBound = mode;
     instance.refill();
   });
 </script>
@@ -382,7 +473,10 @@
 <svelte:window onresize={() => (behind = true)} />
 
 {#if dated}
-  <DateLabel {dayAt} />
+  <DateLabel {dayAt} quiet={scaling} />
+{/if}
+{#if order}
+  <YearScale {months} hidden={!active} bind:using={scaling} />
 {/if}
 
 <div class="entry" hidden={!active} bind:this={entry}></div>
