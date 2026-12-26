@@ -1,21 +1,20 @@
 <script>
-  // The month the reader is in, up beside the bar, and the years down the right edge: both
-  // while the sheet moves or the pointer is at that edge. A press on the edge goes to a
-  // year, and a drag scrolls. Resting on the month brings down a menu of every month there
-  // is, to press or drag through the same way.
+  // The month the reader is in, up beside the bar, and the years down the right edge with
+  // the months of the one they are in: both while the sheet moves or the pointer is at that
+  // edge. A press on the edge goes there, and a drag scrolls. Resting on the month brings
+  // down a menu of every month there is, to press or drag through the same way.
   import { onMount } from "svelte";
   import { monthName } from "./day.js";
   import { refract } from "./glass.js";
   import { pop } from "./menu.js";
-  import { ladder, nearest, placeAt, placeOf, years } from "./scale.js";
-
-  const LOOK = new URLSearchParams(location.search).get("years") ?? "line"; // PROTOTYPE
+  import { ladder, nearest, placeAt, years } from "./scale.js";
 
   // `dayAt` is the day at the top of the window: null if undated, undefined if not known yet.
   let { dayAt, months = [], hidden = false } = $props();
 
   const LINGER_MS = 700;
   const LEAVE_MS = 260;
+  const SETTLE_MS = 140; // in a year before it opens, so that flying past it does not
 
   // A row of the menu, and where its dots are across it.
   const ROW = 24;
@@ -30,41 +29,72 @@
   let tall = $state(0); // the edge, in px
   let along = $state(null); // the pointer, down the edge
   let held = $state(false);
-  let mark = $state(null); // where the page is, down the edge
-  let done = $state(null); // and the line behind it, from the start of the year
-  let wide = $state(null); // the year that is open; it waits while the edge is held
+  let over = $state(false); // the pointer is at the edge
+  let wide = $state(null); // the year that is open
+  let lively = $state(false); // the edge is up already, so what changes on it moves
 
   const rows = $derived(open ? years(months, document.documentElement.scrollHeight) : []);
   const reach = $derived(
     months.length ? Math.max(1, document.documentElement.scrollHeight - window.innerHeight) : 1,
   );
-  const rungs = $derived(tall > 0 ? ladder(months, reach, tall, LOOK === "letters" ? wide : null) : []);
-  const aimed = $derived(along === null || !rungs.length ? null : placeAt(rungs, along));
-  const at = $derived(rungs.find((rung) => here?.startsWith(rung.year)));
-
-  $effect(() => {
-    if (!held && here) wide = here.slice(0, 4);
+  const edge = $derived(ladder(months, reach, tall, wide));
+  const rungs = $derived(edge.rungs);
+  const aimed = $derived(along === null || !rungs.length ? null : placeAt(edge, along));
+  const shown = $derived((moving || over) && !open && rungs.length > 1);
+  const letters = $derived.by(() => {
+    const names = Array.from({ length: 12 }, (_, at) => monthName(`2001-${String(at + 1).padStart(2, "0")}-01`).name[0]);
+    return rungs.length && rungs[0].year > rungs.at(-1).year ? names.reverse() : names;
   });
 
-  // Every frame of a scroll, so it is written to the element and nothing is derived from it.
-  function place() {
-    if (!mark) return;
-    const y = placeOf(rungs, window.scrollY, here);
-    mark.hidden = y === null;
-    if (y === null) return;
-    mark.style.transform = `translateY(${y}px)`;
-    if (done) done.style.transform = `translateY(${y - at.y - at.tall}px)`;
-  }
-  $effect(place);
+  // Where the month is among the open year's, from 1. It stays put on the way to another year.
+  let last = 1;
+  const spot = $derived.by(() => {
+    const open = rungs.find((rung) => rung.year === wide);
+    const at = here && open ? open.slots.findIndex((one) => one?.day.startsWith(here.slice(0, 7))) : -1;
+    return at < 0 ? last : (last = at + 1);
+  });
+
+  // While the edge is held it keeps still under the pointer.
+  $effect(() => {
+    const year = here?.slice(0, 4);
+    if (held || !year) return;
+    const settling = setTimeout(() => (wide = year), SETTLE_MS);
+    return () => clearTimeout(settling);
+  });
+
+  $effect(() => {
+    if (!shown) return;
+    const next = requestAnimationFrame(() => (lively = true));
+    return () => {
+      cancelAnimationFrame(next);
+      lively = false;
+    };
+  });
+
   const day = $derived(pointed?.day ?? aimed?.day ?? here);
   const words = $derived(monthName(day));
   const lit = $derived(day?.slice(0, 7) ?? "none");
 
+  // Two years can meet in one row, and the bottom of the page is short of the last of them:
+  // while the page is where a press put it, it is in the month that was pressed.
+  let went = null;
+  $effect(() => {
+    void months;
+    went = null;
+  });
+  function go({ day, top }) {
+    window.scrollTo(0, top);
+    went = { day, y: window.scrollY };
+    look();
+  }
+
   // A scroll event that stays in one month changes nothing at all.
   function look() {
+    if (went?.y !== window.scrollY) went = null;
     // The top is where a view opens and where changing it goes back to.
-    const next = dayAt(window.scrollY);
+    const next = went ? went.day : dayAt(window.scrollY);
     if (next !== undefined && next?.slice(0, 7) !== here?.slice(0, 7)) here = next;
+    if (!shown && here) wide = here.slice(0, 4);
     return next !== undefined;
   }
 
@@ -73,7 +103,6 @@
     const onscroll = () => {
       clearTimeout(leaving);
       if (window.scrollY > 0 && look()) moving = true;
-      place();
     };
     // Not a pause between scroll events: a scrollbar held still is still being used.
     const onscrollend = () => {
@@ -115,23 +144,31 @@
     event.currentTarget.setPointerCapture(event.pointerId);
     held = true;
     along = down(event);
-    window.scrollTo(0, placeAt(rungs, along).top);
+    go(placeAt(edge, along));
   }
 
   function edgemove(event) {
     const before = along;
     along = down(event);
-    if (held && along !== before) window.scrollTo(0, placeAt(rungs, along).top);
+    if (held && along !== before) go(placeAt(edge, along));
   }
 
+  // The year it was let go in opens, so what is under the pointer is not what it chose.
   function edgeup(event) {
     held = false;
-    // The year it was let go in may open, and then the pointer is somewhere else.
-    if (event.pointerType !== "mouse" || LOOK === "letters") along = null;
+    along = null;
+    if (event.pointerType !== "mouse") over = false;
+  }
+
+  function edgeenter() {
+    look();
+    over = true;
   }
 
   function edgeleave() {
-    if (!held) along = null;
+    if (held) return;
+    over = false;
+    along = null;
   }
 
   function follow(event) {
@@ -148,13 +185,13 @@
     event.currentTarget.setPointerCapture(event.pointerId);
     held = true;
     follow(event);
-    if (pointed) window.scrollTo(0, pointed.top);
+    if (pointed) go(pointed);
   }
 
   function onpointermove(event) {
     const before = pointed;
     follow(event);
-    if (held && pointed && pointed !== before) window.scrollTo(0, pointed.top);
+    if (held && pointed && pointed !== before) go(pointed);
   }
 
   function onpointerup(event) {
@@ -166,11 +203,14 @@
 <!-- The keys and the scrollbar already go everywhere this does. -->
 <div class="dates" aria-hidden="true" {hidden}>
   <div
-    class="edge {LOOK}"
+    class="edge"
     role="presentation"
-    class:shown={(moving || along !== null) && !open && rungs.length > 1}
-    class:using={along !== null}
+    class:shown
+    class:lively
+    class:using={over}
+    style:--pitch="{edge.pitch}px"
     bind:clientHeight={tall}
+    onpointerenter={edgeenter}
     onpointerdown={edgedown}
     onpointermove={edgemove}
     onpointerup={edgeup}
@@ -178,22 +218,22 @@
     onpointerleave={edgeleave}
   >
     {#each rungs as rung (rung.year)}
-      <span class:here={lit.startsWith(rung.year)} style:top="{rung.y}px">{rung.year.slice(2)}</span>
-      {#if LOOK === "ticks" || (LOOK === "letters" && rung.year === wide)}
-        {#each rung.months as month (month.day)}
-          <b class:here={month.day.startsWith(lit)} style:top="{month.y + month.tall / 2}px">
-            {LOOK === "letters" ? monthName(month.day).name[0] : ""}
-          </b>
+      {@const now = here?.startsWith(rung.year)}
+      <div class="rung" class:open={edge.named && rung.year === wide} style:--y="{rung.y}px">
+        <span class:here={now} class:aim={aimed?.day.startsWith(rung.year)}>{rung.year.slice(2)}</span>
+        {#each rung.slots as month, slot (slot)}
+          <b class:none={!month} class:aim={month && month.day === aimed?.day} style:--slot={slot + 1}>{month ? letters[slot] : ""}</b>
         {/each}
-      {/if}
+        {#if edge.named && rung.year === wide}
+          <em class:gone={!now} style:--slot={spot}><i>{letters.join("\n")}</i></em>
+        {/if}
+      </div>
     {/each}
-    {#if LOOK === "line" && at}<u style:top="{at.y + 16}px" style:height="{at.tall - 16}px"><s bind:this={done}></s></u>{/if}
-    <em bind:this={mark}></em>
   </div>
   <div
     class="glass month"
     role="presentation"
-    class:shown={moving || open || along !== null}
+    class:shown={moving || open || over}
     onpointerenter={enter}
     onpointerleave={leave}
     use:refract
@@ -254,122 +294,149 @@
     width: 44px;
   }
 
-  /* Two figures, which is what the margin holds: they stand on the page, not a photograph. */
-  .edge span {
+  .rung {
     position: absolute;
+    top: 0;
     right: 0;
     width: var(--page-inset);
+    height: var(--pitch);
+    line-height: var(--pitch);
     text-align: center;
-    letter-spacing: -0.02em;
-    height: 16px;
-    font-size: var(--fs-100);
-    font-weight: 500;
-    line-height: 16px;
-    font-variant-numeric: tabular-nums;
     color: var(--dim);
     opacity: 0;
+    transform: translateY(var(--y));
     pointer-events: none;
+    transition: opacity 240ms var(--ease);
+  }
+
+  .edge.shown .rung {
+    opacity: 1;
+    transition-duration: 140ms;
+  }
+
+  /* Two figures, which is what the margin holds: they stand on the page, not a photograph. */
+  .rung span {
+    display: block;
+    font-size: var(--fs-100);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    transition: color 160ms var(--ease);
+  }
+
+  .rung span.here {
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .rung span.aim,
+  .rung b.aim {
+    color: var(--text);
+  }
+
+  /* The months are folded up behind the year's name until it opens, and come down from it
+     at the pace the years below make way. */
+  .rung b {
+    position: absolute;
+    inset: 0;
+    font-size: 10px;
+    font-weight: 500;
+    opacity: 0;
+  }
+
+  .rung.open b {
+    opacity: 1;
+    transform: translateY(calc(var(--slot) * var(--pitch)));
+  }
+
+  .rung b.none::before {
+    content: "";
+    position: absolute;
+    top: calc(50% - 1px);
+    left: calc(50% - 1px);
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.6;
+  }
+
+  /* The month it is: a disc that goes from letter to letter, and the letters again in the
+     page's own colour, which stay where they are while it passes over them. */
+  em {
+    position: absolute;
+    top: calc(50% - 7px);
+    left: calc(50% - 7px);
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    overflow: hidden;
+    font-style: normal;
+    color: var(--bg);
+    background: var(--text);
+    transform: translateY(calc(var(--slot) * var(--pitch)));
+    /* Once its year has opened. */
+    animation: land 160ms var(--ease) 180ms backwards;
+  }
+
+  em.gone {
+    opacity: 0;
+  }
+
+  em i {
+    display: block;
+    width: auto;
+    height: auto;
+    margin-top: calc(7px + var(--pitch) / 2);
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 700;
+    white-space: pre;
+    transform: translateY(calc(var(--slot) * var(--pitch) * -1));
+  }
+
+  em i::before {
+    content: none;
+  }
+
+  .edge.lively {
+    --move: 300ms cubic-bezier(0.3, 0, 0.1, 1);
+  }
+
+  .edge.lively .rung {
     transition:
-      opacity 200ms var(--ease),
+      opacity 140ms var(--ease),
+      transform var(--move);
+  }
+
+  .edge.lively b {
+    transition:
+      opacity 90ms linear,
+      transform var(--move),
       color 120ms var(--ease);
   }
 
-  .edge.shown > * {
-    opacity: 1;
-  }
-
-  /* PROTOTYPE */
-  b,
-  u,
-  em {
-    position: absolute;
-    right: 0;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 200ms var(--ease);
-  }
-
-  em {
-    top: 0;
-    right: 3px;
-    width: 8px;
-    height: 2px;
-    margin-top: -1px;
-    border-radius: 1px;
-    background: var(--text);
-  }
-
-  /* line */
-  u {
-    right: 6px;
-    width: 2px;
-    border-radius: 1px;
-    overflow: hidden;
-    background: color-mix(in srgb, var(--text) 22%, transparent);
-  }
-
-  s {
-    position: absolute;
-    inset: 0;
-    background: var(--text);
-  }
-
-  .line em {
-    right: 4px;
-    width: 6px;
-    height: 6px;
-    margin-top: -3px;
-    border-radius: 50%;
-  }
-
-  /* ticks */
-  .ticks b {
-    right: 5px;
-    width: 4px;
-    height: 1px;
-    background: color-mix(in srgb, var(--text) 38%, transparent);
-  }
-
-  .ticks em {
-    right: 2px;
-    width: 10px;
-  }
-
-  /* letters */
-  .letters b {
-    width: var(--page-inset);
-    height: 13px;
-    margin-top: -6.5px;
-    font-size: 9px;
-    font-weight: 500;
-    line-height: 13px;
-    text-align: center;
-    color: var(--dim);
-  }
-
-  .letters b,
-  .letters span {
+  .edge.lively .open b {
     transition:
-      top 200ms var(--ease),
-      opacity 200ms var(--ease);
+      opacity 160ms linear 120ms,
+      transform var(--move),
+      color 120ms var(--ease);
   }
 
-  .letters b.here {
-    right: 0.5px;
-    width: 13px;
-    border-radius: 50%;
-    font-weight: 700;
-    color: var(--bg);
-    background: var(--text);
+  .edge.lively em {
+    transition:
+      opacity 100ms linear,
+      transform 200ms var(--ease);
   }
 
-  .letters em {
-    display: none;
+  .edge.lively em i {
+    transition: transform 200ms var(--ease);
   }
 
-  .edge span.here {
-    font-weight: 700;
-    color: var(--text);
+  @keyframes land {
+    from {
+      opacity: 0;
+    }
   }
 
   /* The count's ground at the other side of the bar, the size of the bar's own buttons. */
@@ -510,10 +577,15 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .edge span,
+    .edge.lively,
     .month,
     .month.shown {
       transition: none;
+    }
+
+    .edge :is(.rung, b, em, i, span) {
+      animation: none !important;
+      transition: none !important;
     }
   }
 </style>

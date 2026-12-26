@@ -246,50 +246,55 @@ def test_a_place_in_the_menu_is_the_nearest_month_there_is():
     assert at(-3) == "2024-12-08"  # the year's name is the first of it on the sheet
 
 
-def test_every_year_has_the_same_room_down_the_edge_and_every_month_its_place_in_it():
-    newest = call(SCALE, "ladder", MONTHS, 12000, 416)
-    assert [(rung["year"], rung["y"], rung["tall"]) for rung in newest] == [("2026", 0, 208), ("2024", 208, 208)]
-    # 16 px of name, then 16 to a month with December first.
-    assert [month["y"] for month in newest[0]["months"]] == [16 + 160, 16 + 176]
-    assert [month["y"] for month in newest[1]["months"]] == [224, 224 + 144]
+YEARS = [{"day": f"{year}-05-01", "top": at * 100} for at, year in enumerate(range(2026, 2010, -1))]
+
+
+def test_the_open_year_has_a_letter_to_a_month_and_the_years_are_evenly_apart():
+    edge = call(SCALE, "ladder", MONTHS, 12000, 416, "2024")
+    # Two years 36 apart and twelve letters 16 apart, in the middle of the edge.
+    assert (edge["pitch"], edge["named"]) == (16, True)
+    first, second = edge["rungs"]
+    assert (first["y"], first["tall"], second["tall"]) == ((416 - 72 - 192 + 20) // 2, 36, 36 + 192)
+    assert second["y"] == first["y"] + 36
+    held = [[at for at, month in enumerate(rung["slots"]) if month] for rung in edge["rungs"]]
+    assert held == [[10, 11], [0, 9]]  # December first
+    assert [second["slots"][at]["y"] - second["y"] for at in held[1]] == [16, 16 + 9 * 16]
     dated = [{"day": "2024-03-08", "top": 0}, {"day": "2026-01-09", "top": 500}]
-    oldest = call(SCALE, "ladder", dated, 1000, 416)
-    assert [rung["months"][0]["y"] for rung in oldest] == [16 + 32, 208 + 16]
-    assert call(SCALE, "ladder", [{"day": None, "top": 0}], 1000, 416) == []
+    oldest = call(SCALE, "ladder", dated, 1000, 416)["rungs"]
+    assert [[at for at, month in enumerate(rung["slots"]) if month] for rung in oldest] == [[2], [0]]
+    assert oldest[0]["tall"] > oldest[1]["tall"]  # the first, when none is named
+    assert call(SCALE, "ladder", [{"day": None, "top": 0}], 1000, 416)["rungs"] == []
 
 
-def test_the_open_year_takes_room_from_the_others_and_the_edge_is_still_filled():
-    months = [{"day": f"{year}-05-01", "top": at * 100} for at, year in enumerate(range(2026, 2010, -1))]
-    for tall in (757, 400, 200):
-        rungs = call(SCALE, "ladder", months, 5000, tall, "2020")
-        room = {rung["year"]: rung["tall"] for rung in rungs}
-        assert room["2020"] > max(much for year, much in room.items() if year != "2020") or tall == 200
-        assert sum(room.values()) == pytest.approx(tall)
-        assert all(much > 0 for much in room.values())
+def test_the_edge_holds_every_year_however_short_it_is_and_nothing_else_moves_as_one_opens():
+    for tall in (2400, 757, 540, 400, 200, 60):
+        edge = call(SCALE, "ladder", YEARS, 5000, tall, "2020")
+        rungs = edge["rungs"]
+        assert edge["named"] == (tall >= 400)
+        assert rungs[0]["y"] >= 0
+        assert rungs[-1]["y"] + min(edge["pitch"], rungs[-1]["tall"]) <= tall
         ends = [rung["y"] + rung["tall"] for rung in rungs]
         assert ends[:-1] == pytest.approx([rung["y"] for rung in rungs[1:]])
+        after = call(SCALE, "ladder", YEARS, 5000, tall, "2019")["rungs"]
+        moved = [a["year"] for a, b in zip(rungs, after, strict=True) if a["y"] != b["y"]]
+        assert moved == (["2019"] if edge["named"] else [])
 
 
-def test_the_edge_and_the_page_say_the_same_place_both_ways():
-    rungs = call(SCALE, "ladder", MONTHS, 12000, 416)
-    for day, tops in (("2026-02-03", (0, 250, 999)), ("2026-01-09", (1050,)), ("2024-12-01", (1150,)),
-                      ("2024-03-01", (1200, 7000, 11199))):
-        for top in tops:
-            y = call(SCALE, "placeOf", rungs, top, day)
-            assert call(SCALE, "placeAt", rungs, y)["top"] == pytest.approx(top)
-    assert call(SCALE, "placeOf", rungs, 11900, None) is None
+def test_a_place_on_the_edge_is_a_place_on_the_page():
+    edge = call(SCALE, "ladder", MONTHS, 12000, 416, "2024")
+    at = lambda y: call(SCALE, "placeAt", edge, y)  # noqa: E731
+    first, second = (rung["y"] for rung in edge["rungs"])
+    assert at(0) == {"day": "2026-02-10", "top": 0}  # above them all
+    assert at(first + 5) == {"day": "2026-02-10", "top": 0}
+    assert at(first + 20) == {"day": "2026-02-10", "top": 0}  # before anything was taken that year
+    assert at(second + 5) == {"day": "2024-12-08", "top": 1100}  # a year's name is its start
+    assert at(second + 24) == {"day": "2024-12-08", "top": 1150}
+    assert at(second + 100) == {"day": "2024-12-08", "top": 1200}  # an empty month
+    assert at(second + 168) == {"day": "2024-03-08", "top": pytest.approx(6200)}  # midway to the undated
+    assert at(416) == {"day": "2024-03-08", "top": 11200}
 
 
-def test_two_months_in_one_row_are_told_apart_by_the_day():
-    rungs = call(SCALE, "ladder", [{"day": "2016-01-04", "top": 0}, {"day": "2015-10-02", "top": 0}], 900, 416)
-    y = [call(SCALE, "placeOf", rungs, 0, day) for day in ("2016-01-04", "2015-10-02")]
-    assert y[0] < rungs[1]["y"] < y[1]
-
-
-def test_a_years_name_goes_to_its_start_and_an_empty_month_to_the_end_of_the_last():
-    rungs = call(SCALE, "ladder", MONTHS, 12000, 416)
-    at = lambda y: call(SCALE, "placeAt", rungs, y)  # noqa: E731
-    assert at(5) == {"day": "2026-02-10", "top": 0}
-    assert at(60) == {"day": "2026-02-10", "top": 0}  # before anything was taken that year
-    assert at(210) == {"day": "2024-12-08", "top": 1100}
-    assert at(300) == {"day": "2024-12-08", "top": 1200}
+def test_two_months_in_one_row_are_both_there_to_press():
+    edge = call(SCALE, "ladder", [{"day": "2016-01-04", "top": 0}, {"day": "2015-10-02", "top": 0}], 900, 416)
+    days = [call(SCALE, "placeAt", edge, rung["y"])["day"] for rung in edge["rungs"]]
+    assert days == ["2016-01-04", "2015-10-02"]
