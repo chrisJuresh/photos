@@ -115,6 +115,8 @@
      every photograph in the grid sideways with it is not what that judgement was
      about. The header's margin moves; the photographs' does not. */
   --page-inset: 14px;
+  /* And from the right, which is wider where the years stand in it. */
+  --page-right: var(--page-inset);
   /* How much room the fixed header needs at the top of the sheet. This value is
      the unwrapped bar, so the first paint is already right; the header replaces
      it with its measured height, because the chips wrap when several filters are
@@ -254,6 +256,36 @@ body {
   overflow-x: hidden; /* a print sliding out at the edge is not something to scroll to */
   overflow-y: scroll; /* never let the scrollbar appearing change the width */
   -webkit-font-smoothing: antialiased;
+}
+
+/* The page's own scrollbar: a line in the ink of the years beside it, with no track. */
+:root::-webkit-scrollbar {
+  width: 10px;
+}
+
+:root::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+:root::-webkit-scrollbar-thumb {
+  min-height: 56px;
+  border: solid var(--bg);
+  border-width: 3px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--dim) 60%, var(--bg));
+}
+
+:root::-webkit-scrollbar-thumb:hover {
+  background: var(--dim);
+}
+
+:root::-webkit-scrollbar-thumb:active {
+  background: var(--accent);
+}
+
+/* The years have as much room on the photographs' side as on the line's. */
+:root.years {
+  --page-right: 21px;
 }
 
 /* Digits that do not change width. Every number on this page sits next to
@@ -781,7 +813,7 @@ code,
 
 .shell.bare .main {
   padding: calc(var(--header-top) + var(--header-h) + var(--page-top))
-    var(--page-inset) var(--page-inset);
+    var(--page-right) var(--page-inset) var(--page-inset);
 }
 
 .side {
