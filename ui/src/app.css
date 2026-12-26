@@ -284,13 +284,8 @@ body {
 }
 
 /* The years have as much room on the photographs' side as on the line's. */
-:root.years:not(.nobar) {
+:root.years {
   --page-right: 21px;
-}
-
-/* PROTOTYPE */
-:root.nobar.years::-webkit-scrollbar {
-  display: none;
 }
 
 /* Digits that do not change width. Every number on this page sits next to
