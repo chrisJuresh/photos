@@ -31,29 +31,65 @@ export function nearest(row, column) {
   return held.reduce((a, b) => (away(b) < away(a) ? b : a)).one;
 }
 
-const APART = 20; // px between two years down the edge
+/**
+ * The years down an edge `tall` px long, in sheet order, with the months of the `open` one
+ * under its name (the first year's, if that is not there):
+ * `{rungs: [{year, y, tall, slots}], pitch, named}`.
+ *
+ * Two distances make all of it: `pitch` from a name to a letter and from letter to letter,
+ * and a wider one from a year to the next. They give way as the edge gets shorter, and what
+ * they do not fill is left at both ends. Without room for letters `named` is false.
+ *
+ * `slots` are the twelve months in sheet order, null where nothing was taken: `{day, top, end,
+ * y, tall}`, `top` to `end` of the page, which scrolls `reach`, being `y` to `y + tall` of
+ * the edge.
+ */
+export function ladder(months, reach, tall, open = null) {
+  const years = [];
+  months.forEach(({ day, top }, at) => {
+    if (!day) return;
+    const year = day.slice(0, 4);
+    if (years.at(-1)?.year !== year) years.push({ year, held: [] });
+    years.at(-1).held.push({ day, top, end: Math.max(top, Math.min(reach, months[at + 1]?.top ?? reach)) });
+  });
+  if (!years.length) return { rungs: [], pitch: 0, named: false };
+  const days = years.flatMap((one) => one.held);
+  const newest = days[0].day > days.at(-1).day;
 
-/** The years down an edge `tall` px long: `{year, top, y}`, each as far down it as it is
- * down the sheet, which scrolls `reach`, but never nearer than `APART` to the next. */
-export function ladder(months, reach, tall) {
-  const out = [];
-  for (const { day, top } of months) {
-    const year = day?.slice(0, 4);
-    if (!year || out.at(-1)?.year === year) continue;
-    out.push({ year, top, y: Math.min(1, top / reach) * tall });
+  // Whole pixels, so that every letter is as sharp as the next.
+  const count = years.length;
+  let pitch = Math.max(12, Math.min(16, Math.floor((tall - count * 24) / 12)));
+  let apart = Math.min(36, Math.floor((tall - 12 * pitch) / count));
+  const named = apart >= 14;
+  if (!named) {
+    pitch = 14;
+    apart = Math.min(36, tall / count);
   }
-  const apart = Math.min(APART, tall / Math.max(1, out.length - 1));
-  for (let at = 1; at < out.length; at++) out[at].y = Math.max(out[at].y, out[at - 1].y + apart);
-  let end = tall;
-  for (let at = out.length - 1; at >= 0; at--, end -= apart) out[at].y = Math.min(out[at].y, end);
-  return out;
+  const wide = named ? (years.find((one) => one.year === open) ?? years[0]) : null;
+  const all = count * apart + (named ? 12 * pitch : 0) - Math.max(0, apart - pitch);
+  let y = Math.max(0, Math.floor((tall - all) / 2));
+  const rungs = years.map((one) => {
+    const rung = { year: one.year, y, tall: apart + (one === wide ? 12 * pitch : 0), slots: Array(12).fill(null) };
+    const step = one === wide ? pitch : Math.max(0, apart - pitch) / 12;
+    for (const month of one.held) {
+      const from = Number(month.day.slice(5, 7)) - 1;
+      const slot = newest ? 11 - from : from;
+      rung.slots[slot] = { ...month, y: y + pitch + slot * step, tall: step };
+    }
+    y += rung.tall;
+    return rung;
+  });
+  return { rungs, pitch, named };
 }
 
-/** Where the page scrolls to for a place on that edge, evenly between one year and the next. */
-export function placeAt(rungs, reach, tall, y) {
-  const next = rungs.findIndex((rung) => rung.y > y);
-  const from = next < 0 ? rungs.at(-1) : (rungs[next - 1] ?? { top: 0, y: 0 });
-  const to = next < 0 ? { top: reach, y: tall } : rungs[next];
-  if (to.y <= from.y) return from.top;
-  return from.top + ((to.top - from.top) * (y - from.y)) / (to.y - from.y);
+/** What is at `y` on the edge: `{day, top}`, where to scroll to and the month that is in. A
+ * year's name is where the year starts, and a month nothing was taken in is the end of the
+ * one before it. */
+export function placeAt({ rungs }, y) {
+  const rung = rungs.filter((one) => one.y <= y).at(-1) ?? rungs[0];
+  const held = rung.slots.filter(Boolean);
+  const month = held.filter((one) => one.y <= y).at(-1);
+  if (!month) return { day: held[0].day, top: held[0].top };
+  const part = month.tall ? Math.min(1, (y - month.y) / month.tall) : 0;
+  return { day: month.day, top: month.top + (month.end - month.top) * part };
 }
