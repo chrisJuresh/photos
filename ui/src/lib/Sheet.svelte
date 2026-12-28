@@ -503,7 +503,7 @@
 
 <div class="entry" hidden={!active} bind:this={entry}></div>
 
-<main class="canvas" class:selecting class:framed={look === "framed"} hidden={!active} bind:this={canvas}>
+<main class="canvas" class:selecting hidden={!active} bind:this={canvas}>
   <div class="sentinel" bind:this={sentinel}></div>
 </main>
 

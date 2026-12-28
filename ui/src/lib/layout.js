@@ -21,8 +21,6 @@ const MAX = 340 / TARGET_H; // the final row is not stretched past this many of 
 // `lean` is how far a card draws in at each side for every pixel it stands above the cover.
 export const DECKS = {
   deck: { steps: [5, 4, 3, 2, 1], lean: 0.3 },
-  solitaire: { steps: [14, 8, 5, 3], lean: 0 },
-  framed: { steps: [14, 9, 6], lean: 0 },
 };
 
 // How much higher the furthest card stands when its deck is pointed at, in px. Less than

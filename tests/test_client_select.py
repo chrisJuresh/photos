@@ -15,9 +15,9 @@ from client_js import call, needs_node
 SELECT = "ui/src/lib/select.js"
 
 
-def query(on=True, sort="newest", filters=None, level=None, look="solitaire"):
+def query(on=True, sort="newest", filters=None, level=None):
     return {
-        "stacking": {"on": on, "look": look, "level": level},
+        "stacking": {"on": on, "level": level},
         "sort": sort,
         "filters": filters or {},
     }
@@ -169,8 +169,7 @@ def test_the_grouping_is_the_switch_and_the_level_and_nothing_else():
         call(SELECT, "grouping", query(level="loose")["stacking"])
         == "on level=loose"
     )
-    # Neither how the stacks are drawn nor the view is in it.
-    assert call(SELECT, "grouping", query(look="deck")["stacking"]) == "on"
+    # The view is not in it.
     assert call(SELECT, "grouping", query(sort="oldest", filters={"camera": ["X100V"]})[
         "stacking"
     ]) == call(SELECT, "grouping", query()["stacking"])

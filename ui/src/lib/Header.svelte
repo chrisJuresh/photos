@@ -22,7 +22,7 @@
     sort = "newest",
     // Where the days' dates go, one of `DATES`; null where the order is not by date.
     dates = null,
-    stacking = { on: false, look: "deck", level: null },
+    stacking = { on: false, level: null },
     // How large the photographs are drawn, one of zoom.js's `SIZES`.
     size,
     // The rows the answer holds and, while stacking is on, the photographs behind them;
