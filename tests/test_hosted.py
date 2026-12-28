@@ -23,6 +23,7 @@ from photolib import db, hosted, publish, sealed
 from photolib.backup_target import LocalTarget
 
 ORIGIN = "https://gallery.test"
+OTHER = "https://photo.test"
 PASSWORD = "correct horse battery"
 SECRET = b"the picture itself"
 
@@ -41,7 +42,7 @@ class Site:
         name = sealed.picture_name(self.key, self.sha, 384)
         (self.data / name).parent.mkdir(parents=True)
         (self.data / name).write_bytes(sealed.seal(self.key, name, SECRET))
-        self.server = hosted.HostedServer(("127.0.0.1", 0), self.data, self.sessions, ORIGIN)
+        self.server = hosted.HostedServer(("127.0.0.1", 0), self.data, self.sessions, [ORIGIN, OTHER])
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def publish(self) -> None:
@@ -330,3 +331,11 @@ def test_plain_http_is_sent_to_https_before_a_password_is_typed(site):
     answer = site.ask("GET", "/login", X_Forwarded_Proto="http")
     assert (answer.status, answer.getheader("Location")) == (303, f"{ORIGIN}/")
     assert site.ask("GET", "/login", X_Forwarded_Proto="https").status == 200
+
+
+def test_it_has_two_addresses_and_neither_posts_to_the_other(site):
+    assert site.sign_in(Host="photo.test", Origin=OTHER).status == 303
+    assert site.sign_in(Host="photo.test", Origin=ORIGIN).status == 403
+    assert site.sign_in(Origin=OTHER).status == 403
+    answer = site.ask("GET", "/login", Host="photo.test", X_Forwarded_Proto="http")
+    assert answer.getheader("Location") == f"{OTHER}/"

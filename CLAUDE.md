@@ -38,7 +38,7 @@ read or to write.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
-- The website on the server, https://gallery.chrisj.uk, is `photolib/hosted.py`: `grid`, read-only,
+- The website on the server, https://photo.chrisj.uk and https://gallery.chrisj.uk, is `photolib/hosted.py`: `grid`, read-only,
   behind a password. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
   `sealed.py` and sends it. The server's disk holds nothing readable, whoever is logged in there,
   and must stay that way: nothing decrypted, no password and no key is ever written or logged there.
