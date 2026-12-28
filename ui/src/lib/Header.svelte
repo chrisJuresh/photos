@@ -7,6 +7,7 @@
   import { count } from "./api.js";
   import { DATES, dayLabel } from "./day.js";
   import FilterPanel from "./FilterPanel.svelte";
+  import { chosen, offered } from "./filters.js";
   import { refract } from "./glass.js";
   import { rise } from "./menu.js";
   import Popover from "./Popover.svelte";
@@ -61,33 +62,14 @@
 
   const photos = $derived(tiles ?? total);
   const stacks = $derived(stacking.on ? (stacked ?? 0) : 0);
-  // One that cannot narrow anything is left out, unless the view is filtered by it: no
-  // values, or a single one that every photograph has.
-  const narrows = ({ options }) =>
-    options.length > 1 || (options.length === 1 && options[0].count < facets.total);
-  const dimensions = $derived(
-    (facets?.dimensions ?? []).filter(
-      (dimension) => narrows(dimension) || filters[dimension.name]?.length,
-    ),
-  );
+  const dimensions = $derived(offered(facets, filters));
   const sorts = $derived(facets?.sorts ?? []);
   const sortLabel = $derived(sorts.find((entry) => entry.value === sort)?.label ?? sort);
   const active = $derived(
     Object.values(filters).reduce((sum, values) => sum + values.length, 0),
   );
 
-  // Every value the view filters on, so each can be dropped without opening the panel.
-  const chips = $derived(
-    dimensions.flatMap((dimension) =>
-      (filters[dimension.name] ?? []).map((value) => ({
-        dimension: dimension.name,
-        value,
-        title: dimension.title,
-        label:
-          dimension.options.find((option) => option.value === value)?.label ?? String(value),
-      })),
-    ),
-  );
+  const chips = $derived(chosen(dimensions, filters));
 
   function drop(chip) {
     onfilter(chip.dimension, filters[chip.dimension].filter((value) => value !== chip.value));
