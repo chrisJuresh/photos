@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from photolib import backup, volume
+from photolib import volume
 from photolib.backup_target import SshTarget, TargetError
 from test_backup import GIT_BIN, SH, posix, site  # noqa: F401  (site is a fixture)
 
@@ -107,9 +107,9 @@ def test_a_wrong_key_mounts_nothing(server, encrypted):
     assert not encrypted.is_open()
 
 
-def test_the_volume_is_the_folder_above_a_target_on_a_server(site, tmp_path):  # noqa: F811
+def test_there_is_a_volume_only_on_a_server(site, tmp_path):  # noqa: F811
     config = dataclasses.replace(site.config, backup_target="host:/mnt/disk/backup/photolib")
-    assert volume.of(config).target.root == "/mnt/disk/backup"
+    assert str(volume.of(config).target) == f"host:{volume.MOUNTED}"
     assert volume.of(dataclasses.replace(site.config, backup_target=str(tmp_path))) is None
 
 
@@ -129,28 +129,25 @@ class Fake:
         self.opened = False
 
 
-def test_a_backup_locks_what_it_unlocked_even_when_it_fails(monkeypatch, site):  # noqa: F811
+def test_what_was_unlocked_is_locked_again_even_after_a_failure():
     fake = Fake()
-    monkeypatch.setattr(volume, "of", lambda config: fake)
-    with backup._open_volume(site.config):
+    with volume.unlocked(fake):
         assert fake.opened
     assert not fake.opened
-    with pytest.raises(KeyboardInterrupt), backup._open_volume(site.config):
+    with pytest.raises(KeyboardInterrupt), volume.unlocked(fake):
         raise KeyboardInterrupt
     assert not fake.opened
 
 
-def test_a_backup_leaves_open_what_was_open(monkeypatch, site):  # noqa: F811
+def test_what_was_open_is_left_open():
     fake = Fake(opened=True)
-    monkeypatch.setattr(volume, "of", lambda config: fake)
-    with backup._open_volume(site.config):
+    with volume.unlocked(fake):
         pass
     assert fake.opened
 
 
-def test_a_volume_that_will_not_lock_is_said(monkeypatch, site, capsys):  # noqa: F811
-    monkeypatch.setattr(volume, "of", lambda config: Fake(stuck=True))
-    with backup._open_volume(site.config):
+def test_a_volume_that_will_not_lock_is_said(capsys):
+    with volume.unlocked(Fake(stuck=True)):
         pass
     assert "STILL OPEN: target is busy" in capsys.readouterr().out
 
