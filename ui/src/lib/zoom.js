@@ -7,16 +7,30 @@ import { TARGET_H } from "./layout.js";
 // every press looks like the same amount. The slider between them stops anywhere.
 export const SIZES = [95, 125, 165, TARGET_H, 290, 380];
 
+// The sizes the photographs come to rest at: those, and one between each two. A row is up to
+// a fifth taller or shorter than asked for anyway, so nothing finer would show.
+export const RUNGS = SIZES.flatMap((size, i) => (i ? [Math.round(Math.sqrt(SIZES[i - 1] * size)), size] : [size]));
+
+/** The nearest of them.
+ * @param {number} size */
+export function settled(size) {
+  const off = (one) => Math.abs(Math.log(one / size));
+  return RUNGS.reduce((best, one) => (off(one) < off(best) ? one : best));
+}
+
 const LEAST = SIZES[0];
 const MOST = SIZES[SIZES.length - 1];
 
 const KEY = "photos.zoom";
 
-/** The next stop up from this size (`by` 1) or down (-1), or null past either end.
+/** The next stop up from this size (`by` 1) or down (-1), or null past either end. It goes from
+ * what the photographs are at, or a press would only bring the slider to where they are already.
  * @param {number} size
- * @param {number} by */
-export function beyond(size, by) {
-  return (by > 0 ? SIZES.find((one) => one > size) : SIZES.filter((one) => one < size).at(-1)) ?? null;
+ * @param {number} by
+ * @param {number[]} [stops] */
+export function beyond(size, by, stops = SIZES) {
+  const from = settled(size);
+  return (by > 0 ? stops.find((one) => one > from) : stops.filter((one) => one < from).at(-1)) ?? null;
 }
 
 /** How far along the slider a size is, 0 to 100. By ratio and not by px, so that a drag
