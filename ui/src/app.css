@@ -286,6 +286,16 @@ body {
 /* The years have as much room on the photographs' side as on the line's. */
 :root.years {
   --page-right: 21px;
+  --years-right: -3px; /* the line is 3px into the scrollbar */
+}
+
+/* A touch screen's scrollbar takes no room, so there it is the edge of the screen: 6px
+   either side of two figures. */
+@media (pointer: coarse) {
+  :root.years {
+    --page-right: 24px;
+    --years-right: 0px;
+  }
 }
 
 /* Digits that do not change width. Every number on this page sits next to
