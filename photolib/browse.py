@@ -572,6 +572,7 @@ def assignment_sql(query: Query) -> tuple[str, list]:
 _ORDERED = {
     "res": ("huge", "large", "medium", "small", "icon"),
     "size": ("over100mb", "20to100mb", "5to20mb", "1to5mb", "under1mb"),
+    "kind": ("image", "image,video", "video", "raw_image"),
     "taste": ("top10", "top25", "bottom25"),
     "people": ("nobody", "one", "two", "more"),
     "gps": ("yes", "no"),
@@ -582,7 +583,12 @@ _ORDERED = {
 }
 
 LABELS: dict[str, dict[str, str]] = {
-    "kind": {"image": "Photos", "raw_image": "RAW", "video": "Video"},
+    "kind": {
+        "image": "Photos only",
+        "image,video": "Photos and videos",
+        "video": "Videos only",
+        "raw_image": "RAW only",
+    },
     "orient": {
         "landscape": "Landscape",
         "portrait": "Portrait",
@@ -617,7 +623,7 @@ LABELS: dict[str, dict[str, str]] = {
 # dimension is a change to this module and to nothing else, and the header
 # renders whatever it is handed.
 TITLES: dict[str, str] = {
-    "kind": "Media",
+    "kind": "Videos",
     "year": "Year",
     "month": "Month",
     "camera": "Camera",
@@ -636,9 +642,7 @@ TITLES: dict[str, str] = {
 }
 
 HINTS: dict[str, str] = {
-    "kind": "Photos includes RAW: file.kind has three values and still "
-            "photography is two of them. Picking nothing here means stills only, "
-            "so video is counted below but hidden until you ask for it.",
+    "kind": "Photos includes RAW. Videos are hidden until you ask for them.",
     "month": "Any year. Counts are not shown because this one is derived from the "
              "capture time rather than counted per value.",
     "root": "The drive or card a photograph was found on, from the paths that "
@@ -658,6 +662,10 @@ HINTS: dict[str, str] = {
     "lens": "As the camera wrote it. Several bodies record a code rather than a "
             "name.",
 }
+
+# The dimensions that hold one choice at a time rather than a set of ticks. The first
+# option is what the view does when nothing is asked for.
+ONE_OF = frozenset({"kind"})
 
 # Everything one pass has to read to count every dimension at once. Thirteen
 # GROUP BY queries would be ~250 ms each because each visits every tile; this is
@@ -698,7 +706,7 @@ def facets(conn) -> dict:
     corpus, paid once per process because every connection here is read-only and
     the answer cannot change while the server runs. That is the same reasoning
     `GridServer.kind_totals` was built on, and this replaces it: the per-kind
-    figures it served are the `kind` dimension below.
+    figures it served are `kinds` below.
 
     The counts are unconditional -- what the whole library holds, not what the
     current view holds. Cross-filtering them would cost one count per
@@ -769,9 +777,12 @@ def facets(conn) -> dict:
                 "name": name,
                 "title": TITLES[name],
                 "hint": HINTS.get(name),
+                "one": name in ONE_OF,
                 # `month` is the one dimension with no tally: it is derived from
                 # `sort_key` and all twelve are always offered. See `_options`.
-                "options": _options(name, tally.get(name, {})),
+                "options": _options(
+                    name, _media(tally["kind"]) if name == "kind" else tally.get(name, {})
+                ),
             }
             for name in (
                 "kind", "year", "month", "taste", "people", "camera", "lens", "ext", "root",
@@ -800,6 +811,18 @@ MONTHS = (
 )
 
 
+def _media(kinds: dict[str, int]) -> dict[str, int]:
+    """The choices between photographs and videos, as `kind=` takes them, and what each shows."""
+    raw, video = kinds.get("raw_image", 0), kinds.get("video", 0)
+    stills = kinds.get("image", 0) + raw
+    choices = {"image": stills}
+    if video:
+        choices |= {"image,video": stills + video, "video": video}
+    if raw:
+        choices["raw_image"] = raw
+    return choices
+
+
 def _options(name: str, counts: dict) -> list[dict]:
     """One dimension's values, labelled and ordered for a menu."""
     if name == "month":
@@ -820,9 +843,6 @@ def _options(name: str, counts: dict) -> list[dict]:
         items.sort(key=lambda item: order.index(item[0]) if item[0] in order else len(order))
     elif name == "year":
         items.sort(key=lambda item: item[0], reverse=True)
-    elif name == "kind":
-        order = ("image", "raw_image", "video")
-        items.sort(key=lambda item: order.index(item[0]) if item[0] in order else len(order))
     else:
         # Read the data, so the biggest source of photographs is the first thing
         # in the menu. Ties by name, so the order is stable between runs.

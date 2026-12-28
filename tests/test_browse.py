@@ -25,6 +25,7 @@ import pytest
 import synthetic
 
 from photolib import browse, db, migrate
+from photolib.grid import parse_kinds
 
 # id, kind, ext, sort_key, w, h, size, camera, lens, taken_src, gps, quality
 TILES = [
@@ -344,6 +345,21 @@ def test_the_facet_total_is_every_tile(catalog):
     assert counted(catalog, view(kind=["image", "raw_image"])) == (
         facets["kinds"]["image"] + facets["kinds"]["raw_image"]
     )
+
+
+def test_videos_are_out_in_or_all_there_is(catalog):
+    """One choice, whose first option is what the view does when nothing is chosen."""
+    kind = next(d for d in browse.facets(catalog)["dimensions"] if d["name"] == "kind")
+    assert kind["one"]
+    assert [(o["value"], o["label"], o["count"]) for o in kind["options"]] == [
+        ("image", "Photos only", 7),
+        ("image,video", "Photos and videos", 8),
+        ("video", "Videos only", 1),
+        ("raw_image", "RAW only", 1),
+    ]
+    for option in kind["options"]:
+        query = browse.parse({}, kinds=parse_kinds([option["value"]]))
+        assert counted(catalog, query) == option["count"], option
 
 
 def test_the_months_are_always_all_twelve(catalog):
