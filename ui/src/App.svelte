@@ -38,7 +38,6 @@
   import Tuner from "./lib/Tuner.svelte";
   import * as fixes from "./lib/fixes.js";
   import { step } from "./lib/walk.js";
-  import LookSwitch from "./lib/LookSwitch.svelte";
   import { rememberZoom, restoreZoom } from "./lib/zoom.js";
 
   // `/tune` is the grid with the material's controls bolted on: the same header
@@ -1339,8 +1338,6 @@
     {/key}
   {/if}
 </div>
-
-<LookSwitch />
 
 <style>
   .nothing {
