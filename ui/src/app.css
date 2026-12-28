@@ -972,6 +972,12 @@ code,
   opacity: 1;
 }
 
+/* The large picture, over the thumbnail. */
+.tile-photo img + img {
+  position: absolute;
+  inset: 0;
+}
+
 /* ---------------------------------------------------------------- headings */
 
 /* A day's name over its photographs, in the count's lettering and on the page itself: one

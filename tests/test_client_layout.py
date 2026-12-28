@@ -80,6 +80,22 @@ def test_a_row_is_walked_from_its_own_offset():
 
 
 @needs_node
+@pytest.mark.parametrize(
+    ("item", "w", "h", "dpr", "expected"),
+    [
+        ({"w": 6000, "h": 4000}, 570, 380, 1, True),  # the largest zoom
+        ({"w": 4000, "h": 6000}, 253, 380, 1, True),
+        ({"w": 6000, "h": 4000}, 330, 220, 1, False),  # the usual one
+        ({"w": 6000, "h": 4000}, 330, 220, 2, True),  # on a finer screen
+        ({"w": 384, "h": 256}, 570, 380, 2, False),  # it is its own thumbnail
+        ({"w": None, "h": None}, 380, 380, 1, True),
+    ],
+)
+def test_a_tile_outgrows_its_thumbnail(item, w, h, dpr, expected):
+    assert call(LAYOUT, "outgrows", item, w, h, dpr) is expected
+
+
+@needs_node
 def test_the_adapter_reaches_any_named_export():
     """The seam is not `rowBoxes`-shaped. `aspect` is a second export with a
     different signature, and later tickets point the same adapter at the deck
