@@ -11,7 +11,7 @@ It was replaced by three rules: same subject, similar in a row, and similar that
 ## Going back
 
 1. Find the commit that brought the new rules in (`git log --oneline -- archive/stacks-2026-12`) and
-   `git revert` it on a branch of its own, keeping `migrations/020_details.sql` and this folder. The
+   `git revert` it on a branch of its own, keeping `migrations/021_details.sql` and this folder. The
    migration has been applied, and the old code ignores its table.
 2. Land it, update the main checkout and restart the site.
 3. Run `python -m photolib.stacks`. It writes the old levels again within a few minutes.

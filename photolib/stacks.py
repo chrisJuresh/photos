@@ -17,7 +17,9 @@ that agents judged, and what was said of a pair (`together`) beats what is measu
 merge best-first while they still resemble each other as a whole, which is what stops a chain of
 small steps walking across an afternoon. No stack crosses midnight.
 
-A copy of a picture (same image, any date) joins its original whatever the clock says.
+A copy of a picture (same image, any date) joins its original whatever the clock says. So does
+one made from it (`edits`): edited, framed, or back from Instagram. That one is under its
+original at every level, whoever is in it, and never on top of a photograph as the camera took it.
 
 Then the people have the last word. The photograph on top shows everybody who is in the
 stack, and a photograph with nobody in it is never stacked with one of somebody. Where
@@ -42,7 +44,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import db, details, looks, people, taste, together, verdicts
+from photolib import db, details, edits, looks, people, taste, together, verdicts
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds, and how much of that is the average of
@@ -82,6 +84,7 @@ READABLE_FACE = 0.04  # of the frame's height; a smaller one says nothing
 CLEAR_FACE = 0.1  # one this tall has its full say, a smaller one half, a larger up to double
 TWICE = 0.8  # of a body inside another: the detector found one person twice
 EVERYBODY = 100.0  # what each person adds to a cover's score: more than taste and verdicts ever can
+MADE = 1e6  # what an edit is behind its original by: more than people, taste and verdicts together
 UNSCORED = -20.0  # a photograph `taste` has not seen goes under every one it has
 
 _PHOTOS = """
@@ -469,12 +472,13 @@ def assign(
     lost: dict[str, list[tuple[frozenset[str], float]]] | None = None,
     parts: dict[str, bytes] | None = None,
     said: dict[tuple[str, str], tuple[bool, bool]] | None = None,
+    made: dict[str, str | None] | None = None,
 ) -> dict[str, list[tuple[str, str, float]]]:
     """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned.
 
     `lost` is `verdicts.beaten`: a photograph goes down by the most it lost by to any that is
     in its stack and shows as many of its people. So does a copy of it, which nobody was shown.
-    `parts` is `details.read` and `said` is `together.pairs`.
+    `parts` is `details.read`, `said` is `together.pairs` and `made` is `edits.read`.
     """
     if not photos:
         return {level: [] for level in LEVELS}
@@ -499,10 +503,12 @@ def assign(
         twins.setdefault(one, set()).add(other)
         twins.setdefault(other, set()).add(one)
     place = {name: index for index, name in enumerate(names)}
+    made = {place[one]: place.get(other) for one, other in (made or {}).items() if one in place}
+    under = {one: other for one, other in made.items() if other is not None}
     losses = []
     for name, defeats in (lost or {}).items():
         for best, by in defeats if name in place else ():
-            winners = {place[one] for one in best if one in place}
+            winners = {place[one] for one in best if one in place} - set(made)
             copied = {i for i in twins.get(place[name], ()) if not winners & {i, *twins[i]}}
             losses += [(loser, winners, by) for loser in {place[name], *copied}]
 
@@ -510,28 +516,37 @@ def assign(
     # Two moments of one day are two photographs, however alike: a burst is not copies.
     first = originals(
         [(one, other) for one, other in twice
-         if days[one] != days[other] or days[one] < 0 or times[one] == times[other]], times)
+         if not {one, other} & set(under)
+         and (days[one] != days[other] or days[one] < 0 or times[one] == times[other])], times)
     alone = first != np.arange(len(photos))
+    alone[list(under)] = True
+    whole = np.flatnonzero(~np.isin(np.arange(len(photos)), list(under)))
+    # An edit whose original is not here gives way too, but not to one that lacks its people.
+    behind = np.zeros(len(photos))
+    behind[list(made)] = EVERYBODY / 2
+    behind[list(under)] = MADE
     looks_alike = look_alike(
         names, np.where(alone, -1, days), times, vectors, colours, layouts, detail, said or {})
 
     result = {}
     for level, labels in looks_alike.items():
         labels = labels[first]
-        order = np.argsort(labels, kind="stable")
+        order = whole[np.argsort(labels[whole], kind="stable")]
         crowd = np.zeros(len(photos))
         for stack in np.split(order, np.flatnonzero(np.diff(labels[order])) + 1):
             for part, shown in by_people(stack.tolist(), found, answers):
                 labels[part], crowd[part] = part[0], shown
+        for one, original in under.items():
+            labels[one] = labels[original]
         down = np.zeros(len(photos))
         for loser, winners, by in losses:
             if any(labels[one] == labels[loser] and crowd[one] >= crowd[loser] for one in winners):
                 down[loser] = max(down[loser], by)
         earliest: dict[int, str] = {}
-        for index, label in enumerate(labels):  # photos are in capture order
-            earliest.setdefault(int(label), names[index])
+        for index in whole:  # photos are in capture order
+            earliest.setdefault(int(labels[index]), names[index])
         result[level] = [
-            (names[index], earliest[int(label)], float(scores[index] - down[index] + EVERYBODY * crowd[index]))
+            (names[index], earliest[int(label)], float(scores[index] - down[index] + EVERYBODY * crowd[index] - behind[index]))
             for index, label in enumerate(labels)
         ]
     return result
@@ -567,6 +582,7 @@ def run(
         count_people(conn)
         taste.fill(conn, config.substrate_root, taster=taster)
         details.fill(conn, config.substrate_root, encoder=reader)
+        edits.fill(conn, config.substrate_root, encoder=fill.get("encoder", looks.load_encoder))
         started = time.perf_counter()
         photos = conn.execute(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)
@@ -574,7 +590,7 @@ def run(
         labels = verdicts.path(config)
         assigned = assign(
             photos, verdicts.beaten(conn, verdicts.read(labels)), details.read(conn),
-            together.pairs(conn, together.read(labels)))
+            together.pairs(conn, together.read(labels)), edits.read(conn))
         store(conn, assigned)
         for level, rows in assigned.items():
             print(f"{level:9} {len(rows):,} photographs in {len({r[1] for r in rows}):,} tiles")
