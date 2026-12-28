@@ -5,7 +5,11 @@ by-day tree in place, read-only, as the external library whose import path is
 `LIBRARY_ROOT`. So there is nothing to upload. What Immich cannot know is which
 photographs belong together, or which of its photographs are these: this pass has it
 scan for new files, mirrors the grid's stacks, and puts every tile in the album `ALBUM`.
-A backup ends by running it.
+
+**Not in use since 2026-12-28.** The owner took the vault out of Immich, because whatever
+Immich can read, everybody with sudo on that server can read. Do not run this, or `--upload`,
+against it. The backup is locked away (`photolib.volume`), and the website is the way to see
+the photographs from elsewhere (`photolib.publish`).
 
 An Immich *stack* here is one stack of the grid at its default level, the owner's
 corrections and chosen covers included, with every RAW beside its JPEG and the cover on

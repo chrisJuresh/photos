@@ -1,8 +1,8 @@
-"""The encrypted volume on the server that the backup and Immich's previews live in.
+"""The encrypted volume on the server that the backup is in.
 
     python -m photolib.volume            whether it is open
-    python -m photolib.volume unlock     after the server restarts; a backup does this by itself
-    python -m photolib.volume lock       stops the owner's Immich and closes it
+    python -m photolib.volume unlock     a backup does this by itself, and locks it again
+    python -m photolib.volume lock       closes it
     python -m photolib.volume key        prints the key, to keep in a password manager
 
 `VOLUME` is one LUKS2 file, mounted on the folder above the backup target. Without the key
@@ -14,7 +14,8 @@ the server on standard input: it is never written there, and never on a command 
 computer is lost, so is the blob, which is what the copy in a password manager is for.
 
 Closed, the folder is empty and nothing can be written in it, so no backup can land beside
-the volume instead of in it, and the owner's Immich does not start.
+the volume instead of in it. It is kept closed except while a backup runs. Nothing on the server
+reads it: the owner's Immich shows other photographs, and not these.
 """
 
 from __future__ import annotations
@@ -30,10 +31,9 @@ from photolib.config import Config, load
 
 VOLUME = "/mnt/bay6/photolib-encrypted/volume.luks"
 MAPPED = "photolib"  # its name under /dev/mapper
-IMMICH = "immich-chris_server"  # the container that reads it
 KEY_FILE = ".photolib-volume-key"  # in the home directory
 
-# $1 is where it is mounted, $2 the volume, $3 its mapped name, $4 the container.
+# $1 is where it is mounted, $2 the volume, $3 its mapped name.
 _STATUS = 'if mountpoint -q "$1"; then echo open; else echo closed; fi'
 
 _UNLOCK = r"""
@@ -42,12 +42,13 @@ if ! mountpoint -q "$1"; then
   [ -e "/dev/mapper/$3" ] || cryptsetup open --key-file - "$2" "$3"
   mount -o noatime,nosuid,nodev "/dev/mapper/$3" "$1"
 fi
-docker start "$4" > /dev/null
 """
 
 _LOCK = r"""
-docker stop "$4" > /dev/null
-if mountpoint -q "$1"; then umount "$1"; fi
+for wait in 1 2 4 8 0; do  # it can be busy for a moment after the last file in it is closed
+  mountpoint -q "$1" || break
+  if [ $wait = 0 ]; then umount "$1"; else umount "$1" 2> /dev/null || sleep $wait; fi
+done
 if [ -e "/dev/mapper/$3" ]; then cryptsetup close "$3"; fi
 """
 
@@ -77,7 +78,7 @@ class Volume:
         self.target, self.read_key = target, read_key
 
     def _run(self, script: str, key: bytes = b"") -> str:
-        args = (script, VOLUME, MAPPED, IMMICH)
+        args = (script, VOLUME, MAPPED)
         return self.target.as_root(*args, feed=lambda stdin: stdin.write(key)).decode().strip()
 
     def is_open(self) -> bool:

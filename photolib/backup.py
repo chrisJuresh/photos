@@ -10,13 +10,12 @@
 Only what the target lacks is sent, in batches, so an interrupted run costs one
 batch and a re-run carries on. Photographs are never deleted from the target.
 
-A backup of the photographs to config.toml's own target ends by having Immich, which
-reads the by-day tree there, look for new ones, stack them as the grid does, and add
-them to its album, and by bringing the website there up to date (`photolib.publish`).
+A backup of the photographs to config.toml's own target ends by bringing the website there
+up to date (`photolib.publish`).
 
 Only the gallery goes: no original, preview or blur of a photograph that was triaged
-out. What does go is in an encrypted volume (`photolib.volume`), which this unlocks if the
-server has restarted. While it is open, the account that sent it and sudo can read it.
+out. What does go is in an encrypted volume (`photolib.volume`), which this unlocks and then
+locks again. While it is open, the account that sent it and sudo can read it.
 `RESTORE` below is the layout, and is written there as RESTORE.md.
 
 The API key in `.env` is never sent. This reads the vault on `G:`; leave the drive
@@ -26,6 +25,7 @@ alone while it runs.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -36,7 +36,7 @@ import sqlite3
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -734,12 +734,28 @@ def _restore_main(argv: list[str]) -> int:
     return _finish(problems)
 
 
-def _open_volume(config: Config) -> None:
-    """config.toml's own target is inside an encrypted volume, locked since the server last started."""
+@contextlib.contextmanager
+def _open_volume(config: Config) -> Iterator[None]:
+    """config.toml's own target is inside an encrypted volume, which is locked except while this runs."""
     encrypted = volume.of(config)
-    if encrypted and not encrypted.is_open():
-        _say("Unlocking the encrypted volume on the server.")
+    if encrypted is None:
+        yield
+        return
+    if encrypted.is_open():  # another run may be using it
+        _say("The encrypted volume on the server was already open, and will be left open.")
+        yield
+        return
+    _say("Unlocking the encrypted volume on the server.")
+    try:
         encrypted.unlock()
+        yield
+    finally:
+        try:
+            encrypted.lock()
+            _say("Locked the encrypted volume again.")
+        except (TargetError, OSError) as exc:
+            _say(f"THE ENCRYPTED VOLUME IS STILL OPEN: {exc}")
+            _say("Close it with: python -m photolib.volume lock")
 
 
 def _publish(config: Config) -> None:
@@ -777,8 +793,11 @@ def _backup_main(argv: list[str]) -> int:
     target = open_target(args.target or config.backup_target)
     if isinstance(target, LocalTarget) and target.root.is_relative_to(config.vault_root):
         raise BackupRefused("the target is inside the vault it would back up")
-    if not args.target:
-        _open_volume(config)
+    with contextlib.nullcontext() if args.target else _open_volume(config):
+        return _run(args, config, target)
+
+
+def _run(args: argparse.Namespace, config: Config, target: LocalTarget | SshTarget) -> int:
     if args.verify is not False:
         problems = verify(config, target, sample=args.verify, repair=args.repair)
         _say("Everything checked is intact." if not problems else f"{len(problems):,} problems:")
@@ -789,7 +808,6 @@ def _backup_main(argv: list[str]) -> int:
     else:
         _say(f"{target}: {report.sent:,} files sent ({report.sent_bytes / 1e9:,.2f} GB).")
         if "photos" in args.only and not args.target:
-            immich.mirror_library(config)  # it reads the by-day tree; the backup stands either way
             _publish(config)
     return _finish(report.problems)
 
