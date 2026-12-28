@@ -9,7 +9,9 @@ import gzip
 import http.client
 import json
 import re
+import socket
 import threading
+import time
 import zlib
 from pathlib import Path
 from urllib.parse import urlencode
@@ -186,9 +188,16 @@ def test_wrong_passwords_are_refused_and_then_not_even_tried(site, monkeypatch):
 
 def test_one_address_does_not_lock_out_another(site):
     for _ in range(hosted.TRIES):
-        site.server.tries.missed("2001:db8:0:1::/64")
+        site.server.tries.missed({"2001:db8:0:1::/64": hosted.TRIES})
     assert site.sign_in(CF_Connecting_IP="2001:db8:0:1::5").status == 429
     assert site.sign_in(CF_Connecting_IP="2001:db8:0:2::5").status == 303
+
+
+def test_a_block_of_addresses_runs_out_of_tries_together(site):
+    for n in range(hosted.WIDE_TRIES):
+        assert site.sign_in("not the password", CF_Connecting_IP=f"2001:db8:0:{n:x}::5").status == 403
+    assert site.sign_in(CF_Connecting_IP="2001:db8:0:ffff::5").status == 429
+    assert site.sign_in(CF_Connecting_IP="2001:db8:1::5").status == 303
 
 
 def test_a_form_on_another_site_cannot_sign_in_or_out(site):
@@ -248,3 +257,65 @@ def test_a_long_or_strange_form_is_refused(site):
     assert site.ask("POST", "/login", body=b"password=" + b"x" * 9000, **form).status == 413
     assert site.ask("POST", "/login", body=b"{}", Origin=ORIGIN, Content_Type="application/json").status == 415
     assert site.sign_in("").status == 400
+    many = b"&".join(b"a=1" for _ in range(20))
+    assert site.ask("POST", "/login", body=many, **form).status == 400
+
+
+def raw(site, data: bytes, wait: float = 5) -> bytes:
+    """Everything the server says to these bytes on one connection, until it closes it."""
+    with socket.create_connection(site.server.server_address, timeout=wait) as conn:
+        conn.sendall(data)
+        said = b""
+        while more := conn.recv(65536):
+            said += more
+        return said
+
+
+@pytest.mark.parametrize("how", [
+    b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nContent-Length: %d\r\n\r\n",
+    b"HEAD /healthz HTTP/1.1\r\nHost: gallery.test\r\nContent-Length: %d\r\n\r\n",
+    b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nContent-Length: 0\r\nContent-Length: %d\r\n\r\n",
+    b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nTransfer-Encoding: chunked\r\nX: %d\r\n\r\n",
+    b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nnonsense\r\nContent-Length: %d\r\n\r\n",
+    b"POST /logout HTTP/1.1\r\nHost: gallery.test\r\nOrigin: https://gallery.test\r\nContent-Length: %d\r\n\r\n",
+])
+def test_a_request_cannot_hide_another_inside_it(site, how):
+    # The tunnel shares a connection between people: an answer too many is somebody else's.
+    hidden = b"GET /login HTTP/1.1\r\nHost: gallery.test\r\n\r\n"
+    said = raw(site, how % len(hidden) + hidden)
+    assert said.count(b"HTTP/1.1 ") == 1
+    assert b"connection: close" in said.lower()
+
+
+def test_a_form_that_trickles_is_given_up_on(site, monkeypatch):
+    monkeypatch.setattr(hosted, "FORM_SECONDS", 0.3)
+    head = (
+        b"POST /login HTTP/1.1\r\nHost: gallery.test\r\nOrigin: https://gallery.test\r\n"
+        b"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 500\r\n\r\npassword="
+    )
+    started = time.monotonic()
+    assert raw(site, head).startswith(b"HTTP/1.1 408")
+    assert time.monotonic() - started < 4
+
+
+def test_there_is_only_room_for_so_many_connections(site):
+    site.server.room = threading.BoundedSemaphore(1)
+    with socket.create_connection(site.server.server_address, timeout=5) as held:
+        held.sendall(b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert held.recv(100).startswith(b"HTTP/1.1 204")
+        with pytest.raises((OSError, http.client.HTTPException)):
+            site.ask("GET", "/healthz")
+    for _ in range(50):  # the thread that held it has to notice
+        try:
+            assert site.ask("GET", "/healthz").status == 204
+            break
+        except (OSError, http.client.HTTPException):
+            time.sleep(0.05)
+    else:
+        pytest.fail("the room was never given back")
+
+
+def test_plain_http_is_sent_to_https_before_a_password_is_typed(site):
+    answer = site.ask("GET", "/login", X_Forwarded_Proto="http")
+    assert (answer.status, answer.getheader("Location")) == (303, f"{ORIGIN}/")
+    assert site.ask("GET", "/login", X_Forwarded_Proto="https").status == 200

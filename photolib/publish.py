@@ -12,7 +12,9 @@ by the next run.
 
 Each file is encrypted here (`photolib.sealed`) before it is sent, and kept beside the
 catalog in `hosted`, so a run makes only what is new. `hosted/key` is the library key. If it
-is lost, delete `hosted` here and `data` on the server, and publish again.
+is lost, or somebody else may have it, delete `hosted` here and `data` on the server, and
+publish again. A new password alone does not shut out a person who has both the old one and
+an old copy of the server's `key.json`, since it locks the same key.
 """
 
 from __future__ import annotations
@@ -299,6 +301,7 @@ def _ask_password(config: Config) -> None:
         raise PublishRefused("those were not the same; nothing was changed")
     set_password(config, password)
     print("The password is set. Anybody who was signed in has been signed out.")
+    print("If the old one was found out, see the end of `python -m photolib.publish --help` as well.")
 
 
 # --- the site itself ---------------------------------------------------------

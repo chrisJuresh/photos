@@ -19,6 +19,7 @@ it: whoever is on the server, or in another container, meets this same sign-in.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import gzip
 import hashlib
 import ipaddress
@@ -43,7 +44,10 @@ CATALOG_FILE = "catalog"
 
 COOKIE = "__Host-photos"
 MAX_FORM = 8192  # a password of MAX_PASSWORD, percent-encoded, is smaller than this
+FORM_SECONDS = 10  # for all of it
+MAX_CONNECTIONS = 400  # a thread each, under the container's limit
 TRIES = 8  # wrong passwords from one address
+WIDE_TRIES = 40  # and from an IPv6 /48, which one person can hold and a phone network shares
 TRIES_SECONDS = 15 * 60
 MAX_ADDRESSES = 10_000
 SCRYPT_WAIT = 10  # seconds one sign-in waits for another's
@@ -95,21 +99,24 @@ class Tries:
         since = self.now() - TRIES_SECONDS
         return [at for at in self._missed.get(address, []) if at > since]
 
-    def allowed(self, address: str) -> bool:
+    def allowed(self, addresses: dict[str, int]) -> bool:
+        """Each address with how many wrong passwords it may have."""
         with self._lock:
-            return len(self._recent(address)) < TRIES
+            return all(len(self._recent(address)) < most for address, most in addresses.items())
 
-    def missed(self, address: str) -> None:
+    def missed(self, addresses: dict[str, int]) -> None:
         with self._lock:
-            recent = [*self._recent(address), self.now()]
-            self._missed.pop(address, None)  # to the end, so the stalest are dropped first
-            self._missed[address] = recent
+            for address in addresses:
+                recent = [*self._recent(address), self.now()]
+                self._missed.pop(address, None)  # to the end, so the stalest are dropped first
+                self._missed[address] = recent
             while len(self._missed) > MAX_ADDRESSES:
                 del self._missed[next(iter(self._missed))]
 
-    def forget(self, address: str) -> None:
+    def forget(self, addresses: dict[str, int]) -> None:
         with self._lock:
-            self._missed.pop(address, None)
+            for address in addresses:
+                self._missed.pop(address, None)
 
 
 class HostedServer(grid.GridServer):
@@ -121,6 +128,7 @@ class HostedServer(grid.GridServer):
         self.data, self.sessions = data, sealed.Sessions(sessions)
         self.tries = Tries()
         self.scrypt = threading.Lock()  # 256 MB each, so one at a time
+        self.room = threading.BoundedSemaphore(MAX_CONNECTIONS)
         # What GridServer's memos live in. Its own __init__ is for a computer with a library on it.
         self._totals_lock = threading.Lock()
         self._facets = None
@@ -147,8 +155,27 @@ class HostedServer(grid.GridServer):
             *(Path(module.__file__).read_bytes() for module in (grid, grid.browse, sys.modules[__name__])),
         )
         ThreadingHTTPServer.__init__(self, address, HostedHandler)
+        self.origin = origin
         self.allowed_hosts = frozenset({urlsplit(origin).netloc})
         self.allowed_origins = frozenset({origin})
+
+    # -- connections ------------------------------------------------------
+
+    def process_request(self, request, client_address) -> None:
+        if not self.room.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.room.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.room.release()
 
     # -- the lock ---------------------------------------------------------
 
@@ -239,6 +266,27 @@ class HostedHandler(grid.GridHandler):
 
     server: HostedServer
 
+    def parse_request(self) -> bool:
+        """Refuses a request whose end is not certain.
+
+        The tunnel sends different people's requests down one connection. Bytes left over from
+        one would be read as the next, and everybody after it would be given the answer meant
+        for somebody else, a session's cookie included.
+        """
+        if not super().parse_request():
+            return False
+        lengths = self.headers.get_all("Content-Length", [])
+        if (
+            self.headers.defects
+            or "Transfer-Encoding" in self.headers
+            or len(lengths) > 1
+            or (self.command != "POST" and lengths not in ([], ["0"]))
+        ):
+            self.close_connection = True
+            self._respond(400)
+            return False
+        return True
+
     # -- answering --------------------------------------------------------
 
     def _respond(self, status: int, body: bytes = b"", headers: tuple = ()) -> None:
@@ -251,6 +299,8 @@ class HostedHandler(grid.GridHandler):
             if len(body) > 1000 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
                 body = gzip.compress(body, 6, mtime=0)
                 own.append(("Content-Encoding", "gzip"))
+        if self.close_connection:
+            own.append(("Connection", "close"))
         self.send_response(status)
         for name, value in (*own, *headers):
             self.send_header(name, value)
@@ -281,16 +331,18 @@ class HostedHandler(grid.GridHandler):
                 return value
         return None
 
-    def _address(self) -> str:
-        """Whose wrong passwords these are. An IPv6 household has a /64 to pick from."""
+    def _addresses(self) -> dict[str, int]:
+        """Whose wrong passwords these are, and how many they may have. An IPv6 household has
+        at least a /64 to pick from."""
         given = self.headers.get("CF-Connecting-IP") or self.client_address[0]
         try:
             address = ipaddress.ip_address(given.strip())
         except ValueError:
-            return "unknown"
+            return {"unknown": TRIES}
         if address.version == 6:
-            return str(ipaddress.ip_network((address, 64), strict=False))
-        return str(address)
+            near, wide = (str(ipaddress.ip_network((address, bits), strict=False)) for bits in (64, 48))
+            return {near: TRIES, wide: WIDE_TRIES}
+        return {str(address): TRIES}
 
     def _own_origin(self) -> bool:
         return self.headers.get("Origin") in self.server.allowed_origins
@@ -304,6 +356,9 @@ class HostedHandler(grid.GridHandler):
             return
         if not self._host_ok():
             self._fail(403, "host")
+            return
+        if self.headers.get("X-Forwarded-Proto") == "http":
+            self._go(f"{self.server.origin}/")  # before a password can be typed into it
             return
         if path == "/login.css":
             self._kept(self.server.build, "text/css; charset=utf-8", lambda: self.server.login_css)
@@ -403,10 +458,29 @@ class HostedHandler(grid.GridHandler):
             self._refuse_body()
             self._fail(404)
 
+    def _form(self, length: int) -> bytes | None:
+        """The body, or None if it is not all here in time, however it trickles."""
+        until = time.monotonic() + FORM_SECONDS
+        body = b""
+        try:
+            while len(body) < length:
+                self.connection.settimeout(max(until - time.monotonic(), 0.01))
+                if not (more := self.rfile.read1(length - len(body))):
+                    break
+                body += more
+        except TimeoutError:
+            pass
+        finally:
+            self.connection.settimeout(self.timeout)
+        if len(body) < length:
+            self.close_connection = True
+            return None
+        return body
+
     def _sign_in(self) -> None:
         length = self.headers.get("Content-Length") or ""
         kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if self.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,6}", length):
+        if not re.fullmatch(r"[0-9]{1,6}", length):
             self._refuse_body()
             self._fail(411, "body")
             return
@@ -414,9 +488,15 @@ class HostedHandler(grid.GridHandler):
             self._refuse_body()
             self._fail(413 if int(length) > MAX_FORM else 415, "body")
             return
-        form = parse_qs(self.rfile.read(int(length)).decode("utf-8", "replace"), max_num_fields=8)
-        password = form.get("password", [""])[0]
-        server, address = self.server, self._address()
+        if (body := self._form(int(length))) is None:
+            self._fail(408, "body")
+            return
+        try:
+            password = parse_qs(body.decode("utf-8", "replace"), max_num_fields=8).get("password", [""])[0]
+        except ValueError:
+            self._fail(400, "body")
+            return
+        server, address = self.server, self._addresses()
         if server.lock_document() is None or not password:
             self._login(400, "" if password else "Enter the password.")
             return
@@ -445,6 +525,14 @@ class HostedHandler(grid.GridHandler):
         ),))
 
 
+def _private_memory() -> None:
+    """The library key is in it. No crash dump, whatever collects them on the server, and no
+    other process of the same account may read it. Root still can."""
+    PR_SET_DUMPABLE = 4
+    if sys.platform == "linux" and ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0):
+        raise OSError(ctypes.get_errno(), "prctl")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m photolib.hosted")
     parser.add_argument("--data", type=Path, required=True, help="what photolib.publish sends")
@@ -455,6 +543,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not re.fullmatch(r"https://[a-z0-9.-]+", args.origin):
         parser.error("--origin is https:// and a name")
+    _private_memory()
     server = HostedServer((args.bind, args.port), args.data, args.sessions, args.origin)
     threading.Thread(target=server.tend, daemon=True).start()
     print(f"serving {args.origin} on {args.bind}:{args.port}", flush=True)

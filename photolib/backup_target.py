@@ -356,7 +356,7 @@ while IFS= read -r f; do
 done
 """
 
-_PRUNE = 'cd "$1"; while IFS= read -r f; do case $f in data/catalog-*.sqlite3|p/??/*) rm -f -- "$f";; esac; done'
+_PRUNE = 'cd "$1"; while IFS= read -r f; do case $f in data/catalog-*.sqlite3|p/[0-9a-f][0-9a-f]/*) rm -f -- "$f";; esac; done'
 
 # stdin is the wanted list and then `.end`; without that line it was cut short, and
 # acting on it would remove names that are still wanted.
