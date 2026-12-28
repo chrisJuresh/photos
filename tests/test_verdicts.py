@@ -60,7 +60,7 @@ def test_a_verdict_follows_a_tile_to_the_file_that_stands_for_it_now(library):
                     "VALUES ('raw', 1, '.rw2', 'raw_image', 'published', '{}')")
     library.execute("INSERT INTO photo_member SELECT 'raw', id FROM photo WHERE rep_sha256 = ?", (NAMES[0],))
     lost = verdicts.beaten(library, [verdict(["raw", NAMES[1]], ["raw"], 3)])
-    assert lost == {NAMES[1]: [(frozenset({NAMES[0]}), 3 * verdicts.JUDGED)]}
+    assert lost == {NAMES[1]: [frozenset({NAMES[0]})]}
 
 
 def test_only_a_stack_whose_cover_was_never_compared_is_asked_about(library):
