@@ -45,11 +45,12 @@ SIDE = 384
 POINTS = 500
 WHITE = 244  # of 255, in every channel
 EDGE = 0.008  # of the side; a white border on two opposite sides, at least this deep, is a frame
-RESEMBLE = 0.35  # cosine; less alike than this is not worth laying over
-NEAREST = 14
+RESEMBLE = 0.4  # cosine; less alike than this is not worth laying over
+NEAREST = 8
 RATIO = 0.72
 FITTED = 12  # points that must agree on how one lies over the other
 COVERED = 0.55  # of the edit, by its original
+SETTLED = 0.95  # so nearly the same that no other needs trying
 AGREE = 0.7  # mean local correlation. Other shots of one scene reach 0.6, edits start at 0.73
 WORKERS = 6
 
@@ -202,14 +203,16 @@ def fill(
         moments[row[1][:19]].append(index)
 
     def possible(index: int) -> list[int]:
-        """What it may have been made from: whatever it resembles that is less made than it."""
+        """What it may have been made from, the likeliest first: whatever was taken at the same
+        second or resembles it, and is less made than it."""
         allowed = made < made[index]
         if not new[index]:
             allowed &= new  # it has been laid over the others before
         alike = np.where(allowed, vectors @ vectors[index], -1)
         near = np.argpartition(-alike, min(NEAREST, len(alike) - 1))[:NEAREST]
-        chosen = [int(i) for i in near if alike[i] > RESEMBLE]
-        return chosen + [i for i in moments[photos[index][1][:19]] if allowed[i] and i not in chosen]
+        moment = {i for i in moments[photos[index][1][:19]] if allowed[i]}
+        chosen = moment | {int(i) for i in near if alike[i] > RESEMBLE}
+        return sorted(chosen, key=lambda i: (made[i], i not in moment, -alike[i]))
 
     @lru_cache(2048)
     def seen(index: int) -> tuple | None:
@@ -218,13 +221,16 @@ def fill(
 
     def original(index: int) -> str | None:
         mine = seen(index)
-        scored = [
-            (agreement(mine, theirs), made[other] == 0, other)
-            for other in possible(index) if mine and (theirs := seen(other))
-        ]
-        fits = [one for one in scored if one[0] >= AGREE]
-        # The camera's own before a cleaner edit of it.
-        return names[max(fits, key=lambda one: (one[1], one[0]))[2]] if fits else None
+        fits = []
+        for other in possible(index) if mine else ():
+            theirs = seen(other)
+            fit = agreement(mine, theirs) if theirs else 0.0
+            if fit >= AGREE:
+                # The camera's own before a cleaner edit of it.
+                fits.append((made[other] == 0, fit, other))
+            if fit >= SETTLED:
+                break
+        return names[max(fits)[2]] if fits else None
 
     with ThreadPoolExecutor(WORKERS) as pool:
         found = dict(zip(want, pool.map(original, want)))
