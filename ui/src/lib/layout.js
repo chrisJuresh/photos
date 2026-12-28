@@ -13,6 +13,8 @@ export const GAP = 4;
 // `tall` below.
 /** @type {number} */
 export const TARGET_H = 220;
+/** The most the zoom gives. */
+export const LARGEST_H = 380;
 
 // How a stack is drawn: its other photographs stand behind the cover like a deck of
 // cards, square on, each showing a strip of itself above the one in front. `steps` is
@@ -93,6 +95,12 @@ const PARTWAY = 0.12;
 const NARROW = 960; // a sheet no wider than this, as a phone's is either way up, has only full rows
 const MIXED = 0.02; // what is wrong there with a row that ends one day and starts another
 const TALLEST = 800; // but one photograph is not made taller than this to fill the width
+
+// On a phone held upright the largest zoom is one photograph to a row, a portrait being as wide
+// as a landscape and so taller. These are heights for each px of the sheet's width.
+const UPRIGHT = 640; // as wide as a sheet is there, at most
+const ALONE = 1.5; // what rows aim for: a 2:3 portrait's
+const ALONE_TALLEST = 3; // in place of `TALLEST`, so that a tall screenshot fills its row too
 
 // A stack stands where its first photograph does and is dated by its cover, which can be
 // from the other side of midnight. So a tile's day is what the next few agree the sheet
@@ -209,7 +217,9 @@ function pack(source, from, avail, atEnd, emit, look, order, beside, tall) {
   const sizes = measure(source, from, avail, look, order, beside);
   // Half a photograph more in a row than would fill it at `tall`. That is next to nothing on a
   // desktop, and on a phone it is three portraits across and not two.
-  const aim = tall / (1 + (UNDER * tall) / avail);
+  const alone = avail <= UPRIGHT && tall >= LARGEST_H;
+  const aim = alone ? avail * ALONE : tall / (1 + (UNDER * tall) / avail);
+  const tallest = alone ? avail * ALONE_TALLEST : TALLEST;
   const full = avail <= NARROW;
   let start = from;
   let end = from;
@@ -220,7 +230,7 @@ function pack(source, from, avail, atEnd, emit, look, order, beside, tall) {
     const rows = cut(start, end, aim, last, full, sizes);
     if (!last) rows.length = Math.max(1, rows.length - HELD);
     for (const row of rows) {
-      const loose = row.short || row.height > TALLEST;
+      const loose = row.short || row.height > tallest;
       emit(row.from, row.to, Math.round(loose ? aim : row.height), loose);
       start = row.to;
     }

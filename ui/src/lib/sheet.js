@@ -284,7 +284,7 @@ export function createSheet(canvas, sentinel, options) {
     img.addEventListener("error", () => el.classList.add("missing"));
     photo.appendChild(img);
     el.appendChild(photo);
-    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, coming: null, edge: 0, thumbed: false, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
+    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, coming: null, halt: null, edge: 0, thumbed: false, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
     if (options.extend) options.extend(el);
     return el;
   }
@@ -423,20 +423,22 @@ export function createSheet(canvas, sentinel, options) {
   async function focus(el, s, long) {
     const bits = parts.get(el);
     const img = new Image();
-    bits.coming?.removeAttribute("src"); // calls off the request
+    callOff(bits);
     bits.coming = img;
+    const halted = new Promise((_, reject) => (bits.halt = reject));
     bits.edge = edgeFor(long);
     img.alt = "";
     img.draggable = false;
     img.src = large(s, long);
     sharpening++;
     try {
-      await img.decode().catch((err) => {
+      const ready = img.decode().catch((err) => {
         if (bits.coming !== img || hosted || bits.edge === edgeFor(Infinity)) throw err;
         bits.edge = edgeFor(Infinity); // the one between is not made yet
         img.src = large(s);
         return img.decode();
       });
+      await Promise.race([ready, halted]);
       if (bits.coming === img) clarify(bits, s, img);
     } catch {
       if (bits.coming === img) {
@@ -463,10 +465,18 @@ export function createSheet(canvas, sentinel, options) {
     if (keepsakes.size > KEEPSAKES) keepsakes.delete(keepsakes.keys().next().value);
   }
 
+  // Call off the request for a larger picture. Chrome can leave the `decode` of one waiting for
+  // ever, and it would go on counting as one of the `SHARPENERS`.
+  function callOff(bits) {
+    bits.coming?.removeAttribute("src");
+    bits.coming = null;
+    bits.halt?.();
+  }
+
   function blunt(bits) {
     bits.sharp?.remove();
-    bits.coming?.removeAttribute("src"); // calls off the request
-    bits.sharp = bits.coming = null;
+    callOff(bits);
+    bits.sharp = null;
     bits.edge = 0;
   }
 
