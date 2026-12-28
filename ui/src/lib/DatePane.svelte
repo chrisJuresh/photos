@@ -225,7 +225,9 @@
   /* The bar reaches the edge. */
   @media (max-width: 1240px) {
     .edge {
-      top: calc(var(--header-top) + var(--header-h) + var(--s-5));
+      top: var(--rail-top, calc(var(--header-top) + var(--header-h) + var(--s-5)));
+      bottom: calc(var(--s-5) + var(--foot-h, 0px));
+      visibility: var(--rail, visible);
     }
   }
 
