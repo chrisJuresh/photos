@@ -64,9 +64,10 @@ export function aspect(item) {
 // move. That is the whole of "no layout shift"; there is no measuring step anywhere.
 //
 // Under a sort by date each day has its date: above it, under a heading, or beside its first
-// photograph. A day runs on from one row to the next and the day after it follows on the same
-// row, as sentences do. Were each day to fill rows of its own, their heights would be whatever
-// its number of photographs made them.
+// photograph. Days that fit on a row share it with their neighbours and are never cut in two. A
+// longer one has rows to itself, so that no photograph is under another day's date. Where that
+// leaves too little to fill a row, its end is left empty: were it filled, its height would be
+// whatever the number of photographs made it.
 
 export const DAY_GAP = 28; // between two days on one row
 const HEAD = 34; // the line a day's name is on, above its photographs
@@ -77,9 +78,13 @@ const BESIDE_GAP = 14; // more room between that and the day before, so it reads
 const AHEAD = 6; // about how many rows are arranged together
 const HELD = 2; // and how many of those are arranged again with what follows
 const STRETCH = 300 / TARGET_H; // a row that would have to be taller than this many of `tall` is not filled
-const LAST = 1.05; // nor is the last one, past this many of the height the others are near
 const UNDER = 0.375; // half the width of a portrait, for each px of its height
-const SPLIT = 0.001; // what starting a row partway through a day costs: as much as 3% of height
+const FITS = 0.95; // a day that fills a row at this many of the usual height or more is not cut
+
+// What is wrong with a row, to be weighed against the square of how far its height is off: that
+// its end is empty, and that all of it is.
+const SHORT = 0.002;
+const EMPTY = 0.01;
 
 // A stack stands where its first photograph does and is dated by its cover, which can be
 // from the other side of midnight. So a tile's day is what the next few agree the sheet
@@ -124,8 +129,10 @@ function measure(source, from, avail, look, order, beside) {
   return {
     /** How wide `a` up to `b` are, for each px of height. */
     wide: (a, b) => sums[b - from] - sums[a - from],
-    /** Whether a row may start at `at` without cutting a day in two. */
-    whole: (at) => !order || started(at, at + 1) > 0,
+    /** How many days start from `a` up to `b`. */
+    started,
+    /** Whether a day starts at `at`. Without an `order` the sheet is all one. */
+    starts: (at) => started(at, at + 1) > 0,
     /** `a` up to `b` on one row: the height that fills it. */
     fill(a, b) {
       const inside = started(a + 1, b); // days that start after the row does
@@ -136,29 +143,51 @@ function measure(source, from, avail, look, order, beside) {
   };
 }
 
-// The way to cut `from` up to `to` into rows that are the most nearly `tall`. The last may be
-// short, there being nothing after it to fill it with.
-function cut(from, to, tall, { fill, whole }) {
-  const costs = new Float64Array(to - from + 1); // of the best way to cut all before each place
-  const begins = new Int32Array(costs.length); // and where the last row of that way starts
+// The way to cut `from` up to `to` into rows that are the most nearly `aim` tall. Unless this is
+// the `last` of the sheet the final row is only the start of one, so it may be short for nothing.
+function cut(from, to, aim, last, { fill, starts, started }) {
+  const count = to - from;
+  const long = new Uint8Array(count); // whether each is of a day with rows to itself
+  for (let a = from, end; a < to; a = end) {
+    end = a + 1;
+    while (end < to && !starts(end)) end++;
+    if (!starts(a) || fill(a, end) < aim * FITS) long.fill(1, a - from, end - from);
+  }
+  // Whether one row may end there and the next start: not inside a day that fits on one.
+  const open = (at) => at === from || at === to || starts(at) || long[at - from] === 1;
+
+  const costs = new Float64Array(count + 1).fill(Infinity); // of the best way to cut all before each place
+  const begins = new Int32Array(count + 1); // where the last row of that way starts
+  const shorts = new Uint8Array(count + 1); // and whether its end is empty
+  costs[0] = 0;
   for (let b = from + 1; b <= to; b++) {
-    let least = Infinity;
+    if (!open(b)) continue;
+    const ends = b === to ? last : starts(b); // whether the row may be short
+    const alone = long[b - 1 - from];
     for (let a = b - 1; a >= from; a--) {
+      if (long[a - from] !== alone || (alone && started(a + 1, b))) break; // another day's
+      if (!open(a)) continue;
       const height = fill(a, b);
-      const off = b === to && height > tall ? 0 : Math.log(height / tall) ** 2;
-      if (height < tall && off >= least) break; // rows only get lower as they get longer
-      const cost = costs[a - from] + off + (whole(a) ? 0 : SPLIT);
-      if (cost < least) {
-        least = cost;
+      let off = Math.log(height / aim) ** 2;
+      if (height < aim && off >= costs[b - from]) break; // rows only get lower as they get longer
+      let short = 0;
+      if (height > aim) {
+        const empty = SHORT + EMPTY * (1 - aim / height);
+        if (b === to && !last) off = 0;
+        else if (ends && empty < off) [off, short] = [empty, 1];
+      }
+      const cost = costs[a - from] + off;
+      if (cost < costs[b - from]) {
+        costs[b - from] = cost;
         begins[b - from] = a;
+        shorts[b - from] = short;
       }
     }
-    costs[b - from] = least;
   }
   const rows = [];
   for (let b = to; b > from; b = rows[0].from) {
     const a = begins[b - from];
-    rows.unshift({ from: a, to: b, height: fill(a, b) });
+    rows.unshift({ from: a, to: b, height: fill(a, b), short: shorts[b - from] === 1 });
   }
   return rows;
 }
@@ -177,10 +206,10 @@ function pack(source, from, avail, atEnd, emit, look, order, beside, tall) {
     while (end < known && sizes.wide(start, end) * aim < avail * AHEAD) end++;
     const last = sizes.wide(start, end) * aim < avail * AHEAD; // all there is
     if (last && !atEnd) break;
-    const rows = cut(start, end, aim, sizes);
+    const rows = cut(start, end, aim, last, sizes);
     if (!last) rows.length = Math.max(1, rows.length - HELD);
     for (const row of rows) {
-      const loose = row.height > (last && row.to === end ? aim * LAST : tall * STRETCH);
+      const loose = row.short || row.height > tall * STRETCH;
       emit(row.from, row.to, Math.round(loose ? aim : row.height), loose);
       start = row.to;
     }
