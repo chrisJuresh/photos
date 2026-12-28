@@ -475,6 +475,11 @@ class SshTarget:
                 raise TargetError(f"{self.host} (exit {code}): {said or (failure or ['no message'])[0]}")
         return out or b""
 
+    def as_root(self, script: str, *args: str, feed=None) -> bytes:
+        """Run `script` there with sudo, which must not need a password. $1 is the root."""
+        inner = 'root=$1; script=$2; shift 2; exec sudo -n sh -c "$script" sh "$root" "$@"'
+        return self._run(inner, "set -eu\n" + script, *args, feed=feed)
+
     def _lines(self, script: str, rels: Iterable[str], *args: str) -> bytes:
         data = "".join(f"{safe_rel(rel)}\n" for rel in rels).encode()
         return self._run(script, *args, feed=lambda stdin: stdin.write(data))
