@@ -869,6 +869,18 @@ code,
   pointer-events: none;
 }
 
+/* Between two sizes it draws the sheet alone, but for the days' names, which are other
+   elements while they move. Out of the page and not just unseen: a tile that is only hidden
+   has all its parts styled again, and one that is only covered is still drawn. */
+.zooming > :is(.tile, .day:not(.adrift)) {
+  display: none;
+}
+
+.day.adrift {
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
 .sentinel {
   position: absolute;
   left: 0;

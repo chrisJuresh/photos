@@ -23,7 +23,7 @@ export function beyond(size, by) {
  * changes the photographs as fast at one end as at the other.
  * @param {number} size */
 export function placeOf(size) {
-  return Math.round((100 * Math.log(size / LEAST)) / Math.log(MOST / LEAST));
+  return (100 * Math.log(size / LEAST)) / Math.log(MOST / LEAST);
 }
 
 /** The size at a place on it.
