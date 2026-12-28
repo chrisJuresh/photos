@@ -49,8 +49,8 @@ def prepare(rgb: np.ndarray) -> np.ndarray:
     return np.asarray(Image.fromarray(rgb).resize((SIDE, SIDE), Image.LANCZOS, reducing_gap=3.0))
 
 
-def load_taster() -> Callable[[np.ndarray], np.ndarray] | None:
-    """A batch of `prepare`d frames to their scores, or None where the weights are missing."""
+def network():
+    """The trained network, or None where the weights are missing."""
     import torch
     from torchvision.models import convnext_tiny
 
@@ -59,20 +59,36 @@ def load_taster() -> Callable[[np.ndarray], np.ndarray] | None:
     model = convnext_tiny(weights=None)
     model.classifier[-1] = torch.nn.Linear(model.classifier[-1].in_features, OUTPUTS)
     model.load_state_dict(torch.load(model_file(), map_location="cpu", weights_only=True)["net"])
+    return model
+
+
+def runner(model) -> Callable[[np.ndarray], np.ndarray]:
+    """A batch of `prepare`d frames to what `model` says of them, averaged with their mirror images."""
+    import torch
+
     room = torch.cuda.is_available() and torch.cuda.mem_get_info()[0] > looks.CUDA_FREE_BYTES
     device = "cuda" if room else "cpu"
     model = model.float().eval().to(device)
     mean = torch.from_numpy(looks.MEAN).to(device).view(1, 3, 1, 1)
     std = torch.from_numpy(looks.STD).to(device).view(1, 3, 1, 1)
 
-    def taste(frames: np.ndarray) -> np.ndarray:
+    def run(frames: np.ndarray) -> np.ndarray:
         with torch.inference_mode():
             planes = torch.from_numpy(frames).to(device).permute(0, 3, 1, 2).float() / 255
             planes = (planes - mean) / std
-            both = model(planes)[:, -1] + model(planes.flip(3))[:, -1]
+            both = model(planes) + model(planes.flip(3))
         return (both / 2).cpu().numpy()
 
-    return taste
+    return run
+
+
+def load_taster() -> Callable[[np.ndarray], np.ndarray] | None:
+    """A batch of `prepare`d frames to their scores, or None where the weights are missing."""
+    model = network()
+    if model is None:
+        return None
+    run = runner(model)
+    return lambda frames: run(frames)[:, -1]
 
 
 def screens() -> Callable[[np.ndarray], np.ndarray]:

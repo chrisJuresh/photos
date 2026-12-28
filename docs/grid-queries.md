@@ -11,9 +11,10 @@ screens. Timings are from the real catalog of about 24,500 tiles.
 - Facet counts are unconditional: what the library holds, not the current view.
 - **Every filter has to leave the default sort on the `photo_sort` index.** A page is then
   9-15 ms. Other sorts cannot use it and cost about 250 ms. A test checks the query plan.
-- Best and Worst photos order by `taste`, the model that picks covers, and place a stack by the
-  cover it shows. Other sorts place it by its first member. The Best photos filter cuts the same
-  score at fixed percentiles, measured for that version of the model.
+- Best and Worst photos order by `best`, which learned from the owner's Instagram, and place a
+  stack by the cover it shows. Other sorts place it by its first member. The Best photos filter
+  cuts the same score at fixed percentiles, measured for that version of the model. `taste` only
+  picks covers: fitted to Instagram it picked them worse, so the two are separate.
 - The People filter reads `people.subjects`, which `photolib.stacks` counts. Until it has run, a
   photograph is in none of its options.
 - **`total` costs 230-400 ms whatever the filter**, so it is memoised per filter set

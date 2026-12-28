@@ -24,6 +24,9 @@ read or to write.
   `looks` measures, `people` finds, `taste` scores and `verdicts` holds. The owner's rule: the one
   on top shows everybody in its stack, nobody is never stacked with somebody, and passers-by do
   not count. `stack_fixes` holds the owner's corrections, which always win.
+- `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
+  the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means
+  unknown, never bad.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
@@ -33,9 +36,9 @@ read or to write.
 `catalog.sqlite3` can be regenerated. `state.sqlite3` holds the triage decisions and cannot.
 `labels.sqlite3`, beside the catalog, cannot either. It holds the owner's answers about which
 photographs belong together, which the weights in `stacks.py` were fitted to and nothing reads now,
-and the verdicts on which photograph should be on top, the owner's and Sonnet's, which every
-`photolib.stacks` applies as pairs. Copy a live database with SQLite's backup API or
-`VACUUM INTO`, never `cp`, which misses the WAL.
+the verdicts on which photograph should be on top, the owner's and Sonnet's, which every
+`photolib.stacks` applies as pairs, and what the owner put on Instagram with agents' marks.
+Copy a live database with SQLite's backup API or `VACUUM INTO`, never `cp`, which misses the WAL.
 
 ## Commands
 
