@@ -1166,13 +1166,6 @@ button.day-name:hover:not(:disabled) {
   border-radius: 5px;
 }
 
-/* A playing card's white border, drawn inside the edge so the photograph keeps its place. */
-.framed .tile.stacked .tile-photo,
-.framed .tile.stacked .print {
-  outline: 3px solid #f6f4ef;
-  outline-offset: -3px;
-}
-
 .tile.stacked .tile-photo {
   box-shadow: var(--print-edge), var(--print-shadow);
 }

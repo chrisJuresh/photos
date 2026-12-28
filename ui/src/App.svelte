@@ -161,7 +161,7 @@
   const dayView = $derived({ sort: "oldest", day: day?.day, ...dayKinds });
   const dayQuery = $derived({ ...dayView, ...stackParams(stacking) });
 
-  const look = $derived(stacking.on ? stacking.look : "plain");
+  const look = $derived(stacking.on ? "deck" : "plain");
 
   // What the sheet needs to draw the tickboxes, and what the header's pane
   // reads. Derived rather than tracked alongside `selected`, so there is one

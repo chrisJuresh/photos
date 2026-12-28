@@ -152,8 +152,7 @@ export function conditions(query) {
 
 /**
  * The grouping a selection was made under, as one string. It is in the report, and a
- * change of it empties the selection: the stacks that were picked no longer exist. The
- * look is not in it, being only how the same stacks are drawn.
+ * change of it empties the selection: the stacks that were picked no longer exist.
  */
 export function grouping(stacking) {
   if (!stacking.on) return "off";

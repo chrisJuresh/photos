@@ -15,29 +15,29 @@ LEVELS = [
     {"value": "balanced", "label": "Balanced"},
     {"value": "loose", "label": "Looser"},
 ]
-DEFAULT = {"on": True, "look": "deck", "level": None}
+DEFAULT = {"on": True, "level": None}
 
 
-def setting(level=None, on=True, look="solitaire"):
-    return {"on": on, "look": look, "level": level}
+def setting(level=None, on=True):
+    return {"on": on, "level": level}
 
 
 @needs_node
-@pytest.mark.parametrize("text", [None, "", "{", "null", "[]", '{"on": "yes", "look": "heap"}'])
+@pytest.mark.parametrize("text", [None, "", "{", "null", "[]", '{"on": "yes", "level": 3}'])
 def test_nothing_usable_stored_reads_as_the_default(text):
     assert call(STACK, "read", text) == DEFAULT
 
 
 @needs_node
 def test_a_stored_preference_is_read_back():
-    stored = setting("loose", look="framed")
+    stored = setting("loose")
     assert call(STACK, "read", json.dumps(stored)) == stored
 
 
 @needs_node
-def test_the_switch_survives_a_preference_stored_before_the_looks():
-    old = json.dumps({"on": True, "strictness": 20, "linkage": "majority"})
-    assert call(STACK, "read", old) == {**DEFAULT, "on": True}
+def test_the_switch_and_level_survive_a_preference_stored_when_there_were_looks():
+    old = json.dumps({"on": False, "look": "framed", "level": "loose"})
+    assert call(STACK, "read", old) == setting("loose", on=False)
 
 
 @needs_node
