@@ -11,9 +11,9 @@ from client_js import call, needs_node
 STACK = "ui/src/lib/stack.js"
 
 LEVELS = [
-    {"value": "tight", "label": "Tighter"},
-    {"value": "balanced", "label": "Balanced"},
-    {"value": "loose", "label": "Looser"},
+    {"value": "subject", "label": "Same subject"},
+    {"value": "row", "label": "In a row"},
+    {"value": "day", "label": "Same day"},
 ]
 DEFAULT = {"on": True, "level": None}
 
@@ -30,26 +30,26 @@ def test_nothing_usable_stored_reads_as_the_default(text):
 
 @needs_node
 def test_a_stored_preference_is_read_back():
-    stored = setting("loose")
+    stored = setting("day")
     assert call(STACK, "read", json.dumps(stored)) == stored
 
 
 @needs_node
 def test_the_switch_and_level_survive_a_preference_stored_when_there_were_looks():
-    old = json.dumps({"on": False, "look": "framed", "level": "loose"})
-    assert call(STACK, "read", old) == setting("loose", on=False)
+    old = json.dumps({"on": False, "look": "framed", "level": "day"})
+    assert call(STACK, "read", old) == setting("day", on=False)
 
 
 @needs_node
 def test_a_level_the_server_does_not_offer_falls_back_to_its_default():
-    assert call(STACK, "settle", setting("loose"), LEVELS) == setting("loose")
-    assert call(STACK, "settle", setting("loosest"), LEVELS) == setting(None)
+    assert call(STACK, "settle", setting("day"), LEVELS) == setting("day")
+    assert call(STACK, "settle", setting("loose"), LEVELS) == setting(None)
     # A server that offers no levels at all is sent none.
-    assert call(STACK, "settle", setting("loose"), []) == setting(None)
+    assert call(STACK, "settle", setting("day"), []) == setting(None)
 
 
 @needs_node
 def test_a_request_names_a_level_only_when_one_was_chosen():
-    assert call(STACK, "params", setting(on=False, level="loose")) == {}
+    assert call(STACK, "params", setting(on=False, level="day")) == {}
     assert call(STACK, "params", setting()) == {"stack": "on"}
-    assert call(STACK, "params", setting("tight")) == {"stack": "on", "level": "tight"}
+    assert call(STACK, "params", setting("subject")) == {"stack": "on", "level": "subject"}

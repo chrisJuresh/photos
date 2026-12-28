@@ -21,9 +21,13 @@ read or to write.
 - Add photos is `photolib/pipeline/importer.py` (scan, then add), `photolib/import_api.py` and
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
-  `looks` measures, `people` finds, `taste` scores and `verdicts` holds. The owner's rule: the one
-  on top shows everybody in its stack, nobody is never stacked with somebody, and passers-by do
-  not count. `stack_fixes` holds the owner's corrections, which always win.
+  `looks` and `details` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
+  It has three rules: `subject`, `row` and `day`. The stacking before them is in `archive/`. The
+  owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
+  and passers-by do not count. `edits` finds what was made from another photograph (Lightroom,
+  Snapseed, a white frame, back from Instagram or the web): it always stacks under its original,
+  whatever its date, and is never on top. `stack_fixes` holds the owner's corrections, which always
+  win.
 - `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
   the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means
   unknown, never bad.
@@ -41,9 +45,10 @@ read or to write.
 `catalog.sqlite3` can be regenerated. `state.sqlite3` holds the triage decisions and cannot.
 `labels.sqlite3`, beside the catalog, cannot either. It holds the owner's answers about which
 photographs belong together, which the weights in `stacks.py` were fitted to and nothing reads now,
-the verdicts on which photograph should be on top, the owner's and Sonnet's, which every
-`photolib.stacks` applies as pairs, and what the owner put on Instagram with agents' marks.
-Copy a live database with SQLite's backup API or `VACUUM INTO`, never `cp`, which misses the WAL.
+and the verdicts on which photograph should be on top and on which are of the same thing, the
+owner's and the agents', which every `photolib.stacks` applies as pairs, and what the owner put on
+Instagram with agents' marks. Copy a live database with SQLite's backup API or `VACUUM INTO`, never
+`cp`, which misses the WAL.
 
 ## Commands
 

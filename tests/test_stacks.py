@@ -7,7 +7,7 @@ import sqlite3
 import numpy as np
 import pytest
 
-from photolib import browse, db, looks, people, stack_fixes, stacks, verdicts
+from photolib import browse, db, details, looks, people, stack_fixes, stacks, verdicts
 
 RNG = np.random.default_rng(7)
 
@@ -54,7 +54,7 @@ def photo(name: str, second: float | None, vector, *, palette=0, phash=None, who
             who if who is None or isinstance(who, bytes) else crowd(*map(person, who)), told, taste)
 
 
-def drawn(photos, level="balanced") -> set[frozenset[str]]:
+def drawn(photos, level="day") -> set[frozenset[str]]:
     found: dict[str, set[str]] = {}
     for sha256, stack, _ in stacks.assign(photos)[level]:
         found.setdefault(stack, set()).add(sha256)
@@ -73,27 +73,94 @@ def test_a_burst_is_one_stack_and_a_different_scene_is_another():
     assert drawn(photos) == {frozenset({"a1", "a2", "a3"}), frozenset({"b1", "b2"})}
 
 
-def test_the_same_place_hours_later_is_a_new_stack():
+def on(day: int, row: tuple) -> tuple:
+    return (row[0], row[1].replace("06-01", f"06-{day:02d}"), *row[2:])
+
+
+def test_no_stack_reaches_into_another_day():
     a = scene(1)
-    photos = [photo("am", 0, near(a, 0.2)), photo("pm", 4 * 3600, near(a, 0.2))]
-    assert drawn(photos) == {frozenset({"am"}), frozenset({"pm"})}
+    photos = [photo("am", 0, near(a, 0.2)), photo("pm", 9 * 3600, near(a, 0.2)),
+              on(2, photo("next", 0, near(a, 0.2)))]
+    for level in stacks.LEVELS:
+        assert frozenset({"next"}) in drawn(photos, level)
+    assert drawn(photos, "day") == {frozenset({"am", "pm"}), frozenset({"next"})}
+
+
+def tram_bar_tram(same: bool) -> dict[str, set[frozenset[str]]]:
+    """Two trams, a bar, and a tram: the first one again, or another that looks like it."""
+    a, b = scene(1), scene(2)
+    photos = [photo("a1", 0, near(a, 0.2)), photo("a2", 9, near(a, 0.2)),
+              photo("bar", 20, near(b, 0.2), palette=9), photo("a3", 30, near(a, 0.2))]
+    said = {(one, "a3"): (same, True) for one in ("a1", "a2")}
+    found: dict[str, set[frozenset[str]]] = {}
+    for level, rows in stacks.assign(photos, said=said).items():
+        members: dict[str, set[str]] = {}
+        for name, stack, _ in rows:
+            members.setdefault(stack, set()).add(name)
+        found[level] = {frozenset(one) for one in members.values()}
+    return found
+
+
+def test_something_else_in_between_never_parts_the_same_subject():
+    found = tram_bar_tram(same=True)
+    whole = {frozenset({"a1", "a2", "a3"}), frozenset({"bar"})}
+    assert found == {"subject": whole, "row": whole, "day": whole}
+
+
+def test_something_else_in_between_ends_a_row_of_what_only_looks_alike():
+    found = tram_bar_tram(same=False)
+    apart = {frozenset({"a1", "a2"}), frozenset({"bar"}), frozenset({"a3"})}
+    assert found["subject"] == found["row"] == apart
+    assert found["day"] == {frozenset({"a1", "a2", "a3"}), frozenset({"bar"})}
+
+
+def test_two_things_that_look_alike_are_one_subject_only_where_their_parts_match():
+    """Alike as a whole either way; `parts` is what `details` read in each part of the frame."""
+    seed, shared = np.random.default_rng(5), np.eye(384)
+    photos = [photo(name, i * 300, unit(shared[0] * 0.52 ** 0.5 + shared[i + 1] * 0.48 ** 0.5))
+              for i, name in enumerate(["castle", "nearer", "another"])]
+    castle, another = (details.pack(seed.normal(size=(200, 384)).astype(np.float32)) for _ in range(2))
+    parts = {"castle": castle.tobytes(), "nearer": castle[50:150].tobytes(), "another": another[:100].tobytes()}
+    rows = stacks.assign(photos, parts=parts)["subject"]
+    stack = {sha256: name for sha256, name, _ in rows}
+    assert stack["castle"] == stack["nearer"] != stack["another"]
+
+
+def test_what_somebody_said_of_a_pair_beats_what_it_looks_like():
+    a, b = scene(1), scene(2)
+    photos = [photo("a1", 0, near(a, 0.1)), photo("a2", 5, near(a, 0.1)), photo("b", 9, b, palette=9)]
+    said = {("a1", "a2"): (False, True), ("a1", "b"): (True, True), ("a2", "b"): (False, True)}
+    levels = stacks.assign(photos, said=said)
+    stack = lambda level: {sha256: name for sha256, name, _ in levels[level]}
+    assert stack("subject") == {"a1": "a1", "b": "a1", "a2": "a2"}
+    assert set(stack("row").values()) == set(stack("day").values()) == {"a1"}
+
+
+def test_a_near_identical_shot_after_something_else_is_not_a_copy():
+    a = scene(1)
+    photos = [photo("a1", 0, a, phash=1), photo("other", 20, scene(2), palette=9),
+              photo("a2", 40, near(a, 0.02), phash=1)]
+    rows = stacks.assign(photos, said={("a1", "a2"): (False, True)})["row"]
+    assert len({stack for _, stack, _ in rows}) == 3
 
 
 def test_small_steps_do_not_chain_across_an_afternoon():
-    """Each frame resembles the next and the ends share nothing."""
-    ends = scene(1), scene(2)
+    """Each frame resembles the next, and the ends share nothing."""
+    stops = [scene(seed) for seed in range(1, 5)]
     photos = [
-        photo(f"p{i:02d}", i * 40, unit(ends[0] * (1 - i / 24) + ends[1] * (i / 24)), palette=i // 6)
-        for i in range(25)
+        photo(f"p{i:02d}", i * 40, unit(stops[i // 16] * (1 - i % 16 / 16) + stops[i // 16 + 1] * (i % 16 / 16)),
+              palette=i // 6)
+        for i in range(48)
     ]
-    for stack in drawn(photos):
-        assert not {"p00", "p24"} <= stack
+    for level in stacks.LEVELS:
+        for stack in drawn(photos, level):
+            assert not {"p00", "p47"} <= stack
 
 
 def test_each_looser_level_only_ever_merges():
     base = [scene(seed) for seed in range(6)]
     photos = [photo(f"p{i:02d}", i * 7, near(base[i // 8], 0.9), palette=i // 8) for i in range(48)]
-    levels = [drawn(photos, level) for level in ("tight", "balanced", "loose")]
+    levels = [drawn(photos, level) for level in ("subject", "day")]
     for finer, coarser in zip(levels, levels[1:]):
         assert all(any(small <= big for big in coarser) for small in finer)
 
@@ -108,7 +175,7 @@ def test_a_resent_copy_joins_its_original_at_any_date():
 def test_flat_frames_are_not_copies_of_each_other():
     a = scene(1)
     photos = [photo("black1", 0, a, phash=0, contrast=0.01),
-              photo("black2", 9000, a, phash=0, contrast=0.01)]
+              on(2, photo("black2", 0, a, phash=0, contrast=0.01))]
     assert len(drawn(photos)) == 2
 
 
@@ -130,7 +197,7 @@ def test_a_negative_perceptual_hash_is_read_as_its_bits():
 def test_the_nicer_photograph_makes_the_better_cover(better, worse):
     a = scene(1)
     scores = {row[0]: row[2] for row in stacks.assign(
-        [photo("better", 0, a, **better), photo("worse", 1, a, **worse)])["balanced"]}
+        [photo("better", 0, a, **better), photo("worse", 1, a, **worse)])["day"]}
     assert scores["better"] > scores["worse"]
 
 
@@ -138,7 +205,7 @@ def test_taste_decides_before_sharpness_and_an_unscored_photograph_goes_last():
     a = scene(1)
     photos = [photo("sharp", 0, a, taste=-1.0, focus=3.0), photo("liked", 1, a, taste=0.5, focus=-3.0),
               photo("unscored", 2, a, focus=5.0, contrast=0.4)]
-    rows = sorted(stacks.assign(photos)["balanced"], key=lambda r: -r[2])
+    rows = sorted(stacks.assign(photos)["day"], key=lambda r: -r[2])
     assert [r[0] for r in rows] == ["liked", "sharp", "unscored"]
 
 
@@ -149,7 +216,7 @@ def said(shown, best, sure=2, judge="sonnet", at="2026-12-26") -> verdicts.Verdi
     return verdicts.Verdict(tuple(shown), frozenset(best), sure, "", judge, None, at)
 
 
-def ranked(photos, *given, level="balanced") -> dict[str, list[str]]:
+def ranked(photos, *given, level="day") -> dict[str, list[str]]:
     """`{the photograph on top: the others, best first}`, with these verdicts given."""
     library = sqlite3.connect(":memory:")
     library.executescript("CREATE TABLE photo (id, rep_sha256); CREATE TABLE photo_member (sha256, photo_id)")
@@ -208,7 +275,7 @@ def burst(*casts, **looks_like) -> list[tuple]:
             for i, who in enumerate(casts)]
 
 
-def covers(photos, level="balanced") -> dict[str, set[str]]:
+def covers(photos, level="day") -> dict[str, set[str]]:
     """`{the photograph on top: everything in its stack}`."""
     rows = stacks.assign(photos)[level]
     return {
@@ -340,7 +407,7 @@ def test_only_new_photographs_are_described_and_a_missing_preview_is_named(conn,
     assert seen == [2]
     photos = conn.execute(stacks._PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)).fetchall()
     stacks.store(conn, stacks.assign(photos))
-    assert conn.execute("SELECT count(DISTINCT stack) FROM stack WHERE level = 'balanced'").fetchone() == (1,)
+    assert conn.execute("SELECT count(DISTINCT stack) FROM stack WHERE level = 'day'").fetchone() == (1,)
 
 
 def test_a_photograph_is_of_the_people_a_reviewer_saw_or_else_the_ones_found(conn):
@@ -368,7 +435,7 @@ def corrected(conn, migrated):
                      [(level, name, names[0], i) for level in stacks.LEVELS for i, name in enumerate(names)])
     state = sqlite3.connect(migrated[1], isolation_level=None)
 
-    def view(level="balanced"):
+    def view(level="day"):
         from photolib import grid
 
         query = browse.parse({"stack": ["on"], "level": [level]}, kinds=("image",))
@@ -421,3 +488,30 @@ def test_a_malformed_correction_is_refused_by_name(corrected, payload, field):
     with pytest.raises(stack_fixes.BadFix) as raised:
         fix(**payload)
     assert raised.value.field == field
+
+
+@pytest.mark.parametrize("level", list(stacks.LEVELS))
+def test_an_edit_is_under_its_original_and_never_on_top(level):
+    a, b = scene(1), scene(2)
+    edit = list(photo("edit", 5000, near(b, 0.2), palette=9, who="AB", taste=50.0))
+    edit[1] = "2025-01-01T09:00:00"  # another day, looks like something else, and shows more people
+    photos = [photo("shot", 0, a, taste=-3.0), photo("next", 1, near(a, 0.2), taste=1.0), tuple(edit)]
+    rows = {name: (stack, score) for name, stack, score in
+            stacks.assign(photos, {"shot": [(frozenset({"edit"}), 9.0)]}, made={"edit": "shot"})[level]}
+    assert len({stack for stack, _ in rows.values()}) == 1
+    assert rows["edit"][1] < rows["shot"][1] == -3.0 < rows["next"][1]
+
+
+def test_an_edit_does_not_end_a_row():
+    a = scene(1)
+    photos = [photo("a1", 0, a), photo("edit", 1, scene(2), palette=9), photo("a2", 2, near(a, 0.2))]
+    rows = {name: stack for name, stack, _ in stacks.assign(photos, made={"edit": "a1"})["row"]}
+    assert len(set(rows.values())) == 1
+
+
+def test_an_edit_with_no_original_here_gives_way_to_a_photograph_as_it_was_taken():
+    a = scene(1)
+    photos = [photo("edit", 0, a, taste=9.0), photo("shot", 1, near(a, 0.1), taste=1.0)]
+    rows = stacks.assign(photos, made={"edit": None})["day"]
+    assert len({stack for _, stack, _ in rows}) == 1
+    assert max(rows, key=lambda row: row[2])[0] == "shot"

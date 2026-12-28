@@ -169,7 +169,7 @@ def unjudged(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> tuple[lis
             "SELECT s.sha256, s.stack, s.score, f.phash, v.vector, l.contrast FROM stack AS s "
             "JOIN file AS f ON f.sha256 = s.sha256 JOIN look AS l ON l.sha256 = s.sha256 "
             "JOIN fingerprint AS v ON v.sha256 = s.sha256 AND v.model = ? AND v.version = ? "
-            "WHERE s.level = 'balanced' AND s.sha256 NOT IN (SELECT sha256 FROM state.stack_fix) "
+            "WHERE s.level = 'row' AND s.sha256 NOT IN (SELECT sha256 FROM state.stack_fix) "
             "ORDER BY s.stack, s.score DESC", (looks.MODEL, looks.MODEL_VERSION))
     }
     chosen = {row[0] for row in conn.execute("SELECT sha256 FROM state.stack_cover")}

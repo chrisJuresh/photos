@@ -27,7 +27,7 @@ screens. Timings are from the real catalog of about 24,500 tiles.
 ## Stacks
 
 - Membership is read from `stack`, never computed per query. A filter can shrink a stack and
-  cannot split it. The table holds one grouping per level (`tight`, `balanced`, `loose`), and
+  cannot split it. The table holds one grouping per level (`subject`, `row`, `day`), and
   `level=` picks one.
 - `state.stack_fix` and `state.stack_cover` are the owner's corrections. They are applied when
   the assignment is read, so they beat every re-run of `photolib.stacks`.

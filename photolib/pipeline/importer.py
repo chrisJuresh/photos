@@ -411,13 +411,14 @@ def twins(new: list[tuple], library: list[tuple]) -> dict[str, str]:
         best = int(np.argmax(np.where(near, alike, -1)))
         if not copy[best]:
             pair = sorted((row, library[best]), key=lambda r: r[1])
-            score = stacks.likeness(
-                np.array([stacks.taken(r[1], r[2]) for r in pair]),
+            measures = stacks.measure(
                 np.stack([np.frombuffer(r[4], "<f4") for r in pair]),
                 np.stack([np.frombuffer(r[5], "<f2") for r in pair]).astype(np.float32),
                 np.stack([np.frombuffer(r[6], "<f2") for r in pair]).astype(np.float32),
-            )[0, 1]
-            if score < stacks.LEVELS["tight"]:
+                [None, None],
+            )
+            times_of = np.array([stacks.taken(r[1], r[2]) for r in pair])
+            if stacks.same(measures, times_of)[0, 1] < stacks.LEVELS["subject"]:
                 continue
         found[row[0]] = library[best][0]
     return found
@@ -453,7 +454,7 @@ def _compare(conn: sqlite3.Connection, batch: int) -> None:
     with transaction(conn):
         conn.executemany(
             "UPDATE import_file SET stack = ?, score = ? WHERE sha256 = ?",
-            [(stack, score, sha256) for sha256, stack, score in stacks.assign(rows)["balanced"]],
+            [(stack, score, sha256) for sha256, stack, score in stacks.assign(rows)["row"]],
         )
         conn.executemany(
             "UPDATE import_file SET twin = ? WHERE sha256 = ?", [(t, s) for s, t in pairs.items()]

@@ -4,7 +4,7 @@
 
   let {
     stacking,
-    // `{default, levels: [{value, label}]}` from `/api/facets`; no levels, no control.
+    // `{default, levels: [{value, label, hint}]}` from `/api/facets`; no levels, no control.
     offered = null,
     // `{stacks, photos}` picked by hand, which regrouping would empty.
     selected = { stacks: 0, photos: 0 },
@@ -60,6 +60,7 @@
             </button>
           {/each}
         </div>
+        <p class="hint">{levels.find((entry) => entry.value === level)?.hint ?? ""}</p>
       </section>
     {/if}
 
@@ -113,6 +114,12 @@
   section:last-child,
   .quiet:last-child {
     padding-bottom: 10px;
+  }
+
+  .hint {
+    margin: var(--s-2) 0 0;
+    font-size: 12px;
+    opacity: 0.75;
   }
 
   .warn {

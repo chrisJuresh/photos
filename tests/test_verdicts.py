@@ -24,7 +24,7 @@ def library(conn):
         conn.execute("INSERT INTO look VALUES (?, 1, x'', x'', 0, 0, 0.2, 0, 0, 0, 0, 0, NULL)", (name,))
         conn.execute("INSERT INTO fingerprint (model, version, sha256, vector) VALUES (?, ?, ?, ?)",
                      (looks.MODEL, looks.MODEL_VERSION, name, scene(i).tobytes()))
-        conn.execute("INSERT INTO stack VALUES ('balanced', ?, ?, ?)", (name, NAMES[i // 3 * 3], i % 3))
+        conn.execute("INSERT INTO stack VALUES ('row', ?, ?, ?)", (name, NAMES[i // 3 * 3], i % 3))
     conn.execute("INSERT INTO photo_member (sha256, photo_id) SELECT rep_sha256, id FROM photo")
     return conn
 

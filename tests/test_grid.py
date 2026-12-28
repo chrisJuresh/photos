@@ -1162,7 +1162,7 @@ def test_the_view_made_ready_at_start_is_the_one_a_browser_opens_on(stacked):
     stacked.server.invalidate()
     stacked.server.warm()
     ready = set(stacked.server._assignments)
-    get_json(stacked.port, "/api/photos?limit=200&stack=on&level=balanced")
+    get_json(stacked.port, "/api/photos?limit=200&stack=on&level=row")
     assert set(stacked.server._assignments) == ready and len(ready) == 1
 
 

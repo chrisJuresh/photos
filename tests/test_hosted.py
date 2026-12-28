@@ -135,7 +135,7 @@ def test_stacks_and_their_corrections_come_along(site):
     conn = db.connect(site.catalog, site.state)
     conn.execute("DELETE FROM stack")
     conn.executemany(
-        "INSERT INTO stack VALUES ('balanced', ?, ?, ?)",
+        "INSERT INTO stack VALUES ('row', ?, ?, ?)",
         [(first, first, 1.0), (second, first, 2.0), (third, first, 3.0)],
     )
     conn.execute("INSERT INTO state.stack_fix VALUES (?, ?, 'now')", (third, f"{third}-alone"))
