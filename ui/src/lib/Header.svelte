@@ -200,7 +200,7 @@
             Back
           </button>
         </div>
-        <div class="day">
+        <div class="stepper">
           <button
             class="menu round"
             aria-label="Previous day"
@@ -550,7 +550,7 @@
   }
 
   /* The day is read over whatever photograph is behind it, so it takes the count's ground. */
-  .day {
+  .stepper {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -559,13 +559,13 @@
     border-radius: var(--r-pill);
   }
 
-  .bar .day button:not(:hover) {
+  .bar .stepper button:not(:hover) {
     background: none;
     border-color: transparent;
   }
 
   /* As wide as the longest, so the arrows hold still from day to day. */
-  .day h1 {
+  .stepper h1 {
     margin: 0;
     min-width: 220px;
     font-size: var(--fs-400);
@@ -612,7 +612,7 @@
       justify-content: center;
     }
 
-    .day {
+    .stepper {
       order: 1;
       width: 100%;
     }
