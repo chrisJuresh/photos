@@ -28,19 +28,25 @@ const REFUSED = {
 
 /**
  * `text` is what to show. `again` is whether the same request could go better a second
- * time, which a refusal never does.
+ * time, which a refusal never does. `soon` is whether it will by itself: the hosted site has
+ * no photographs until the first upload is whole. `online` is that site, which whoever is
+ * looking cannot restart.
  * @param {unknown} err
  */
-export function explain(err) {
+export function explain(err, online = false) {
   const said = String(err);
   const [, route, status] = said.match(/(\/api\/[\w/-]+) (\d{3})/) ?? [];
   if (route) {
     const text = WHAT.find(([start]) => route.startsWith(start))?.[1] ?? "That did not work.";
     if (Number(status) < 500) return { text: REFUSED[`${route} ${status}`] ?? text, again: false };
-    return { text: `${text} If it keeps happening, restart Photos.`, again: true };
+    const soon = online && said.includes("503 (library)");
+    return { text: online ? text : `${text} If it keeps happening, restart Photos.`, again: true, soon };
   }
   if (/failed to fetch|networkerror|load failed/i.test(said)) {
-    return { text: "Photos has stopped answering. Start it again, then try again.", again: true };
+    const text = online
+      ? "The site could not be reached. Check your connection."
+      : "Photos has stopped answering. Start it again, then try again.";
+    return { text, again: true };
   }
   return { text: "That did not work.", again: false };
 }

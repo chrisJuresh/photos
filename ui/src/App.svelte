@@ -81,6 +81,9 @@
   // `{text, retries}`, `retries` being what Try again runs: more than one load can fail
   // for the same reason.
   let failed = $state(null);
+  // The same on the hosted site before there is a photograph on the screen, when it is all
+  // there is to show: `{text, soon, retries}`.
+  let stuck = $state(null);
   // `{text, undo}`: what was just done, which leaves by itself.
   let notice = $state(null);
   // Bumped by every write that changes the rule set, which is the tree's signal
@@ -123,6 +126,7 @@
   // The sheet on screen, and what it holds.
   const front = $derived(day ? daySheet : sheetView);
   const shown = $derived(day ? dayState : sheet);
+  const nothingYet = $derived(mode === "grid" && !day && sheet.total === null ? stuck : null);
   // The right-click menu: `{item, tile, at, x, y}` or null.
   let menu = $state(null);
   // Select mode, and the tiles selected in it as `{key, ids}` in the order they
@@ -244,7 +248,13 @@
 
   // `retry` is for a load that can simply be asked for again.
   function fail(err, retry = null) {
-    const { text, again } = explain(err);
+    const { text, again, soon } = explain(err, hosted);
+    if (hosted && retry && again && mode === "grid" && !day && sheet.total === null) {
+      // Whichever load it was, it is the photographs that are missing.
+      const said = String(err).includes("/api/") ? "Your photos did not load" : text;
+      stuck = { text: said, soon, retries: new Set(stuck?.retries).add(retry) };
+      return;
+    }
     const retries = new Set(failed?.retries);
     if (retry && again) retries.add(retry);
     failed = { text, retries };
@@ -255,6 +265,17 @@
     failed = null;
     for (const retry of retries) retry();
   }
+
+  // What is on the screen stays until something arrives, so asking again does not flash.
+  function retryStuck() {
+    for (const retry of stuck.retries) retry();
+  }
+
+  $effect(() => {
+    if (!nothingYet?.soon) return;
+    const timer = setInterval(() => document.hidden || retryStuck(), 20_000);
+    return () => clearInterval(timer);
+  });
 
   async function guard(work, retry = null) {
     try {
@@ -1044,7 +1065,18 @@
 
 <svelte:window onpopstate={followUrl} {onkeydowncapture} />
 
-{#if mode === "grid"}
+{#if nothingYet}
+  <main class="stuck">
+    {#if nothingYet.soon}
+      <h1>Your photos aren’t here yet</h1>
+      <p>They appear as soon as the upload from your computer finishes. You can leave this page open.</p>
+    {:else}
+      <h1>{nothingYet.text}</h1>
+      <button class="go" onclick={retryStuck}>Try again</button>
+    {/if}
+    <button class="out" onclick={() => guard(api.signOut)}>Sign out</button>
+  </main>
+{:else if mode === "grid"}
   <Chrome
     {facets}
     {filters}
@@ -1289,6 +1321,12 @@
       </div>
     {/if}
 
+    <!-- Hardly ever wanted, so on a phone it is past the last photograph. A wide window has it
+         in More. -->
+    {#if hosted && phone.current && mode === "grid" && !day && sheet.total !== null}
+      <button class="signout" onclick={() => guard(api.signOut)}>Sign out</button>
+    {/if}
+
     {#if day}
       <Sheet
         bind:this={daySheet}
@@ -1356,6 +1394,70 @@
 </div>
 
 <style>
+  /* As the sign-in page is: a column in the middle, and nothing else. */
+  .stuck {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    width: 100%;
+    max-width: 368px;
+    margin: 0 auto;
+    padding: 24px;
+  }
+
+  .stuck h1 {
+    margin: 0;
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: -0.028em;
+    line-height: 38px;
+    text-wrap: balance;
+  }
+
+  .stuck p {
+    text-wrap: pretty;
+    margin: 12px 0 0;
+    font-size: 16px;
+    line-height: 24px;
+    color: var(--text-2);
+  }
+
+  .stuck button {
+    height: 48px;
+    border: 0;
+    border-radius: 24px;
+    font-size: 16px;
+  }
+
+  .stuck .go {
+    margin-top: 28px;
+    font-weight: 600;
+    color: var(--accent-ink);
+    background: var(--accent);
+  }
+
+  .stuck .out {
+    align-self: flex-start;
+    margin: 16px 0 0 -16px;
+    padding: 0 16px;
+    color: var(--text-2);
+    background: none;
+  }
+
+  .signout {
+    display: block;
+    height: 44px;
+    margin: 20px auto 8px;
+    padding: 0 20px;
+    border: 0;
+    font-size: 15px;
+    color: var(--faint);
+    background: none;
+  }
+
   .nothing {
     display: flex;
     flex-direction: column;
