@@ -2,3 +2,6 @@
 # leaves them listed as modified, and a pull refuses to replace them.
 photolib/static/bundle.js text eol=lf
 photolib/static/bundle.css text eol=lf
+
+# These run on the server, where a CR at the end of a line is part of the line.
+deploy/hosted/* text eol=lf

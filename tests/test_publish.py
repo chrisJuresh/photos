@@ -163,10 +163,10 @@ def test_the_password_is_wiped_off_the_screen_and_a_short_one_changes_nothing(mo
     assert len(given) == 1
 
 
-def test_what_runs_on_the_server_is_sent_and_nothing_private_is():
-    names = {name for name, _ in publish.site_files()}
-    assert {"Dockerfile", "compose.yml", "photolib/hosted.py", "photolib/static/login.html"} <= names
-    assert not any(name.endswith((".toml", ".sqlite3", ".env")) or "key" in Path(name).name for name in names)
+def test_the_server_is_sent_how_to_run_the_site_as_linux_reads_it():
+    files = dict(publish.site_files())
+    assert set(files) == {"compose.yml", "update.sh"}
+    assert not any(b"\r" in path.read_bytes() for path in files.values())
 
 
 def test_only_its_own_pictures_can_be_deleted(tmp_path):

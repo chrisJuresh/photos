@@ -3,7 +3,7 @@
     python -m photolib.publish             make and send what is missing
     python -m photolib.publish --dry-run   say how much that is
     python -m photolib.publish password    choose the password, which signs everybody out
-    python -m photolib.publish site        send the code and start it
+    python -m photolib.publish site        set the server up to run the releases of `main`
 
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
 `photolib.webpics`, and a small catalogue. What does not: an original, a path, a place, or
@@ -314,7 +314,9 @@ def _ask_password(config: Config) -> None:
 
 # --- the site itself ---------------------------------------------------------
 
+# `app` is the server's copy of deploy/hosted. cron's line is replaced, not added again.
 _SITE = r"""
+command -v crontab >/dev/null || { echo "the server has no cron" >&2; exit 1; }
 new=$1/app.new
 rm -rf -- "$new"
 mkdir -p "$new" "$1/data" "$1/sessions"
@@ -324,21 +326,20 @@ tar -xf - -C "$new" --no-same-owner
 rm -rf -- "$1/app.old"
 [ ! -e "$1/app" ] || mv -- "$1/app" "$1/app.old"
 mv -- "$new" "$1/app"
-cd "$1/app"
-docker compose up -d --build --wait 1>&2
+sh "$1/app/update.sh" now 1>&2
+{
+    crontab -l 2>/dev/null | grep -vF "$1/app/update.sh" || true
+    echo "*/2 * * * * sh $1/app/update.sh 2>&1 | logger -t gallery-update"
+} | crontab -
 """
 
 
 def site_files() -> list[tuple[str, Path]]:
-    code = [*(REPO_ROOT / "photolib").rglob("*.py"), *(REPO_ROOT / "photolib" / "static").iterdir()]
-    return [
-        *((path.relative_to(REPO_ROOT).as_posix(), path) for path in sorted(code) if path.is_file()),
-        *((path.name, path) for path in sorted(DEPLOY.iterdir()) if path.is_file()),
-    ]
+    return [(name, DEPLOY / name) for name in ("compose.yml", "update.sh")]
 
 
 def send_site(config: Config) -> None:
-    """The code, beside the `data` the pictures go to, and a restart."""
+    """How the server runs the site and fetches its releases, beside the `data` the pictures go to."""
     host, _, root = config.hosted_target.partition(":")
     if not root.endswith("/data"):
         raise PublishRefused("hosted_target has to end in /data")
@@ -353,7 +354,7 @@ def send_site(config: Config) -> None:
             tar.addfile(tarfile.TarInfo(".complete"))
 
     SshTarget(host, root.removesuffix("/data"))._run(_SITE, feed=feed)
-    print("The site is running.")
+    print("The site is running the last release of main, and will fetch the next one itself.")
 
 
 def main(argv: list[str] | None = None) -> int:

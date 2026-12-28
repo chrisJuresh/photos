@@ -38,7 +38,8 @@ read or to write.
   behind a password. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
   `sealed.py` and sends it. The server's disk holds nothing readable, whoever is logged in there,
   and must stay that way: nothing decrypted, no password and no key is ever written or logged there.
-  `deploy/hosted/` is its container. The library key is `E:\photolib\hosted\key`.
+  `deploy/hosted/` is its container, and `update.sh` there runs each release of `main` (see
+  Releasing). The library key is `E:\photolib\hosted\key`.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
@@ -62,7 +63,7 @@ python -m photolib.pack --dry-run       # the grid's textures and 768px pictures
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.volume unlock        # the encrypted volume the backup is in; after the server restarts, or Immich stays off
-python -m photolib.publish --dry-run    # the website on the server; a backup ends by doing it. `site` sends its code
+python -m photolib.publish --dry-run    # the website on the server; a backup ends by doing it. `site` sends compose.yml and update.sh
 python -m photolib.restore_state --list # roll triage back to a snapshot
 python -m photolib.immich --dry-run     # where Immich's stacks and album are behind the grid's; a backup ends by doing it
 ```
@@ -164,7 +165,7 @@ subprocesses, HTTP) and not for things that cannot happen.
 ## Landing a change
 
 Nothing is written in the main checkout; a hook denies it. One change, one worktree, one PR into
-`development`. `main` is the release branch.
+`development`. `main` is the release branch: see Releasing.
 
 ```bash
 git fetch origin development
@@ -184,3 +185,22 @@ it has often merged. Never `git stash`; every worktree shares it.
 Updating the main checkout is the session's job, never the owner's: do not hand them git commands
 for it. `update_main.py` clears files that differ only in line endings, and pulls. If it stops on a real edit, find out whose it is and leave it. A running site needs a
 restart to pick up changed Python.
+
+## Releasing
+
+A merge into `main` puts the gallery's code on https://gallery.chrisj.uk. Release only when the
+owner asks. `development` is tested by the same workflow (`.github/workflows/release.yml`), so wait
+for its run to pass first, and merge without deleting `development`:
+
+```bash
+gh pr create --base main --head development --title "Release <date>" --body "<what is in it>"
+gh pr checks <n> --watch
+gh pr merge <n> --merge
+```
+
+GitHub then tests `main`, sends the image to its registry, and waits for the site to say it runs
+that commit. The server fetches it within two minutes and goes back to the last one if it does not
+start. GitHub has no way into the server, and must not be given one: the repository is public.
+`compose.yml` and `update.sh` reach the server only by `python -m photolib.publish site`, which the
+owner runs. To undo a release, revert it on `development` and release that. Photographs do not wait
+for a release: a backup sends them.

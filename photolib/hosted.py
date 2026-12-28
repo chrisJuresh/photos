@@ -23,6 +23,7 @@ import ctypes
 import gzip
 import hashlib
 import ipaddress
+import os
 import re
 import sqlite3
 import sys
@@ -41,6 +42,7 @@ EDGES = (160, 384, 768, 1536)
 PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, EDGES)))
 KEY_FILE = "key.json"
 CATALOG_FILE = "catalog"
+COMMIT = os.environ.get("PHOTOLIB_COMMIT", "")  # the release, from deploy/hosted/Dockerfile
 
 COOKIE = "__Host-photos"
 MAX_FORM = 8192  # a password of MAX_PASSWORD, percent-encoded, is smaller than this
@@ -352,7 +354,7 @@ class HostedHandler(grid.GridHandler):
     def do_GET(self) -> None:
         path, _, query = self.path.partition("?")
         if path == "/healthz":
-            self._respond(204)
+            self._respond(204, b"", (("X-Commit", COMMIT),) if COMMIT else ())
             return
         if not self._host_ok():
             self._fail(403, "host")
