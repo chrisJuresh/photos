@@ -60,10 +60,16 @@ commands act on the real vault, so run one only when asked to.
 
 ```bash
 python -m pytest tests/test_group.py -q                  # one file
-powershell -NoProfile -File scripts\run-tests.ps1        # all of it
+powershell -NoProfile -File scripts\run-tests.ps1        # all of it, several files at a time
 ```
 
-The full suite outlasts a tool call's console, which then kills it. The script runs it detached
+- While working: only the test files for what is being changed.
+- Before landing a change to code: all of it, once, after the last edit. If something fails, fix it,
+  rerun the files that failed and those the fix touches, and not the whole suite again.
+- A change to documentation or comments alone: none. To tests alone: the files changed.
+
+Always run the full suite with the script, never as one `python -m pytest tests`, which takes ten
+minutes. It outlasts a tool call's console, which then kills it, so the script runs it detached
 and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Tests use temporary
 databases and synthetic media only, never a path from `config.toml`, and never load a model.
 
