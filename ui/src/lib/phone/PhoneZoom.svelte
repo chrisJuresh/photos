@@ -1,5 +1,7 @@
 <script>
-  // How large the photographs are, as one slide of the thumb.
+  // How large the photographs are, as one slide of the thumb. It is the desktop's slider at
+  // a finger's size.
+  import Icon from "./Icon.svelte";
   import { beyond, placeOf, sizeAt } from "../zoom.js";
 
   let { size, onzoom } = $props();
@@ -24,9 +26,7 @@
 
 <div class="zoom" class:held style:--at={at}>
   <button aria-label="Smaller photos" disabled={beyond(size, -1) === null} onclick={() => step(-1)}>
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      {#each [4, 10, 16] as x}{#each [4, 10, 16] as y}<rect {x} {y} width="4" height="4" rx="1.1" />{/each}{/each}
-    </svg>
+    <Icon name="smaller" />
   </button>
   <div class="slot">
     <div class="track"><span class="fill"></span></div>
@@ -48,15 +48,13 @@
     />
   </div>
   <button aria-label="Larger photos" disabled={beyond(size, 1) === null} onclick={() => step(1)}>
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      {#each [3.5, 13] as x}{#each [3.5, 13] as y}<rect {x} {y} width="7.5" height="7.5" rx="2" />{/each}{/each}
-    </svg>
+    <Icon name="larger" />
   </button>
 </div>
 
 <style>
   .zoom {
-    --knob: 38px;
+    --knob: 24px;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -86,23 +84,20 @@
     background: color-mix(in srgb, var(--glass-ink) 14%, transparent);
   }
 
-  svg {
-    width: 22px;
-    height: 22px;
-    fill: currentColor;
-  }
-
+  /* Over to the left by half of what the large frame is wider than the small one, so that
+     the line is as far from either. */
   .slot {
     position: relative;
     flex: 1;
     height: 44px;
+    margin: 0 2px 0 -2px;
   }
 
   .track {
     position: absolute;
-    inset: 19px 0;
+    inset: 20.5px 0;
     overflow: hidden;
-    border-radius: 3px;
+    border-radius: 1.5px;
     background: color-mix(in srgb, var(--glass-ink) 20%, transparent);
   }
 
@@ -115,14 +110,13 @@
     transition: width 220ms var(--ease);
   }
 
-  /* A pill, like everything else on the bar. */
   .knob {
     position: absolute;
     top: 10px;
     left: calc(var(--at) * (100% - var(--knob)));
     width: var(--knob);
-    height: 24px;
-    border-radius: 12px;
+    height: var(--knob);
+    border-radius: 50%;
     background: #fff;
     box-shadow:
       0 0 0 0.5px rgba(0, 0, 0, 0.1),
@@ -134,7 +128,7 @@
 
   /* Under the finger it keeps up; a stop is walked to. */
   .held .knob {
-    scale: 1.12;
+    scale: 1.17;
     transition: scale 180ms var(--ease);
   }
 
@@ -142,16 +136,32 @@
     transition: none;
   }
 
-  /* The real control, over what is drawn of it. */
+  /* The real control, over what is drawn of it. Its own knob is as wide as the one drawn, so
+     that one stays under the finger. */
   input {
+    appearance: none;
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     margin: 0;
+    padding: 0;
+    border: 0;
     opacity: 0;
     cursor: pointer;
     touch-action: none;
+  }
+
+  input::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--knob);
+    height: 44px;
+  }
+
+  input::-moz-range-thumb {
+    width: var(--knob);
+    height: 44px;
+    border: 0;
   }
 
   .slot:has(input:focus-visible) .knob {
