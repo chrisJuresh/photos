@@ -249,7 +249,7 @@
   // --------------------------------------------------------------- headings
 
   // The buttons are not in the tab order, for the reason the tiles are not: a photograph's
-  // own menu opens and selects its day.
+  // own menu opens its day, and selects it while selecting.
   function makeHead() {
     const el = document.createElement("div");
     el.className = "day";
@@ -317,8 +317,7 @@
       makeHead,
       fillHead,
       head: ({ day, at }, event) => {
-        const whole = event.target.closest(".day-all") !== null;
-        if (whole || event.target.closest(".day-name")) onDay(day, at, whole);
+        if (event.target.closest(".day-all, .day-name")) onDay(day, at);
       },
       laid: survey,
       menu: onMenu

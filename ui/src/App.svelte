@@ -734,8 +734,8 @@
 
   // A day's name opens the day, as Same day does; while selecting it selects it, like
   // everything else on the sheet.
-  function pressDay(name, at, whole) {
-    if (whole || selecting) pickDay(at);
+  function pressDay(name, at) {
+    if (selecting) pickDay(at);
     else if (name) openDay({ day: name }, at);
   }
 
@@ -902,7 +902,7 @@
       ...(day
         ? []
         : [{ label: isSelected(item) ? "Deselect" : "Select", run: () => pickTile(item, at) }]),
-      ...(!day && dated && dates !== "off"
+      ...(selecting && !day && dated && dates !== "off"
         ? [{ label: "Select whole day", run: () => pickDay(at, true) }]
         : []),
     ];
