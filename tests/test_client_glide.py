@@ -224,9 +224,17 @@ def test_the_slider_stands_where_a_size_is(size):
 
 @pytest.mark.parametrize(
     ("size", "by", "expected"),
-    [(200, 1, 220), (200, -1, 165), (221, -1, 220), (300, 1, 380), (96, -1, 95), (379, 1, 380)],
+    [(200, 1, 220), (200, -1, 165), (240, -1, 220), (300, 1, 380), (110, -1, 95), (340, 1, 380)],
 )
 def test_a_mark_goes_to_the_next_stop_from_between_two(size, by, expected):
+    assert call(ZOOM, "beyond", size, by) == expected
+
+
+@pytest.mark.parametrize(
+    ("size", "by", "expected"), [(230, -1, 165), (212, 1, 290), (370, 1, None), (97, -1, None)]
+)
+def test_a_mark_always_moves_the_photographs(size, by, expected):
+    """They are at 220 for a slider at 230, so the next smaller is not that."""
     assert call(ZOOM, "beyond", size, by) == expected
 
 

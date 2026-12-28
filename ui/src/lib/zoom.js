@@ -23,12 +23,14 @@ const MOST = SIZES[SIZES.length - 1];
 
 const KEY = "photos.zoom";
 
-/** The next stop up from this size (`by` 1) or down (-1), or null past either end.
+/** The next stop up from this size (`by` 1) or down (-1), or null past either end. It goes from
+ * what the photographs are at, or a press would only bring the slider to where they are already.
  * @param {number} size
  * @param {number} by
  * @param {number[]} [stops] */
 export function beyond(size, by, stops = SIZES) {
-  return (by > 0 ? stops.find((one) => one > size) : stops.filter((one) => one < size).at(-1)) ?? null;
+  const from = settled(size);
+  return (by > 0 ? stops.find((one) => one > from) : stops.filter((one) => one < from).at(-1)) ?? null;
 }
 
 /** How far along the slider a size is, 0 to 100. By ratio and not by px, so that a drag
