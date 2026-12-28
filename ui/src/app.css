@@ -979,16 +979,14 @@ button.day-name:hover:not(:disabled) {
   color: var(--text);
 }
 
-/* The tick that takes the whole day: there when it is pointed at, while selecting, and
-   always under a finger. Drawn like a tile's. */
+/* The tick that takes the whole day, there only while selecting. Drawn like a tile's. */
 .day-all {
   position: relative;
   width: var(--ctl-sm);
   padding: 0;
   border: 0;
   background: none;
-  opacity: 0;
-  transition: opacity 120ms var(--ease);
+  visibility: hidden;
 }
 
 .day-all::before {
@@ -1003,10 +1001,8 @@ button.day-name:hover:not(:disabled) {
   border-color: var(--text);
 }
 
-.day:hover .day-all,
-.day-all:focus-visible,
 .canvas.selecting .day-all {
-  opacity: 1;
+  visibility: visible;
 }
 
 .day-all:is([data-state="all"], [data-state="some"])::before {
@@ -1033,12 +1029,6 @@ button.day-name:hover:not(:disabled) {
   height: 0;
   border-width: 0 0 2px;
   rotate: none;
-}
-
-@media (hover: none) {
-  .day-all {
-    opacity: 1;
-  }
 }
 
 /* A date beside its day, in a column of its own against the first photograph. */
