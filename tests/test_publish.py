@@ -149,6 +149,20 @@ def test_the_password_goes_as_a_lock_and_never_as_itself(library, tmp_path, monk
     assert sealed.unlock(document, "a long password") == publish.library_key(hosted_root(config.catalog_db))
 
 
+def test_the_password_is_wiped_off_the_screen_and_a_short_one_changes_nothing(monkeypatch, capsys):
+    given = []
+    monkeypatch.setattr(publish, "set_password", lambda config, password: given.append(password))
+    monkeypatch.setattr("builtins.input", lambda prompt: "a long password")
+    publish._ask_password(None)
+    said = capsys.readouterr().out
+    assert given == ["a long password"]
+    assert "a long password" not in said and "\x1b[1A\x1b[J" in said
+    monkeypatch.setattr("builtins.input", lambda prompt: "short")
+    with pytest.raises(publish.PublishRefused):
+        publish._ask_password(None)
+    assert len(given) == 1
+
+
 def test_what_runs_on_the_server_is_sent_and_nothing_private_is():
     names = {name for name, _ in publish.site_files()}
     assert {"Dockerfile", "compose.yml", "photolib/hosted.py", "photolib/static/login.html"} <= names

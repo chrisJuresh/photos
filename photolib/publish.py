@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import getpass
 import io
 import itertools
+import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -289,16 +290,23 @@ def set_password(config: Config, password: str, target=None) -> None:
     target.publish(KEY_FILE, sealed.lock(key, password))
 
 
+def _read_seen(prompt: str) -> str:
+    """A line that shows as it is typed and is wiped off the screen once it is entered."""
+    os.system("")  # has a Windows console obey what is printed below
+    typed = input(prompt)
+    rows = (len(prompt) + len(typed)) // shutil.get_terminal_size().columns + 1
+    print(f"\x1b[{rows}A\x1b[J", end="", flush=True)
+    return typed
+
+
 def _ask_password(config: Config) -> None:
     print(
         f"At least {sealed.MIN_PASSWORD} characters. Four or five random words are strong and easy\n"
-        "to type on a phone. Nothing shows while you type."
+        "to type on a phone. It shows while you type, and is wiped off the screen when you press Enter."
     )
-    password = getpass.getpass("New password: ")
+    password = _read_seen("New password: ")
     if len(password) < sealed.MIN_PASSWORD:
         raise PublishRefused("that is too short; nothing was changed")
-    if getpass.getpass("Again: ") != password:
-        raise PublishRefused("those were not the same; nothing was changed")
     set_password(config, password)
     print("The password is set. Anybody who was signed in has been signed out.")
     print("If the old one was found out, see the end of `python -m photolib.publish --help` as well.")
