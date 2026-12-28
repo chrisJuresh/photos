@@ -269,7 +269,7 @@ def parse_limit(values: list[str]) -> int:
 class Stack(NamedTuple):
     """One row of a stacked view."""
 
-    photo_id: int  # the first member's in this ordering, which is where the stack sits
+    photo_id: int  # of the member that places the stack: the first, or the cover if `by_cover`
     key: object  # that member's sort key, which a keyset cursor compares
     members: tuple
     name: str  # stable across filters, sorts and rebuilds, unlike the ids
@@ -282,6 +282,7 @@ def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
     The cover is the member the owner chose, else the best-scoring one present, so a
     filter that hides the cover promotes the next best.
     """
+    sort = query.ordering
     sql, params = browse.assignment_sql(query)
     stacks: dict[str, list] = {}
     for photo_id, key, name, chosen, score in conn.execute(sql, params):
@@ -293,10 +294,15 @@ def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
         stack[2].append(photo_id)
         if rank > stack[4]:
             stack[3], stack[4] = photo_id, rank
-    return tuple(
+            if sort.by_cover:
+                stack[0], stack[1] = photo_id, key
+    placed = [
         Stack(photo_id, key, tuple(members), name, cover)
         for name, (photo_id, key, members, cover, _) in stacks.items()
-    )
+    ]
+    if sort.by_cover:
+        placed.sort(key=lambda stack: (stack.key, stack.photo_id), reverse=sort.descending)
+    return tuple(placed)
 
 
 def _photo(row) -> dict:
@@ -365,14 +371,14 @@ def _assigned(
 
     Every sort takes this path: a stack's members can sit anywhere in an ordering,
     so there is no run to collapse as a page streams. `stacks` is every stack in
-    this sort's order, first member first, read once per view — see
+    this sort's order, read once per view — see
     `GridServer.assignment`. Paging is then a slice, which is what returns a stack
     whole on one page, and the cursor is found by walking to it rather than by
     looking it up, so a key that survived a round trip through the query string
     compares the way SQL would.
 
-    The cursor is the first member's `(key, id)` and not the cover's, because it
-    is the ordering it has to compare against: the drawn frame is chosen from
+    The cursor is the `(key, id)` of the member that places the stack, which is the
+    cover only on a `by_cover` sort: on the others the drawn frame is chosen from
     readings the ordering knows nothing about, and could sit anywhere in it.
     """
     start = 0
