@@ -40,7 +40,7 @@ class Library:
     def add(self) -> dict:
         return importer.add(
             self.conn, self.config, taster=lambda: None, seer=lambda: None, matcher=lambda: None,
-            reader=reader, **MODELS)
+            judge_loader=lambda: None, reader=reader, **MODELS)
 
     def bring_in(self, source: Path) -> dict:
         self.scan(source)

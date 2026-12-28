@@ -12,9 +12,11 @@ There are three rules, and the reader picks one:
 
 Two photographs score by how alike they look as a whole and in colour and layout (`looks`), and
 by how many parts of one are found in the other (`details`, and `matches`, whose larger network
-knows a thing again from another side). For `subject` the time between them counts too. The weights
-are logistic regressions over the sheets of this library's photographs that agents judged, and what
-was said of a pair (`together`) beats what is measured. Groups then
+knows a thing again from another side). For `subject` the time between them counts too. Where that
+leaves it open whether two groups are of one thing, a vision model looks at the likeliest pairs of
+them (`judge`), and what it says moves both groups. The weights are logistic regressions over the
+sheets of this library's photographs that agents judged, and what
+was said of a pair (`together`) beats all of it. Groups then
 merge best-first while they still resemble each other as a whole, which is what stops a chain of
 small steps walking across an afternoon. No stack crosses midnight.
 
@@ -49,7 +51,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import best, db, details, edits, looks, matches, people, style, taste, together, verdicts
+from photolib import best, db, details, edits, judge, looks, matches, people, style, taste, together, verdicts
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds, and how much of that is the average of
@@ -74,6 +76,13 @@ MUTUAL = (0.6161, -0.0451)
 # The same for what `matches` says of two that it has not compared.
 KNOWN = (0.8419, -0.0163)
 FOUND = (2.2670, 3.2023)
+
+# Which pairs `judge` is asked about: of the groups that are surely one (`TIGHT`), every two that
+# could be the same subject (`LOW`) or might look alike or not (`NEAR`), the likeliest few of each.
+TIGHT, LOW, NEAR, ASKED = 2.5, -3.0, 2.0, 3
+# What a pair scores then, from what was measured, what was answered, and a start.
+SAME_HEARD = (0.42, 0.38, -0.10)
+SIMILAR_HEARD = (0.35, 0.38, 0.35)
 
 SESSION_GAP = 600  # seconds; an import looks no further than this for a photograph's twin
 COPY_ALIKE = 0.95  # vectors this close...
@@ -415,10 +424,63 @@ def believe(score: np.ndarray, said: list[tuple[int, int, bool]]) -> np.ndarray:
     return score
 
 
+def questions(thing: np.ndarray, look: np.ndarray) -> list[tuple[np.ndarray, np.ndarray, list[tuple[int, int]]]]:
+    """What to ask `judge` about one day: two groups, and the pairs between them that settle
+    whether they join. No photograph comes twice while there are others."""
+    groups = group(thing, TIGHT, AVERAGE["subject"])
+    groups = [np.flatnonzero(groups == name) for name in np.unique(groups)]
+    share = AVERAGE["subject"], AVERAGE["day"]
+    asked = []
+    for at, one in enumerate(groups):
+        for other in groups[at + 1:]:
+            block = np.ix_(one, other)
+            same, like = (
+                part * table[block].mean() + (1 - part) * table[block].max()
+                for part, table in zip(share, (thing, look)))
+            if not (same > LOW or -NEAR < like < NEAR):
+                continue
+            score = (thing if same > LOW else look)[block]
+            pairs: list[tuple[int, int]] = []
+            rows, columns = set(), set()
+            for best in np.argsort(-score, axis=None):
+                i, j = divmod(int(best), len(other))
+                if (i in rows or j in columns) and len(rows) < len(one) and len(columns) < len(other):
+                    continue
+                rows.add(i)
+                columns.add(j)
+                pairs.append((int(one[i]), int(other[j])))
+                if len(pairs) == ASKED:
+                    break
+            asked.append((one, other, pairs))
+    return asked
+
+
+def heed(
+    table: np.ndarray, asked: list[tuple[np.ndarray, np.ndarray, list[tuple[int, int]]]],
+    answers: dict[tuple[int, int], float], weights: tuple[float, float, float],
+) -> np.ndarray:
+    """The scores with what `judge` answered. What the pairs it saw move by, on average, the rest
+    of their two groups move by too."""
+    table = table.copy()
+    measured, heard, start = weights
+    for one, other, pairs in asked:
+        known = [pair for pair in pairs if pair in answers]
+        if not known:
+            continue
+        i, j = np.array(known).T
+        told = np.clip(
+            measured * table[i, j] + heard * np.array([answers[pair] for pair in known]) + start, -SAID, SAID)
+        block = np.ix_(one, other)
+        table[block] = np.clip(table[block] + (told - table[i, j]).mean(), -SAID, SAID)
+        table[i, j] = told
+        table[np.ix_(other, one)] = table[block].T
+    return table
+
+
 def look_alike(
     names: list[str], days: np.ndarray, times: np.ndarray, vectors, colours, layouts,
     parts: list[np.ndarray | None], said: dict[tuple[str, str], tuple[bool, bool]],
-    matched: matches.Found | None = None,
+    matched: matches.Found | None = None, judged: judge.Judged | None = None,
 ) -> dict[str, np.ndarray]:
     """A label for every photograph at each level, by looks alone. `days` is -1 for one that has
     no date, or is a copy, and is left on its own."""
@@ -435,6 +497,14 @@ def look_alike(
         measures = measure(vectors[shots], colours[shots], layouts[shots], [parts[i] for i in shots],
                            matched and matched.among([names[i] for i in shots]))
         thing, look = same(measures, times[shots]), similar(measures)
+        if judged:
+            asked = questions(thing, look)
+            pairs = [pair for *_, some in asked for pair in some]
+            answers = judged.between([names[index] for index in shots], pairs)
+            thing, look = (
+                heed(table, asked, {pair: said for pair, said in zip(pairs, column) if said == said}, weights)
+                for table, column, weights in zip(
+                    (thing, look), answers.T.tolist(), (SAME_HEARD, SIMILAR_HEARD)))
         place = {names[index]: at for at, index in enumerate(shots)}
         pairs = [
             (at, place[other], answer) for one, at in place.items()
@@ -533,14 +603,15 @@ def assign(
     said: dict[tuple[str, str], tuple[bool, bool]] | None = None,
     made: dict[str, str | None] | None = None,
     matched: matches.Found | None = None,
+    judged: judge.Judged | None = None,
 ) -> dict[str, list[tuple[str, str, float]]]:
     """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned.
 
     `lost` is `verdicts.beaten`: the photographs one lost to, if they are in its stack and show as
     many of its people, go up until they are above it. So they do above a copy of it, which nobody
     was shown. Going up and not down keeps them above everything `taste` put below it, too.
-    `parts` is `details.read`, `said` is `together.pairs`, `made` is `edits.read` and `matched`
-    is what `matches` found.
+    `parts` is `details.read`, `said` is `together.pairs`, `made` is `edits.read`, `matched`
+    is what `matches` found, and `judged` answers what is left open.
     """
     if not photos:
         return {level: [] for level in LEVELS}
@@ -591,7 +662,8 @@ def assign(
     behind[list(made)] = EVERYBODY / 2
     behind[list(under)] = MADE
     looks_alike = look_alike(
-        names, np.where(alone, -1, days), times, vectors, colours, layouts, detail, said or {}, matched)
+        names, np.where(alone, -1, days), times, vectors, colours, layouts, detail, said or {}, matched,
+        judged)
 
     result = {}
     held, shown_before = np.arange(len(photos)), np.zeros(len(photos))
@@ -638,7 +710,8 @@ def store(conn: sqlite3.Connection, assigned: dict[str, list[tuple[str, str, flo
 
 def run(
     config: Config | None = None, *, finder=people.load_finder, taster=taste.load_taster,
-    reader=details.load_encoder, seer=best.load_seer, matcher=matches.load_matcher, **fill
+    reader=details.load_encoder, seer=best.load_seer, matcher=matches.load_matcher,
+    judge_loader=judge.load_judge, **fill
 ) -> int:
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db)
@@ -661,9 +734,12 @@ def run(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)
         ).fetchall()
         labels = verdicts.path(config)
+        judged = judge.Judged(conn, config.substrate_root, judge_loader)
         assigned = assign(
             photos, verdicts.beaten(conn, verdicts.read(labels)), details.read(conn),
-            together.pairs(conn, together.read(labels)), edits.read(conn), matches.Found(conn))
+            together.pairs(conn, together.read(labels)), edits.read(conn), matches.Found(conn), judged)
+        print(f"asked the vision model about {judged.asked:,} pairs"
+              + (f", and {judged.missed:,} are left for the next run" if judged.missed else ""))
         store(conn, assigned)
         for level, rows in assigned.items():
             print(f"{level:9} {len(rows):,} photographs in {len({r[1] for r in rows}):,} tiles")

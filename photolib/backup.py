@@ -82,6 +82,7 @@ MODEL_FILES = (
     "checkpoints/photolib_style_1.pth",
     "checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth",
     "checkpoints/photolib_match_1.pth",
+    "checkpoints/photolib_judge_1.pth",
 )
 MODEL_CODE = (
     "facebookresearch_dinov2_main",

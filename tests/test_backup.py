@@ -172,6 +172,7 @@ class Site:
             "checkpoints/photolib_style_1.pth",
             "checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth",
             "checkpoints/photolib_match_1.pth",
+            "checkpoints/photolib_judge_1.pth",
             "checkpoints/unrelated.pth",
             "facebookresearch_dinov2_main/hubconf.py",
             "facebookresearch_dinov2_main/dinov2/hub/__init__.py",
@@ -368,6 +369,7 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
     best = pytest.importorskip("photolib.best")
     style = pytest.importorskip("photolib.style")
     matches = pytest.importorskip("photolib.matches")
+    judge = pytest.importorskip("photolib.judge")
     assert set(backup.MODEL_FILES) == {
         f"checkpoints/{looks.MODEL}_pretrain.pth",
         f"checkpoints/{looks.FACE_FILE}",
@@ -378,6 +380,7 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
         f"checkpoints/{style.MODEL_FILE}",
         f"checkpoints/{matches.MODEL_FILE}",
         f"checkpoints/{matches.HEAD_FILE}",
+        f"checkpoints/{judge.MODEL_FILE}",
     }
     # As torch hub names the folder of a commit: owner, repository, commit.
     assert matches.CODE.replace("/", "_").replace(":", "_") in backup.MODEL_CODE
