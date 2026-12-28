@@ -14,7 +14,7 @@ from import_media import config_in
 from PIL import Image
 
 from photolib import migrate, pack
-from photolib.config import pack_root, thumb_path
+from photolib.config import mid_path, pack_root, substrate_path, thumb_path
 
 COLOURS = [(250, 20, 20), (20, 250, 20), (20, 20, 250), (240, 240, 20), (20, 240, 240)]
 
@@ -50,8 +50,14 @@ class Shelf:
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (384, 288), colour).save(path, "WEBP")
 
-    def run(self, **kwargs) -> dict:
-        return pack.run(self.config, **kwargs)
+    def substrate(self, sha: str, size=(1536, 1024), colour=(250, 20, 20)) -> None:
+        path = substrate_path(self.config.substrate_root, sha)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", size, colour).save(path, "WEBP")
+
+    def run(self, edge: int = pack.EDGE, **kwargs) -> dict:
+        """The tally of one size. Both are always packed."""
+        return pack.run(self.config, **kwargs)[edge]
 
     def packed(self) -> list[str]:
         return [d.hex() for d in pack.digests(self.root, 0, pack.slots(self.root))]
@@ -65,13 +71,13 @@ def shelf(tmp_path) -> Shelf:
     return Shelf(tmp_path)
 
 
-def colour_of(texture: bytes) -> tuple[int, ...]:
+def colour_of(texture: bytes, edge: int = pack.EDGE) -> tuple[int, ...]:
     """The middle pixel of a BC1 texture, read back through Pillow."""
     out = io.BytesIO()
-    Image.new("RGB", (pack.EDGE, pack.EDGE)).save(out, "DDS", pixel_format="DXT1")
-    header = out.getvalue()[:-pack.SLOT]
+    Image.new("RGB", (edge, edge)).save(out, "DDS", pixel_format="DXT1")
+    header = out.getvalue()[:-(edge * edge // 2)]
     with Image.open(io.BytesIO(header + texture)) as image:
-        return image.convert("RGB").getpixel((pack.EDGE // 2, pack.EDGE // 2))
+        return image.convert("RGB").getpixel((edge // 2, edge // 2))
 
 
 # --- packing ---------------------------------------------------------------------
@@ -94,7 +100,7 @@ def test_a_slot_holds_its_own_photograph(shelf):
 
 
 def test_more_than_one_batch_keeps_its_order(shelf, monkeypatch):
-    monkeypatch.setattr(pack, "BATCH", 2)
+    monkeypatch.setattr(pack, "BATCH_BYTES", 2 * pack.SLOT)
     shelf.add(5)
     shelf.run()
     assert shelf.packed() == shelf.shas[::-1]
@@ -106,7 +112,7 @@ def test_a_second_run_packs_only_what_is_new(shelf, monkeypatch):
     before = shelf.files()
     asked = []
     real = pack.encode
-    monkeypatch.setattr(pack, "encode", lambda path: asked.append(path.stem) or real(path))
+    monkeypatch.setattr(pack, "encode", lambda config, sha: asked.append(sha) or real(config, sha))
 
     assert shelf.run()["added"] == 0
     assert asked == [] and shelf.files() == before
@@ -122,8 +128,8 @@ def test_a_photograph_added_while_it_runs_is_packed_too(shelf, monkeypatch):
     shelf.add(2)
     real, late = pack.append, []
 
-    def append(root, tiles):
-        real(root, tiles)
+    def append(root, tiles, size):
+        real(root, tiles, size)
         if not late:
             late.extend(shelf.add())
 
@@ -213,6 +219,43 @@ def test_a_full_disk_is_refused_before_anything_is_packed(shelf, monkeypatch, ca
     assert pack.main([], shelf.config) == 0
     assert "refused" in capsys.readouterr().out
     assert pack.slots(shelf.root) == 0
+
+
+# --- the larger size ----------------------------------------------------------------
+
+
+def test_a_photograph_with_a_substrate_has_the_larger_ones_too(shelf):
+    first, second = shelf.add(2)
+    shelf.substrate(first, colour=(20, 250, 20))
+    tally = pack.run(shelf.config)
+    assert tally[pack.EDGE]["packed"] == 2
+    assert tally[pack.LARGE.edge] == {"added": 1, "absent": 1, "broken": 0, "packed": 1}
+
+    there, not_there = pack.Reader(shelf.root, pack.LARGE).read([first, second])
+    assert not_there is None and len(there) == pack.LARGE.slot
+    assert colour_of(there, pack.LARGE.edge) == pytest.approx((20, 250, 20), abs=12)
+    with Image.open(mid_path(shelf.config.thumb_root, first)) as mid:
+        assert mid.size == (768, 512)
+    assert shelf.run(pack.LARGE.edge)["added"] == 0
+
+
+def test_a_small_photograph_is_not_enlarged(shelf):
+    [sha] = shelf.add()
+    shelf.substrate(sha, (500, 300))
+    shelf.run()
+    with Image.open(mid_path(shelf.config.thumb_root, sha)) as mid:
+        assert mid.size == (500, 300)
+
+
+def test_whatever_is_in_the_pack_has_its_picture(shelf, monkeypatch):
+    """The picture goes first, so a run that is cut short makes it again rather than never."""
+    [sha] = shelf.add()
+    shelf.substrate(sha)
+    monkeypatch.setattr(pack.os, "replace", lambda *_: (_ for _ in ()).throw(OSError("full")))
+    assert shelf.run(pack.LARGE.edge)["broken"] == 1
+    monkeypatch.undo()
+    assert shelf.run(pack.LARGE.edge)["added"] == 1
+    assert mid_path(shelf.config.thumb_root, sha).is_file()
 
 
 def test_a_second_writer_leaves_cleanly(shelf, capsys):

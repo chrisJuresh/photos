@@ -58,7 +58,7 @@ python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
 python -m photolib.stacks               # describe new photographs and regroup the stacks
 python -m photolib.verdicts             # which covers nobody has compared; `sheets` draws them to be judged
-python -m photolib.pack --dry-run       # thumbnails as GPU textures; the website keeps them up to date
+python -m photolib.pack --dry-run       # the grid's textures and 768px pictures; the website keeps them up to date
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.volume unlock        # the encrypted volume the backup is in; after the server restarts, or Immich stays off
