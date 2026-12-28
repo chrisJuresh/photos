@@ -126,7 +126,7 @@ class HostedServer(grid.GridServer):
 
     allow_reuse_address = True  # on Linux this only skips TIME_WAIT
 
-    def __init__(self, address, data: Path, sessions: Path, origin: str) -> None:
+    def __init__(self, address, data: Path, sessions: Path, origins: list[str]) -> None:
         self.data, self.sessions = data, sealed.Sessions(sessions)
         self.tries = Tries()
         self.scrypt = threading.Lock()  # 256 MB each, so one at a time
@@ -157,9 +157,8 @@ class HostedServer(grid.GridServer):
             *(Path(module.__file__).read_bytes() for module in (grid, grid.browse, sys.modules[__name__])),
         )
         ThreadingHTTPServer.__init__(self, address, HostedHandler)
-        self.origin = origin
-        self.allowed_hosts = frozenset({urlsplit(origin).netloc})
-        self.allowed_origins = frozenset({origin})
+        self.allowed_hosts = frozenset(urlsplit(origin).netloc for origin in origins)
+        self.allowed_origins = frozenset(origins)
 
     # -- connections ------------------------------------------------------
 
@@ -346,8 +345,12 @@ class HostedHandler(grid.GridHandler):
             return {near: TRIES, wide: WIDE_TRIES}
         return {str(address): TRIES}
 
+    def _origin(self) -> str:
+        """The site's address that was asked for. Only after `_host_ok`."""
+        return f"https://{self.headers['Host'].strip().lower()}"
+
     def _own_origin(self) -> bool:
-        return self.headers.get("Origin") in self.server.allowed_origins
+        return self.headers.get("Origin") == self._origin()
 
     # -- routing ----------------------------------------------------------
 
@@ -360,7 +363,7 @@ class HostedHandler(grid.GridHandler):
             self._fail(403, "host")
             return
         if self.headers.get("X-Forwarded-Proto") == "http":
-            self._go(f"{self.server.origin}/")  # before a password can be typed into it
+            self._go(f"{self._origin()}/")  # before a password can be typed into it
             return
         if path == "/login.css":
             self._kept(self.server.build, "text/css; charset=utf-8", lambda: self.server.login_css)
@@ -539,16 +542,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m photolib.hosted")
     parser.add_argument("--data", type=Path, required=True, help="what photolib.publish sends")
     parser.add_argument("--sessions", type=Path, required=True)
-    parser.add_argument("--origin", required=True, help="https://name, as a browser writes it")
+    parser.add_argument(
+        "--origin", required=True, action="append", help="https://name, as a browser writes it; one or more"
+    )
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8771)
     args = parser.parse_args(argv)
-    if not re.fullmatch(r"https://[a-z0-9.-]+", args.origin):
+    if not all(re.fullmatch(r"https://[a-z0-9.-]+", origin) for origin in args.origin):
         parser.error("--origin is https:// and a name")
     _private_memory()
     server = HostedServer((args.bind, args.port), args.data, args.sessions, args.origin)
     threading.Thread(target=server.tend, daemon=True).start()
-    print(f"serving {args.origin} on {args.bind}:{args.port}", flush=True)
+    print(f"serving {" and ".join(args.origin)} on {args.bind}:{args.port}", flush=True)
     server.serve_forever()
     return 0
 

@@ -1,4 +1,4 @@
-# https://gallery.chrisj.uk, run from /home/chris/gallery/app on a3server.
+# https://gallery.chrisj.uk and https://photo.chrisj.uk, run from /home/chris/gallery/app on a3server.
 name: gallery
 
 services:
@@ -10,6 +10,7 @@ services:
       - --data=/data
       - --sessions=/sessions
       - --origin=https://gallery.chrisj.uk
+      - --origin=https://photo.chrisj.uk
       - --bind=0.0.0.0
       - --port=8000
     # No `ports`: only the tunnel, on this network, reaches it, and nothing on the LAN does.
