@@ -240,6 +240,13 @@
   --print-dim: 0.07;
 }
 
+/* Wide enough for the zoom to have its slider, so the bar's floor has room for that. */
+@media (min-width: 1191px) {
+  :root {
+    --bar-min: 940px;
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -428,6 +435,17 @@ code,
  * where it goes.
  */
 
+/* Apple's corner, which eases into its curve where a circle starts at once. These two draw it
+   to within a tenth of a pixel: it begins further along the edge, and bends more gently. A
+   browser without `corner-shape` keeps the circle. Not for a pill, whose ends are half
+   circles on Apple's bars as well: it would square them off. */
+@supports (corner-shape: superellipse(1.37)) {
+  :root {
+    --corner-reach: 1.23;
+    --corner-round: 1.37;
+  }
+}
+
 /* How much of its shadow a pane is carrying: 0 with nothing behind it to cast
    one on, 1 once it is over a photograph. Registered rather than left an
    ordinary custom property because Header.svelte interpolates it — an
@@ -445,7 +463,7 @@ code,
 .glass {
   position: relative;
   isolation: isolate;
-  border-radius: var(--glass-radius, var(--r-4));
+  border-radius: calc(var(--glass-radius, var(--r-4)) * var(--glass-reach, 1));
   /* Upstream's `shapeRoundness`, through the logarithm lib/glass.js takes: this
      property's argument is log₂ of the superellipse exponent, so 1 is the
      ordinary circular corner and is what an engine without the property draws
@@ -607,6 +625,8 @@ code,
    glass, frosted deeper. Rows inside are rounded concentrically with it. */
 .popover {
   --glass-radius: var(--r-4);
+  --glass-reach: var(--corner-reach, 1);
+  --glass-roundness: var(--corner-round, 1);
   --glass-line: color-mix(in srgb, var(--glass-ink) 12%, transparent);
   color: var(--glass-text);
   background-color: var(--glass-tint-sheet);
@@ -869,6 +889,18 @@ code,
   position: absolute;
   top: 0;
   left: 0;
+  pointer-events: none;
+}
+
+/* Between two sizes it draws the sheet alone, but for the days' names, which are other
+   elements while they move. Out of the page and not just unseen: a tile that is only hidden
+   has all its parts styled again, and one that is only covered is still drawn. */
+.zooming > :is(.tile, .day:not(.adrift)) {
+  display: none;
+}
+
+.day.adrift {
+  will-change: transform, opacity;
   pointer-events: none;
 }
 

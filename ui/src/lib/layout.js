@@ -113,16 +113,33 @@ export function dayOf(items, at, order) {
   return day || null;
 }
 
-/** Everything from `from` to `to` on one row, `days` of them: the height that fills it. */
-function fill(source, from, to, days, avail, look) {
-  let sum = 0;
-  let spare = 0;
-  for (let i = from; i < to; i++) {
-    sum += aspect(source[i]);
-    spare += aspect(source[i]) * strip(look, source[i]);
+// What `packDays` asks of the photographs over and over, worked out once: their widths and
+// their strips, each added up from `from`, and their days. A drag of the zoom packs the whole
+// sheet between two frames.
+//
+// Widths are kept to a power of two, so that the sums are exact. Two ways to cut a day are
+// often equally good, and whichever page a day came with, the same one has to win.
+const EXACT = 2 ** 20;
+function measure(source, from, avail, look, order) {
+  const sums = new Float64Array(source.length - from + 1);
+  const spares = new Float64Array(sums.length);
+  const days = [];
+  for (let i = from; i < source.length; i++) {
+    const wide = Math.round(aspect(source[i]) * EXACT) / EXACT;
+    sums[i - from + 1] = sums[i - from] + wide;
+    spares[i - from + 1] = spares[i - from] + wide * strip(look, source[i]);
+    days.push(dayOf(source, i, order));
   }
-  const gaps = GAP * (to - from - 1) + (DAY_GAP - GAP) * (days - 1);
-  return (avail - gaps + spare) / sum;
+  return {
+    day: (at) => days[at - from],
+    /** How wide `a` up to `b` are, for each px of height. */
+    wide: (a, b) => sums[b - from] - sums[a - from],
+    /** `a` up to `b` on one row, `held` days of them: the height that fills it. */
+    fill(a, b, held) {
+      const gaps = GAP * (b - a - 1) + (DAY_GAP - GAP) * (held - 1);
+      return (avail - gaps + spares[b - from] - spares[a - from]) / (sums[b - from] - sums[a - from]);
+    },
+  };
 }
 
 // How far a row's height is from the one wanted; past `HIGH` it is not filled, which costs
@@ -159,6 +176,7 @@ export function packDays(source, from, avail, atEnd, emit, look, order, tall = T
     emit(a, b, Math.round(loose ? tall : height), loose);
   };
   const low = lowest(avail, tall);
+  const { day: dayAt, wide, fill } = measure(source, from, avail, look, order);
   let start = from;
   while (start < known) {
     // The small days from here, up to one that fills rows by itself.
@@ -166,11 +184,11 @@ export function packDays(source, from, avail, atEnd, emit, look, order, tall = T
     let at = start;
     let settled = true;
     while (at < known && at - start < RUN) {
-      const day = dayOf(source, at, order);
-      const inside = at > 0 && dayOf(source, at - 1, order) === day;
+      const day = dayAt(at);
+      const inside = at > 0 && (at > from ? dayAt(at - 1) : dayOf(source, at - 1, order)) === day;
       let end = at + 1;
-      while (end < known && dayOf(source, end, order) === day) end++;
-      if (inside || fill(source, at, end, 1, avail, look) < low) break;
+      while (end < known && dayAt(end) === day) end++;
+      if (inside || fill(at, end, 1) < low) break;
       if (end === known && !atEnd) {
         settled = false; // there may be more of it
         break;
@@ -180,7 +198,7 @@ export function packDays(source, from, avail, atEnd, emit, look, order, tall = T
     }
     if (run.length) {
       if (!settled || (at === known && !atEnd)) return start;
-      const rows = cut(run.length, low, tall, (a, b) => fill(source, run[a].from, run[b - 1].to, b - a, avail, look));
+      const rows = cut(run.length, low, tall, (a, b) => fill(run[a].from, run[b - 1].to, b - a));
       // Cut off by its length, its last rows are arranged again with what follows.
       if (at - start >= RUN && at < known && rows.length > 2) rows.length -= 2;
       for (const row of rows) put(run[row.from].from, run[row.to - 1].to, row.height);
@@ -190,20 +208,18 @@ export function packDays(source, from, avail, atEnd, emit, look, order, tall = T
     if (!settled) return start;
 
     // One day over several rows: full ones, then the last few evened out.
-    const day = dayOf(source, start, order);
+    const day = dayAt(start);
     let end = start + 1;
-    while (end < known && dayOf(source, end, order) === day) end++;
-    let left = 0;
-    for (let i = start; i < end; i++) left += aspect(source[i]) * tall;
-    while (left > avail * TAIL_ROWS) {
+    while (end < known && dayAt(end) === day) end++;
+    while (wide(start, end) * tall > avail * TAIL_ROWS) {
       let stop = start + 1;
-      while (stop < end && fill(source, start, stop, 1, avail, look) > tall) stop++;
-      put(start, stop, fill(source, start, stop, 1, avail, look));
-      for (; start < stop; start++) left -= aspect(source[start]) * tall;
+      while (stop < end && fill(start, stop, 1) > tall) stop++;
+      put(start, stop, fill(start, stop, 1));
+      start = stop;
     }
     if (end === known && !atEnd) return start;
     const base = start;
-    for (const row of cut(end - base, low, tall, (a, b) => fill(source, base + a, base + b, 1, avail, look))) {
+    for (const row of cut(end - base, low, tall, (a, b) => fill(base + a, base + b, 1))) {
       put(base + row.from, base + row.to, row.height);
     }
     start = end;

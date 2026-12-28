@@ -12,7 +12,7 @@
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
   import ThemeButton from "./ThemeButton.svelte";
-  import ZoomButtons from "./ZoomButtons.svelte";
+  import ZoomSlider from "./ZoomSlider.svelte";
 
   let {
     facets = null,
@@ -223,7 +223,7 @@
         </div>
         <div class="end last">
           {@render opener("stacks", !stacking.on)}
-          <ZoomButtons {size} {onzoom} />
+          <ZoomSlider {size} {onzoom} />
           <ThemeButton />
         </div>
       {:else}
@@ -262,7 +262,7 @@
           {/if}
         </div>
         <div class="app">
-          <ZoomButtons {size} {onzoom} />
+          <ZoomSlider {size} {onzoom} />
           <ThemeButton />
           <!-- Two jobs done now and then, kept out of the row used every day. -->
           <button
@@ -424,6 +424,8 @@
      would cut across the controls. */
   .chipped {
     --glass-radius: 28px;
+    --glass-reach: var(--corner-reach, 1);
+    --glass-roundness: var(--corner-round, 1);
   }
 
   /* What acts on the page rather than on what is in it, at the other end of the bar. The
@@ -599,6 +601,8 @@
   @media (max-width: 780px) {
     .bar {
       --glass-radius: 24px;
+      --glass-reach: var(--corner-reach, 1);
+      --glass-roundness: var(--corner-round, 1);
       justify-content: center;
       align-content: center;
       padding: var(--s-2);

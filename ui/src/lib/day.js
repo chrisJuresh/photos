@@ -1,14 +1,14 @@
 // A `YYYY-MM-DD` as a heading.
 
+// Made once each: making one takes longer than a hundred dates do.
+const [LONG, SHORT] = /** @type {const} */ (["long", "short"]).map(
+  (style) =>
+    new Intl.DateTimeFormat(undefined, { weekday: style, day: "numeric", month: style, year: "numeric" }),
+);
+
 /** @param {string} day */
 export function dayLabel(day, style = "long") {
-  const [year, month, date] = day.split("-").map(Number);
-  return new Date(year, month - 1, date).toLocaleDateString(undefined, {
-    weekday: style === "long" ? "long" : "short",
-    day: "numeric",
-    month: style === "long" ? "long" : "short",
-    year: "numeric",
-  });
+  return (style === "long" ? LONG : SHORT).format(dateOf(day));
 }
 
 const MONTH = new Intl.DateTimeFormat(undefined, { month: "long" });
