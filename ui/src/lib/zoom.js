@@ -3,21 +3,38 @@
 
 import { TARGET_H } from "./layout.js";
 
-// Each about a third more than the last, so that every press looks like the same amount.
+// Where the header's minus and plus stop. Each is about a third more than the last, so that
+// every press looks like the same amount. The slider between them stops anywhere.
 export const SIZES = [95, 125, 165, TARGET_H, 290, 380];
+
+const LEAST = SIZES[0];
+const MOST = SIZES[SIZES.length - 1];
 
 const KEY = "photos.zoom";
 
-/** The size `by` steps from this one, or null past either end.
+/** The next stop up from this size (`by` 1) or down (-1), or null past either end.
  * @param {number} size
  * @param {number} by */
 export function beyond(size, by) {
-  return SIZES[SIZES.indexOf(size) + by] ?? null;
+  return (by > 0 ? SIZES.find((one) => one > size) : SIZES.filter((one) => one < size).at(-1)) ?? null;
+}
+
+/** How far along the slider a size is, 0 to 100. By ratio and not by px, so that a drag
+ * changes the photographs as fast at one end as at the other.
+ * @param {number} size */
+export function placeOf(size) {
+  return Math.round((100 * Math.log(size / LEAST)) / Math.log(MOST / LEAST));
+}
+
+/** The size at a place on it.
+ * @param {number} place */
+export function sizeAt(place) {
+  return Math.round(LEAST * (MOST / LEAST) ** (place / 100));
 }
 
 export function restoreZoom() {
   const kept = Number(localStorage.getItem(KEY));
-  return SIZES.includes(kept) ? kept : TARGET_H;
+  return kept >= LEAST && kept <= MOST ? kept : TARGET_H;
 }
 
 /** @param {number} size */
