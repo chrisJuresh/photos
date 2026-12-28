@@ -155,7 +155,7 @@
     position: absolute;
     top: 0;
     right: 0;
-    width: calc(var(--page-right) - 3px); /* the line is 3px into the scrollbar */
+    width: calc(var(--page-right) + var(--years-right));
     height: var(--pitch);
     line-height: var(--pitch);
     text-align: center;
