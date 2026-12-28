@@ -46,6 +46,9 @@ from datetime import date
 QUALITY = "json_extract(f.quality, '$.composite_quality')"
 SHARPNESS = "json_extract(f.quality, '$.sharpness')"
 RESOLUTION = "json_extract(f.quality, '$.resolution_class')"
+# How good a cover `photolib.taste` thinks it would make. Rounded so that a cursor holding it
+# is short enough for `_CURSOR_REAL`.
+TASTE = "(SELECT round(score, 6) FROM taste WHERE sha256 = f.sha256)"
 
 # What a NULL sorts as, so that a sort key is never NULL and a keyset cursor can
 # always compare against it. Below every real value in both cases: quality runs
@@ -92,6 +95,9 @@ class Sort:
     `indexed` records that this ordering is `photo_sort`'s own, which is the
     difference between a 9 ms page and a 230 ms one. Nothing branches on it: it is
     a claim about the query plan, and the tests are what hold the plan to it.
+
+    `by_cover` places a stack where the photograph drawn for it belongs, rather than
+    at whichever of its members comes first.
     """
 
     key: str
@@ -99,6 +105,7 @@ class Sort:
     cursor: str  # time | int | real
     label: str
     indexed: bool = False
+    by_cover: bool = False
 
 
 SORTS: dict[str, Sort] = {
@@ -111,9 +118,10 @@ SORTS: dict[str, Sort] = {
     # Pixel count. 22 of 24,536 tiles have no dimensions and sort last either way.
     "biggest": Sort(f"coalesce(f.width * f.height, {NULL_NUMBER})", True, "real", "Most pixels"),
     "tiniest": Sort(f"coalesce(f.width * f.height, {NULL_NUMBER})", False, "real", "Fewest pixels"),
-    # Phase 2b's composite quality scalar, and the sharpness that feeds it.
-    "best": Sort(f"coalesce({QUALITY}, {NULL_NUMBER})", True, "real", "Best quality"),
-    "worst": Sort(f"coalesce({QUALITY}, {NULL_NUMBER})", False, "real", "Worst quality"),
+    # The model that picks covers. It scores no videos, and they go last either way.
+    "best": Sort(f"coalesce({TASTE}, {NULL_NUMBER})", True, "real", "Best quality", by_cover=True),
+    "worst": Sort(f"coalesce({TASTE}, {-NULL_NUMBER})", False, "real", "Worst quality", by_cover=True),
+    # Phase 2b's.
     "sharpest": Sort(f"coalesce({SHARPNESS}, {NULL_NUMBER})", True, "real", "Sharpest"),
     "softest": Sort(f"coalesce({SHARPNESS}, {NULL_NUMBER})", False, "real", "Softest"),
 }

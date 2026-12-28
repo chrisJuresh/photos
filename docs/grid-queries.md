@@ -11,6 +11,9 @@ screens. Timings are from the real catalog of about 24,500 tiles.
 - Facet counts are unconditional: what the library holds, not the current view.
 - **Every filter has to leave the default sort on the `photo_sort` index.** A page is then
   9-15 ms. Other sorts cannot use it and cost about 250 ms. A test checks the query plan.
+- Best and Worst quality order by `taste`, the model that picks covers, and place a stack by the
+  cover it shows. Other sorts place it by its first member. The Quality filter is still
+  `composite_quality`.
 - **`total` costs 230-400 ms whatever the filter**, so it is memoised per filter set
   (`GridServer.total`) and never recomputed per page.
 - `day=YYYY-MM-DD` is one calendar day, a range on `photo_sort`. `/api/day` gives a day's count
