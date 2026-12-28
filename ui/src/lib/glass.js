@@ -669,6 +669,10 @@ export function refract(node) {
   const OPTICAL = ["refThickness", "refFactor", "refDispersion", "shapeRadius", "shapeRoundness"];
   let drawn = null;
   let url = "";
+  // On a phone the map is a tenth of a second to work out, for every pane of a stack as it opens,
+  // and bending what is behind the bar halves how many frames a scroll gets. An iPhone would not
+  // draw it at all. The blur, the tint and the rim stay.
+  const touch = matchMedia("(pointer: coarse)").matches;
 
   // Where the refraction sits in the node's own backdrop filter, which is what
   // is left of upstream's `blurEdge` once there is one filter chain rather than
@@ -745,6 +749,7 @@ export function refract(node) {
   // Coalesced, because a slider drag fires a change per pointer move and each
   // redraw is a canvas the size of the pane plus a PNG encode of it.
   function schedule() {
+    if (touch) return;
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
