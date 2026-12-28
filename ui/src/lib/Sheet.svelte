@@ -7,6 +7,7 @@
   import { createBearings } from "./bearings.js";
   import DatePane from "./DatePane.svelte";
   import { dayLabel, dateParts, heading } from "./day.js";
+  import { TARGET_H } from "./layout.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
@@ -19,6 +20,8 @@
     triage = false,
     // How stacks are drawn, one of `DECKS`' names; "plain" draws none.
     look = "plain",
+    // The usual height of a row, which is how far in the grid is zoomed.
+    tall = TARGET_H,
     // Whether this sheet has the window. An inactive one is hidden and keeps its place.
     active = true,
     // "newest" or "oldest" where the order is by capture time, so that a place in it is a
@@ -139,7 +142,7 @@
 
   function takeBearings() {
     if (behind && canvas.clientWidth > 0) {
-      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order, beside);
+      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order, beside, tall);
       behind = false;
     }
     return bearings;
@@ -308,6 +311,7 @@
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,
       look: untrack(() => look),
+      tall: untrack(() => tall),
       order: untrack(() => order),
       beside: untrack(() => beside),
       makeHead,
@@ -378,6 +382,7 @@
     const size = total;
     const awake = active;
     const drawn = look;
+    const high = tall;
     const sorted = order;
     const aside = beside;
     if (!instance) return;
@@ -387,10 +392,10 @@
     if (next !== started) {
       started = next;
       months = [];
-      instance.setLook(drawn);
+      instance.setLook(drawn, high);
       instance.reset(sorted, aside);
     } else {
-      instance.setLook(drawn, sorted, aside);
+      instance.setLook(drawn, high, sorted, aside);
     }
     if (size !== null) instance.setTotal(size);
   });

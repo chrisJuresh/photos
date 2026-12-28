@@ -104,7 +104,7 @@
 
      The filter chips are not in it: they take a row of their own under the pills until the
      window is wide enough to hold them beside one another. */
-  --bar-min: 624px;
+  --bar-min: 760px;
   /* The gap between the header's bottom edge and the first row of tiles. The
      same 14 as the inset below, so what the grid keeps under the header is what
      it keeps from every other edge of the window. */
