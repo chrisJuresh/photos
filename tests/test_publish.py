@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import synthetic
 
-from photolib import db, publish, sealed
+from photolib import browse, db, mix, publish, sealed
 from photolib.backup_target import LocalTarget
 from photolib.config import Config, hosted_root, substrate_path
 from photolib.hosted import EDGES, open_catalog
@@ -174,3 +174,23 @@ def test_only_its_own_pictures_can_be_deleted(tmp_path):
     for rel in ("vault/ab/cd", "p/ab/../../x", "data/state-1.sqlite3", "p/ab/short", "key.json"):
         with pytest.raises(ValueError):
             target.prune([rel])
+
+
+def test_the_site_has_the_sliders_and_one_published_before_them_does_without(library, monkeypatch):
+    config, shas = library
+    conn = db.connect(config.catalog_db, config.state_db)
+    conn.executemany(
+        f"INSERT INTO style (sha256, version, {', '.join(mix.COLUMNS)}) VALUES (?, 1{', ?' * len(mix.COLUMNS)})",
+        [(sha, *[float(n)] * len(mix.COLUMNS)) for n, sha in enumerate(shas)],
+    )
+    database = publish.catalogue(conn)
+    monkeypatch.setattr(publish, "_TABLES", [t for t in publish._TABLES if not t[0].startswith("style ")])
+    before = publish.catalogue(conn)
+    conn.close()
+    site = open_catalog(database)
+    assert browse.facets(site)["mix"]["groups"] == mix.offered()
+    kinds = ("image", "raw_image", "video")
+    sql, params = browse.page_sql(browse.parse({"sort": ["best"], "mix": ["insta:0,moody:-50"]}, kinds=kinds), None)
+    # None of the three has a `best` score, so none has a mix, and they are still all there.
+    assert len(site.execute(sql, [*params, 10]).fetchall()) == 3
+    assert browse.facets(open_catalog(before))["mix"] is None

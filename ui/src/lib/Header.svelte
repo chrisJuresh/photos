@@ -10,6 +10,8 @@
   import { chosen, offered } from "./filters.js";
   import { refract } from "./glass.js";
   import { rise } from "./menu.js";
+  import { changed } from "./mix.js";
+  import MixPanel from "./MixPanel.svelte";
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
   import ThemeButton from "./ThemeButton.svelte";
@@ -39,6 +41,10 @@
     selectedTally = { stacks: 0, photos: 0 },
     onfilter = () => {},
     onsort = () => {},
+    // The sliders behind Best photos and where they stand; null on any other sort.
+    mixes = null,
+    mix = {},
+    onmix = () => {},
     ondates = () => {},
     onstack = () => {},
     onzoom = () => {},
@@ -56,7 +62,7 @@
     onsignout = null,
   } = $props();
 
-  let panel = $state(""); // "" | "sort" | "filters" | "stacks" | "more"
+  let panel = $state(""); // "" | "sort" | "mix" | "filters" | "stacks" | "more"
   let row = $state(null);
   let room = $state(0);
   // The control the open panel hangs from, which gets the keyboard back on Escape.
@@ -82,7 +88,7 @@
   let held = $state(false);
   const chipRow = $derived(panel === "filters" ? held : chips.length > 0);
 
-  const WIDTHS = { sort: 216, filters: 540, stacks: 304, more: 176 };
+  const WIDTHS = { sort: 216, mix: 400, filters: 540, stacks: 304, more: 176 };
 
   // Under the control that opened it, as far right as still fits.
   const width = $derived(Math.min(WIDTHS[panel] ?? 0, room));
@@ -147,6 +153,8 @@
   >
     {#if name === "sort"}
       {sortLabel}
+    {:else if name === "mix"}
+      Style
     {:else if name === "filters"}
       Filters{#if active}<span class="badge">{active}</span>{/if}
     {:else}
@@ -213,6 +221,7 @@
       {:else}
         <div class="controls">
           {@render opener("sort")}
+          {#if mixes}{@render opener("mix", changed(mix))}{/if}
           {@render opener("filters", active > 0)}
           {@render opener("stacks", !stacking.on)}
 
@@ -306,6 +315,10 @@
             </div>
           </div>
         {/if}
+      </Popover>
+    {:else if panel === "mix" && mixes}
+      <Popover label="Style" {left} {width}>
+        <MixPanel groups={mixes} {mix} {onmix} />
       </Popover>
     {:else if panel === "filters"}
       <Popover label="Filters" {left} {width}>

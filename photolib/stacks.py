@@ -36,6 +36,7 @@ replaced is in `archive/stacks-2026-12`.
 
 from __future__ import annotations
 
+import functools
 import sqlite3
 import sys
 import time
@@ -44,7 +45,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import best, db, details, edits, looks, people, taste, together, verdicts
+from photolib import best, db, details, edits, looks, people, style, taste, together, verdicts
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds, and how much of that is the average of
@@ -584,7 +585,9 @@ def run(
         taste.fill(conn, config.substrate_root, taster=taster)
         details.fill(conn, config.substrate_root, encoder=reader)
         edits.fill(conn, config.substrate_root, encoder=fill.get("encoder", looks.load_encoder))
+        seer = functools.cache(seer)  # both look through one network, loaded only if there is something new
         best.fill(conn, config.substrate_root, seer=seer)
+        style.fill(conn, config.substrate_root, seer=seer)
         started = time.perf_counter()
         photos = conn.execute(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)
