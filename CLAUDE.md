@@ -21,8 +21,8 @@ read or to write.
 - Add photos is `photolib/pipeline/importer.py` (scan, then add), `photolib/import_api.py` and
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
-  `looks` and `details` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
-  It has three rules: `subject`, `row` and `day`. The stacking before them is in `archive/`. The
+  `looks`, `details` and `matches` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
+  It has three rules: `subject`, `row` and `day`. The stackings before it are in `archive/`. The
   owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
   and passers-by do not count. `edits` finds what was made from another photograph (Lightroom,
   Snapseed, a white frame, back from Instagram or the web): it always stacks under its original,
