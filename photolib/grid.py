@@ -286,13 +286,19 @@ def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
     """Every stack of one view, in the page's own order.
 
     The cover is the member the owner chose, else the best-scoring one present, so a
-    filter that hides the cover promotes the next best.
+    filter that hides the cover promotes the next best. While the Style sliders are moved
+    it is the best match for them, of those with as good a claim to the top, and it is the
+    same one in Worst photos, which is Best photos backwards.
     """
     sort = query.ordering
     sql, params = browse.assignment_sql(query)
     stacks: dict[str, list] = {}
     for photo_id, key, name, chosen, score in conn.execute(sql, params):
-        rank = (chosen, score)
+        if query.mix:
+            match = key if abs(key) < -browse.NULL_NUMBER else browse.NULL_NUMBER
+            rank = (chosen, browse.standing(score), match, score)
+        else:
+            rank = (chosen, score)
         stack = stacks.get(name)
         if stack is None:
             stacks[name] = [photo_id, key, [photo_id], photo_id, rank]

@@ -908,29 +908,39 @@ def test_a_quality_sort_places_a_stack_by_the_cover_it_shows(stacked, sort, sign
 
 
 @pytest.mark.parametrize("level", browse.LEVELS)
-def test_the_sliders_move_stacks_and_never_what_is_in_them_or_on_top(stacked, tmp_path, level):
-    """Whatever the mix, a stack holds what `photolib.stacks` put in it under the cover it or the
-    owner chose, stands where that cover's own mix puts it, and comes once however it is paged."""
+def test_the_sliders_put_the_best_match_on_top_and_never_change_what_is_in_a_stack(stacked, tmp_path, level):
+    """Whatever the mix, a stack holds what `photolib.stacks` put in it and comes once however it
+    is paged. On top is its best match, of those with a claim to be, and the owner's choice first."""
     moods = {row[0]: (row[0] * 17 % 41) / 10 - 2 for row in stacked.rows}
     writer = db.connect(tmp_path / "catalog.sqlite3", tmp_path / "state.sqlite3")
     writer.executemany(
         f"INSERT INTO style (sha256, version, {', '.join(mix.COLUMNS)}) VALUES (?, 1{', ?' * len(mix.COLUMNS)})",
         [(row[1], *(moods[row[0]] if name == "moody" else 0.0 for name in mix.COLUMNS)) for row in stacked.rows])
-    writer.close()
-    first = next(members for members in expected_stacks(stacked.rows).values() if len(members) == 3)
+    groups = expected_stacks(stacked.rows)
+    threes = [members for members in groups.values() if len(members) == 3]
+    chosen = min(threes[0], key=moods.get)
+    # The next one's best match lacks somebody who is in the others.
+    lacking = max(threes[1], key=moods.get)
     shas = {row[0]: row[1] for row in stacked.rows}
-    assert correct(stacked, {"action": "cover", "photos": [shas[first[0]]], "over": [shas[i] for i in first[1:]]})[0] == 204
+    writer.executemany("UPDATE stack SET score = score + 100 WHERE sha256 = ?",
+                       [(shas[i],) for i in threes[1] if i != lacking])
+    writer.close()
+    others = [shas[i] for i in threes[0] if i != chosen]
+    assert correct(stacked, {"action": "cover", "photos": [shas[chosen]], "over": others})[0] == 204
 
-    view = f"stack=on&level={level}"
-    plain = {photo["id"]: {frame["id"] for frame in photo.get("m", [photo])}
-             for photo in get_json(stacked.port, f"/api/photos?limit=1000&{view}")["photos"]}
-    assert first[0] in plain
     scored = {row[0] for row in stacked.rows if row[7] is not None}
+    expected = {}
+    for members in groups.values():
+        able = [i for i in members if i in scored and i != lacking] or members
+        expected[chosen if chosen in members else max(able, key=moods.get)] = set(members)
+    view = f"stack=on&level={level}"
+    plain = get_json(stacked.port, f"/api/photos?limit=1000&{view}")["photos"]
+    assert {photo["id"] for photo in plain} != set(expected)
     for sort, sign in (("best", -1), ("worst", 1)):
         asked = f"{view}&sort={sort}&mix=insta:0,moody:100"
         page = get_json(stacked.port, f"/api/photos?limit=1000&{asked}")["photos"]
-        assert {photo["id"]: {frame["id"] for frame in photo.get("m", [photo])} for photo in page} == plain
-        order = sorted(plain, key=lambda i: (i not in scored, sign * moods[i], sign * i))
+        assert {photo["id"]: {frame["id"] for frame in photo.get("m", [photo])} for photo in page} == expected
+        order = sorted(expected, key=lambda i: (i not in scored, sign * moods[i], sign * i))
         for limit in (1000, 1, 7):
             assert [photo_id for photo_id, _ in walk_stacked(stacked.port, asked, limit=limit)] == order
 
