@@ -328,6 +328,33 @@ def test_a_day_of_several_rows_has_them_to_itself(beside):
     assert several == 3
 
 
+@pytest.mark.parametrize("beside", [False, True])
+@pytest.mark.parametrize("avail", [344, 390, 430])
+def test_the_largest_zoom_on_a_phone_is_one_photograph_to_a_row(avail, beside):
+    """Portraits as wide as landscapes, every row full, and only there."""
+    pick = random.Random(3)
+    items = []
+    for number in range(28, 0, -1):
+        for _ in range(pick.choice([1, 2, 5, 9])):
+            w, h = pick.choice([(3, 2), (2, 3), (4, 3), (3, 4), (9, 16), (1, 1)])
+            items += day(f"2026-03-{number:02}", 1, w, h)
+    how = {"items": items, "look": "deck", "beside": beside}
+    rows = pack(items, avail=avail, look="deck", beside=beside, tall=380)
+    assert [(row["from"], row["to"]) for row in rows] == [(at, at + 1) for at in range(len(items))]
+    assert all(row["boxes"][0]["x"] + row["boxes"][0]["w"] == avail for row in rows)
+    before, wide = pack_all([{**how, "avail": avail, "tall": 332}, {**how, "avail": 844, "tall": 380}])
+    for sheet in (before, wide):
+        assert max(row["height"] for row in sheet) < 800
+        assert any(row["to"] - row["from"] > 1 for row in sheet)
+
+
+def test_a_tall_screenshot_fills_the_width_of_a_phone_too():
+    items = day("2026-03-02", 3) + day("2026-03-02", 1, 1170, 2532) + day("2026-03-01", 3)
+    rows = pack(items, avail=390, tall=380)
+    assert not any(row["loose"] for row in rows)
+    assert all(row["boxes"][-1]["x"] + row["boxes"][-1]["w"] == 390 for row in rows)
+
+
 def test_zoom_goes_a_step_at_a_time_and_stops_at_the_ends():
     zoom = "ui/src/lib/zoom.js"
     assert call(zoom, "beyond", 220, 1) == 290
