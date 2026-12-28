@@ -181,7 +181,8 @@ export function createSheet(canvas, sentinel, options) {
     // is what delivers one.
     if (width <= 0) return;
     const had = rows.length;
-    packed = stackRows(rows, items, packed, width, atEnd, look, order, beside, tall);
+    const high = zoom ? zoom.began : tall; // the rows are the old size's until a zoom is over
+    packed = stackRows(rows, items, packed, width, atEnd, look, order, beside, high);
     if (rows.length > had) {
       const last = rows[rows.length - 1];
       nextTop = last.top + last.height + GAP;
@@ -811,6 +812,7 @@ export function createSheet(canvas, sentinel, options) {
   let held = null; // {anchor, y}
   function repack(relist) {
     endZoom();
+    poised = null;
     const span = visibleRows(rows, origin(), origin() + window.innerHeight);
     const seen = [];
     if (span) {
@@ -886,7 +888,7 @@ export function createSheet(canvas, sentinel, options) {
   // zoom, so that out for a look and back in ends where it began.
   function takeAnchor() {
     const y = window.scrollY;
-    if (poised?.y === y) return poised.anchor;
+    if (!zoom && poised?.y === y) return poised.anchor;
     if (y <= 0) return { at: -1, y: canvas.offsetTop };
     const middle = (canvas.offsetTop + window.innerHeight) / 2;
     const [r] = visibleRows(rows, origin() + middle, origin() + middle);
@@ -902,7 +904,7 @@ export function createSheet(canvas, sentinel, options) {
       const head = canvas.offsetTop;
       zoom = {
         a: arrange(tall, anchor, { rows, heads, packed }), b: null, next: null, set: 0, near: null,
-        anchor, size: tall, speed: 0, y: window.scrollY, since: 0, jumped: false, then: now, head,
+        began: tall, anchor, size: tall, speed: 0, y: window.scrollY, since: 0, jumped: false, then: now, head,
         foot: document.documentElement.scrollHeight - head - canvas.offsetHeight,
         signs: [], frame: requestAnimationFrame(glide),
       };
@@ -924,7 +926,7 @@ export function createSheet(canvas, sentinel, options) {
       across: view.centre * (1 - scale),
       pan: pan({
         middle: view.middle, y: zoom.anchor.y, scale, whole: view.whole,
-        head: zoom.head, foot: exhausted ? zoom.foot : -Infinity, vh: window.innerHeight,
+        head: zoom.head, foot: exhausted ? zoom.foot : Infinity, vh: window.innerHeight,
       }),
     };
   }
@@ -936,11 +938,17 @@ export function createSheet(canvas, sentinel, options) {
     // A long frame is not made up for in one leap.
     const { size, speed } = follow(zoom, tall, Math.min(40, now - zoom.then));
     Object.assign(zoom, { size, speed, then: now });
-    if (y !== zoom.y) {
+    if (Math.abs(y - zoom.y) > vh) {
+      // Sent somewhere else, by the years or a key, in the page as it was: hold what is there.
+      zoom.anchor = takeAnchor();
+      for (const view of [zoom.a, zoom.b, zoom.next?.view]) if (view) arrange(view.size, zoom.anchor, view);
+      zoom.near = null;
+      if (zoom.next) zoom.next.near = null;
+    } else if (y !== zoom.y) {
       // The wheel still scrolls: the photograph held goes with it.
       zoom.anchor = { ...zoom.anchor, y: zoom.anchor.y - (y - zoom.y) };
-      zoom.y = y;
     }
+    zoom.y = y;
     const quiet = now - zoom.since;
     let turn = zoom.b ? turned(now - zoom.set) : 0;
     if (turn === 1) {
@@ -1048,7 +1056,7 @@ export function createSheet(canvas, sentinel, options) {
   // over, and the tiles follow.
   function land() {
     const { a: view, anchor } = zoom;
-    const down = zoom.head - cameraOf(view).pan;
+    const down = Math.round(zoom.head - cameraOf(view).pan);
     endZoom();
     if (view.rows !== rows) {
       for (const [index, el] of Array.from(mounted)) release(index, el);
@@ -1061,13 +1069,17 @@ export function createSheet(canvas, sentinel, options) {
       nextTop = view.whole;
       pack(exhausted); // pages that came meanwhile
     }
-    if (window.scrollY !== Math.round(down)) window.scrollTo(0, down);
+    held = null;
+    if (!active) {
+      savedY = down; // the page is another sheet's by now
+      return;
+    }
+    if (window.scrollY !== down) window.scrollTo(0, down);
     // Not a scroll of the reader's, so no reason for the tiles to wait.
     lastY = savedY = window.scrollY;
     lastAt = performance.now();
     speed = 0;
     poised = { anchor, y: window.scrollY };
-    held = null;
     render();
     options.laid?.();
     if (needsMore()) loadNext();
@@ -1367,7 +1379,7 @@ export function createSheet(canvas, sentinel, options) {
       pending.length = 0;
       packed = 0;
       nextTop = 0;
-      held = null;
+      held = poised = null;
       cursor = null;
       // A new predicate is a new answer and therefore a new size. Keeping the
       // old one would reserve the previous screen's height for this one.
@@ -1422,8 +1434,8 @@ export function createSheet(canvas, sentinel, options) {
       if (next === active) return;
       // `savedY` is kept as the reader scrolls rather than read here: by now the canvas
       // is hidden and the page has collapsed under it.
-      if (!next) finishZoom();
       active = next;
+      finishZoom();
       clearTimeout(peekTimer);
       if (!next) return;
       window.scrollTo(0, savedY);
@@ -1459,6 +1471,10 @@ export function createSheet(canvas, sentinel, options) {
     },
     /** Ring a mounted tile for a moment, so the eye finds it. */
     flash(index) {
+      if (zoom) {
+        finishZoom();
+        render(true);
+      }
       const el = mounted.get(index);
       if (!el) return;
       el.classList.add("found");
@@ -1482,6 +1498,8 @@ export function createSheet(canvas, sentinel, options) {
       const el = mounted.get(index);
       return el ? { item: items[index], tile: el } : null;
     },
+    /** Be done with a zoom that is on its way, before asking where anything is. */
+    finishZoom,
     // Put the keyboard back on a tile. The overlay hands focus back on the way
     // out, and after a walk that is a different tile from the one it opened on.
     focus(index) {

@@ -209,6 +209,7 @@
   // Tab reaches `entry`, which hands over to the first photograph in the window: one stop
   // and not one per tile. Not the canvas itself, which the browser would scroll to.
   function onentry() {
+    instance.finishZoom();
     const at = takeBearings().firstBelow(window.scrollY);
     if (at >= 0) goTo(at);
   }
@@ -401,6 +402,10 @@
   });
 
   // What App asks of a sheet by index: all questions put at a moment, none of them state.
+
+  export function finishZoom() {
+    instance?.finishZoom();
+  }
 
   /** @param {number} at */
   export function walkTo(at) {

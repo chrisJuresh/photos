@@ -577,7 +577,7 @@ export function createPainter(host, options) {
     // size takes several frames.
     fit(width, Math.max(tall, vh), dpr);
     if (top < at || top + vh > at + tall) {
-      at = top;
+      at = top < at ? top : top + vh - tall; // never past the window's foot at the page's end
       surface.style.transform = "translateY(" + at + "px)";
     }
     light(sheet.look);
