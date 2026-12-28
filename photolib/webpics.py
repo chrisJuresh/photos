@@ -14,8 +14,8 @@ import io
 # Long edge in pixels to AVIF quality.
 QUALITY = {
     160: 50,  # only a sliver shows, behind a stack's cover, so it is only as good as that needs
-    384: 65,  # a grid tile
-    768: 65,  # a large grid tile on a 3x screen
+    384: 70,  # a grid tile
+    768: 70,  # a large grid tile on a 3x screen
     1536: 72,  # full screen, and the only one that can be zoomed into, so the strictest
 }
 
