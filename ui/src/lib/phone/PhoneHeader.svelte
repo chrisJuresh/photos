@@ -45,6 +45,7 @@
     oncopy = () => {},
     onstackthese = null,
     fixing = false,
+    onsignout = null, // only on the hosted site
   } = $props();
 
   let menu = $state(""); // "" | "filters" | "sort" | "mix" | "stacks" | "zoom"
@@ -52,6 +53,7 @@
   let opener = null;
   let title = $state(null);
   let theme = $state(current());
+  let leaving = $state(false); // the corner's icon has opened into its words
 
   const photos = $derived(tiles ?? total);
   const stacks = $derived(stacking.on ? (stacked ?? 0) : 0);
@@ -89,8 +91,21 @@
     opener?.focus({ preventScroll: true });
   }
 
+  // The first tap only says what the icon is: a password is long to type again.
+  function signOut() {
+    if (leaving) onsignout();
+    leaving = !leaving;
+  }
+
+  $effect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => (leaving = false), 5000);
+    return () => clearTimeout(timer);
+  });
+
   // A tap away from a menu puts it away and does nothing else; a scroll leaves it.
   function onclickcapture(event) {
+    if (!event.target.closest(".out")) leaving = false;
     if (!menu || event.target.closest(".popover, .pill")) return;
     event.preventDefault();
     event.stopPropagation();
@@ -161,6 +176,11 @@
       .filter(Boolean)
       .join(" · ")}
   </p>
+  {#if onsignout && !day}
+    <button class="out" class:open={leaving} aria-label="Sign out" aria-expanded={leaving} onclick={signOut}>
+      <Icon name="out" /><span class="words"><span>Sign out</span></span>
+    </button>
+  {/if}
   {#if chips.length && !day}
     <div class="chips">
       {#each chips as chip (chip.dimension + " " + chip.value)}
@@ -315,6 +335,75 @@
     letter-spacing: -0.005em;
     line-height: 20px;
     color: var(--text-2);
+  }
+
+  /* Centred on the title's first line. At rest the mark ends where the photographs do and is
+     quieter than anything beside it; open, the pill ends there. */
+  .out {
+    position: absolute;
+    top: calc(25px + env(safe-area-inset-top, 0px));
+    right: -4px;
+    display: flex;
+    gap: 0;
+    align-items: center;
+    height: 44px;
+    padding: 0 0 0 22px;
+    border: 0;
+    border-radius: 22px;
+    font-size: 15px;
+    font-weight: 550;
+    color: color-mix(in srgb, var(--text-2) 75%, var(--bg));
+    background: none;
+    transition:
+      right 220ms var(--ease),
+      padding 220ms var(--ease),
+      color 160ms var(--ease),
+      background 160ms var(--ease);
+  }
+
+  .out:is(:hover, :active):not(.open, :disabled) {
+    background: none;
+  }
+
+  .out.open,
+  .out.open:is(:hover, :active):not(:disabled) {
+    right: 0;
+    padding: 0 15px 0 12px;
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 13%, var(--bg));
+  }
+
+  .words {
+    display: grid;
+    grid-template-columns: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-columns 220ms var(--ease),
+      opacity 160ms var(--ease);
+  }
+
+  .words span {
+    min-width: 0;
+    overflow: hidden;
+    padding-left: 0;
+    line-height: 1.5; /* room for the g */
+    white-space: nowrap;
+  }
+
+  .open .words {
+    grid-template-columns: 1fr;
+    opacity: 1;
+  }
+
+  .open .words span {
+    padding-left: 8px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .out,
+    .words {
+      transition: none;
+    }
   }
 
   .chips {

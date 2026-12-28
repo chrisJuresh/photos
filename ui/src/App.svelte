@@ -1321,12 +1321,6 @@
       </div>
     {/if}
 
-    <!-- Hardly ever wanted, so on a phone it is past the last photograph. A wide window has it
-         in More. -->
-    {#if hosted && phone.current && mode === "grid" && !day && sheet.total !== null}
-      <button class="signout" onclick={() => guard(api.signOut)}>Sign out</button>
-    {/if}
-
     {#if day}
       <Sheet
         bind:this={daySheet}
@@ -1444,17 +1438,6 @@
     margin: 16px 0 0 -16px;
     padding: 0 16px;
     color: var(--text-2);
-    background: none;
-  }
-
-  .signout {
-    display: block;
-    height: 44px;
-    margin: 20px auto 8px;
-    padding: 0 20px;
-    border: 0;
-    font-size: 15px;
-    color: var(--faint);
     background: none;
   }
 
