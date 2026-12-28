@@ -29,6 +29,10 @@ days_root = 'G:\Photos by day'
 # ssh, or a plain directory. The folder above it must be one that login may write to.
 backup_target = 'a3server:/mnt/bay6/photolib-backup/photolib'
 
+# Where `python -m photolib.publish` sends the encrypted pictures the hosted site shows. It
+# has to end in /data: the site's code and its sign-ins are beside that, and it runs there.
+hosted_target = 'a3server:/home/chris/gallery/data'
+
 # catalog is regenerable; state holds the triage decisions and is not.
 catalog_db = 'E:\photolib\catalog.sqlite3'
 state_db   = 'E:\photolib\state.sqlite3'

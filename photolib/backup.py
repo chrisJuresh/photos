@@ -12,10 +12,11 @@ batch and a re-run carries on. Photographs are never deleted from the target.
 
 A backup of the photographs to config.toml's own target ends by having Immich, which
 reads the by-day tree there, look for new ones, stack them as the grid does, and add
-them to its album.
+them to its album, and by bringing the website there up to date (`photolib.publish`).
 
 Only the gallery goes: no original, preview or blur of a photograph that was triaged
-out. What does go is readable there by the account that sent it and nobody else.
+out. What does go is in an encrypted volume (`photolib.volume`), which this unlocks if the
+server has restarted. While it is open, the account that sent it and sudo can read it.
 `RESTORE` below is the layout, and is written there as RESTORE.md.
 
 The API key in `.env` is never sent. This reads the vault on `G:`; leave the drive
@@ -40,7 +41,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from photolib import days, db, immich
+from photolib import days, db, immich, volume
 from photolib.backup_target import (
     BY_DAY,
     BadSource,
@@ -52,7 +53,7 @@ from photolib.backup_target import (
     open_target,
     safe_rel,
 )
-from photolib.config import CONFIG_PATH, Config, load
+from photolib.config import CONFIG_PATH, Config, hosted_root, load
 
 GROUPS = ("data", "photos", "thumbs", "substrates", "models")
 LABELS = "labels.sqlite3"  # beside the catalog
@@ -727,6 +728,27 @@ def _restore_main(argv: list[str]) -> int:
     return _finish(problems)
 
 
+def _open_volume(config: Config) -> None:
+    """config.toml's own target is inside an encrypted volume, locked since the server last started."""
+    encrypted = volume.of(config)
+    if encrypted and not encrypted.is_open():
+        _say("Unlocking the encrypted volume on the server.")
+        encrypted.unlock()
+
+
+def _publish(config: Config) -> None:
+    """Brings the website on the server up to date, once there is one. The backup stands either way."""
+    if not (hosted_root(config.catalog_db) / "key").exists():
+        return
+    from photolib import publish  # it imports this module
+
+    try:
+        for problem in publish.run(config):
+            _say(f"  not on the website: {problem}")
+    except (publish.PublishRefused, TargetError, OSError, ValueError, sqlite3.Error) as exc:
+        _say(f"The website was not brought up to date: {exc}")
+
+
 def _backup_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m photolib.backup",
@@ -749,6 +771,8 @@ def _backup_main(argv: list[str]) -> int:
     target = open_target(args.target or config.backup_target)
     if isinstance(target, LocalTarget) and target.root.is_relative_to(config.vault_root):
         raise BackupRefused("the target is inside the vault it would back up")
+    if not args.target:
+        _open_volume(config)
     if args.verify is not False:
         problems = verify(config, target, sample=args.verify, repair=args.repair)
         _say("Everything checked is intact." if not problems else f"{len(problems):,} problems:")
@@ -760,6 +784,7 @@ def _backup_main(argv: list[str]) -> int:
         _say(f"{target}: {report.sent:,} files sent ({report.sent_bytes / 1e9:,.2f} GB).")
         if "photos" in args.only and not args.target:
             immich.mirror_library(config)  # it reads the by-day tree; the backup stands either way
+            _publish(config)
     return _finish(report.problems)
 
 

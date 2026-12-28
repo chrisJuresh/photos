@@ -1563,3 +1563,15 @@ h1 {
 .status.beside {
   left: var(--side);
 }
+
+/* Signing out of the hosted site: nothing of the library is on the screen while it does. */
+html.leaving body > * {
+  display: none !important;
+}
+html.leaving body::after {
+  content: "Signing out…";
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}

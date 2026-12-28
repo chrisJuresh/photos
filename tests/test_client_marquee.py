@@ -4,7 +4,7 @@ The marquee sweeps tiles that are not mounted: about three viewports are in the
 DOM at a time and the rest are pooled away, so hit-testing against elements
 would answer for a fraction of what the box crosses. It hit-tests against the
 geometry instead — the committed rows, the item array, and the canvas width
-`packRows` packed them against — through the same `rowBoxes` walk the renderer
+`stackRows` packed them against — through the same `rowBoxes` walk the renderer
 places tiles with. That sharing is the point: a marquee that disagreed with
 where tiles are drawn is the worst failure this feature has.
 

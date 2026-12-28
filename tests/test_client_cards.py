@@ -102,13 +102,12 @@ def test_only_a_stack_gives_up_height_and_only_for_the_cards_it_draws():
 @pytest.mark.parametrize("width", [390, 1250, 2560])
 def test_a_row_with_stacks_is_full_and_crops_nothing(width):
     """Each cover keeps its photograph's shape, and every row but the last ends at the edge.
-    The last fills it or stands at the usual height."""
+    The last fills it or stands about as tall as the others."""
     items = [tile(size) for size in (1, 5, 2, 1, 137, 3, 1, 1, 12, 1)]
     script = f"""
-      import {{ packRows, rowBoxes }} from {json.dumps((ROOT / LAYOUT).as_uri())};
+      import {{ stackRows, rowBoxes }} from {json.dumps((ROOT / LAYOUT).as_uri())};
       const items = {json.dumps(items)}, rows = [];
-      packRows(items, 0, {width}, true, (from, to, height) =>
-        rows.push({{ top: 0, height, from, to }}), "deck");
+      stackRows(rows, items, 0, {width}, true, "deck");
       console.log(JSON.stringify(rows.map((row) =>
         [row.height, rowBoxes(row, items, {width}, "deck")])));
     """
@@ -118,6 +117,6 @@ def test_a_row_with_stacks_is_full_and_crops_nothing(width):
     assert rows
     for i, (height, boxes) in enumerate(rows):
         full = boxes[-1]["x"] + boxes[-1]["w"] == width
-        assert full or (i == len(rows) - 1 and height == 220)
+        assert full or (i == len(rows) - 1 and 165 < height <= 220)
         for box in boxes:
             assert box["w"] / (height - box["dy"]) == pytest.approx(3 / 2, rel=0.02)

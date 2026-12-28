@@ -10,6 +10,7 @@
   import { TARGET_H } from "./layout.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
+  import { hosted } from "./pictures.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
   import { nameOf } from "./select.js";
   import { settled } from "./zoom.js";
@@ -24,7 +25,7 @@
     triage = false,
     // How stacks are drawn, one of `DECKS`' names; "plain" draws none.
     look = "plain",
-    // The usual height of a row, which is how far in the grid is zoomed.
+    // How tall a row may be, which is how far in the grid is zoomed.
     tall = TARGET_H,
     // Whether this sheet has the window. An inactive one is hidden and keeps its place.
     active = true,
@@ -315,6 +316,7 @@
       thumbHash: thumbHashToDataURL,
       average: averageColour,
       readAhead: !triage,
+      sparing: hosted,
       sharp: !triage, // most of what triage lists has no large picture
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,
