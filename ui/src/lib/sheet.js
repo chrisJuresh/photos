@@ -171,6 +171,7 @@ export function createSheet(canvas, sentinel, options) {
   let savedY = 0;
   let upward = false; // which way the reader last scrolled
   let stale = false; // corrected while another sheet had the window
+  let regrouping = false; // the server stacks another way now, and the pages here are from before
 
   // ------------------------------------------------------------- layout
 
@@ -677,7 +678,7 @@ export function createSheet(canvas, sentinel, options) {
   let reading = Promise.resolve();
 
   function loadNext(quiet = false) {
-    if (inflight || exhausted) return reading;
+    if (inflight || exhausted || regrouping) return reading;
     inflight = true;
     reading = readPages(quiet);
     return reading;
@@ -810,9 +811,9 @@ export function createSheet(canvas, sentinel, options) {
   // Otherwise it is the first whole row's, and the same one for as long as they have not
   // scrolled since: zooming out for a look and back in ends where it began.
   let held = null; // {anchor, y}
-  function repack(relist) {
-    endZoom();
-    poised = null;
+
+  // The tiles in the window, by where they are in it.
+  function tilesShown() {
     const span = visibleRows(rows, origin(), origin() + window.innerHeight);
     const seen = [];
     if (span) {
@@ -822,6 +823,23 @@ export function createSheet(canvas, sentinel, options) {
         }
       }
     }
+    return seen;
+  }
+
+  // What to hold still when the stacks change: the same photograph again if the reader has
+  // not scrolled since the last time, so that a look at another setting and back ends where
+  // it began. Otherwise any in the window that the header is not covering.
+  function keepers() {
+    if (held?.y === window.scrollY) return [held.anchor];
+    const seen = tilesShown();
+    const whole = seen.filter((one) => one.offset >= canvas.offsetTop);
+    return whole.length ? whole : seen;
+  }
+
+  function repack(relist, keep = null) {
+    endZoom();
+    poised = null;
+    const seen = keep ?? tilesShown();
     for (const [index, el] of Array.from(mounted)) release(index, el);
     rows.length = 0;
     dropHeads();
@@ -1096,6 +1114,10 @@ export function createSheet(canvas, sentinel, options) {
   // Read again down to a little past the window and swap those pages in at once, so a
   // correction shows up without the sheet emptying under the reader. The background read
   // brings the rest back.
+  //
+  // Where the stacks are other ones, how many tiles there were says nothing about how far
+  // that is. Then it is until most of the photographs in the window have turned up: not all,
+  // because a copy sent years later can put one of them anywhere.
   async function reread() {
     const mine = ++generation;
     inflight = true;
@@ -1107,23 +1129,36 @@ export function createSheet(canvas, sentinel, options) {
       return span ? rows[span[1]].to : 0;
     };
     const fresh = [];
+    const places = new Map(); // where each photograph read is in `fresh`, while regrouping
+    const enough = () => {
+      if (!regrouping || window.scrollY <= 0) return fresh.length >= held();
+      const wanted = keepers();
+      const found = wanted.filter((one) => places.has(one.id)).map((one) => places.get(one.id));
+      return found.length * 2 > wanted.length
+        && fresh.length >= Math.max(...found) + 2 * tilesShown().length;
+    };
     let next = null;
     let failed = false;
     try {
       do {
         const body = await options.fetchPage(next);
         if (mine !== generation) return;
-        fresh.push(...body.photos);
+        for (const item of body.photos) {
+          if (regrouping) for (const one of item.m ?? [item]) places.set(one.id, fresh.length);
+          fresh.push(item);
+        }
         next = body.next;
         size(body);
-      } while (next !== null && fresh.length < held());
+      } while (next !== null && !enough());
+      const keep = regrouping ? keepers() : null;
+      regrouping = false;
       inflight = false;
       cursor = next;
       exhausted = next === null;
       repack(() => {
         items.length = 0;
         for (const item of fresh) items.push(item);
-      });
+      }, keep);
     } catch (err) {
       failed = true;
       if (mine === generation) onState({ error: String(err) });
@@ -1372,6 +1407,7 @@ export function createSheet(canvas, sentinel, options) {
       order = sorted;
       beside = aside;
       inflight = false;
+      regrouping = false;
       for (const [index, el] of Array.from(mounted)) release(index, el);
       items.length = 0;
       rows.length = 0;
@@ -1451,6 +1487,11 @@ export function createSheet(canvas, sentinel, options) {
       if (stale) return Promise.resolve();
       reading = reread();
       return reading;
+    },
+    /** The same photographs, stacked another way. The reader stays where they are. */
+    regroup() {
+      regrouping = true;
+      return this.refresh();
     },
     /** One item and its element, which is null when it is not on screen. */
     at(index) {
