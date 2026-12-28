@@ -68,6 +68,9 @@ export function aspect(item) {
 // longer one has rows to itself, so that no photograph is under another day's date. Where that
 // leaves too little to fill a row, its end is left empty: were it filled, its height would be
 // whatever the number of photographs made it.
+//
+// A phone is too narrow for that: a day of one photograph would leave most of its row empty.
+// There every row is full, and days run on from one to the next.
 
 export const DAY_GAP = 28; // between two days on one row
 const HEAD = 34; // the line a day's name is on, above its photographs
@@ -77,14 +80,19 @@ const BESIDE_GAP = 14; // more room between that and the day before, so it reads
 
 const AHEAD = 6; // about how many rows are arranged together
 const HELD = 2; // and how many of those are arranged again with what follows
-const STRETCH = 300 / TARGET_H; // a row that would have to be taller than this many of `tall` is not filled
 const UNDER = 0.375; // half the width of a portrait, for each px of its height
 const FITS = 0.95; // a day that fills a row at this many of the usual height or more is not cut
 
 // What is wrong with a row, to be weighed against the square of how far its height is off: that
-// its end is empty, and that all of it is.
+// its end is empty, that all of it is, and that all of it is partway through a day. A row
+// is only short there where very wide photographs would make it a seventh too tall.
 const SHORT = 0.002;
 const EMPTY = 0.01;
+const PARTWAY = 0.12;
+
+const NARROW = 960; // a sheet no wider than this, as a phone's is either way up, has only full rows
+const MIXED = 0.02; // what is wrong there with a row that ends one day and starts another
+const TALLEST = 800; // but one photograph is not made taller than this to fill the width
 
 // A stack stands where its first photograph does and is dated by its cover, which can be
 // from the other side of midnight. So a tile's day is what the next few agree the sheet
@@ -144,14 +152,15 @@ function measure(source, from, avail, look, order, beside) {
 }
 
 // The way to cut `from` up to `to` into rows that are the most nearly `aim` tall. Unless this is
-// the `last` of the sheet the final row is only the start of one, so it may be short for nothing.
-function cut(from, to, aim, last, { fill, starts, started }) {
+// the `last` of the sheet the final row is only the start of one, so it may be short for nothing. `full` is whether
+// every row has to fill the width, whatever becomes of the days.
+function cut(from, to, aim, last, full, { fill, starts, started }) {
   const count = to - from;
   const long = new Uint8Array(count); // whether each is of a day with rows to itself
   for (let a = from, end; a < to; a = end) {
     end = a + 1;
     while (end < to && !starts(end)) end++;
-    if (!starts(a) || fill(a, end) < aim * FITS) long.fill(1, a - from, end - from);
+    if (full || !starts(a) || fill(a, end) < aim * FITS) long.fill(1, a - from, end - from);
   }
   // Whether one row may end there and the next start: not inside a day that fits on one.
   const open = (at) => at === from || at === to || starts(at) || long[at - from] === 1;
@@ -162,20 +171,21 @@ function cut(from, to, aim, last, { fill, starts, started }) {
   costs[0] = 0;
   for (let b = from + 1; b <= to; b++) {
     if (!open(b)) continue;
-    const ends = b === to ? last : starts(b); // whether the row may be short
+    const ends = b === to ? last : starts(b); // whether a day does
     const alone = long[b - 1 - from];
     for (let a = b - 1; a >= from; a--) {
-      if (long[a - from] !== alone || (alone && started(a + 1, b))) break; // another day's
+      if (long[a - from] !== alone || (alone && !full && started(a + 1, b))) break; // another day's
       if (!open(a)) continue;
       const height = fill(a, b);
       let off = Math.log(height / aim) ** 2;
       if (height < aim && off >= costs[b - from]) break; // rows only get lower as they get longer
       let short = 0;
       if (height > aim) {
-        const empty = SHORT + EMPTY * (1 - aim / height);
+        const empty = SHORT + (ends ? EMPTY : PARTWAY) * (1 - aim / height);
         if (b === to && !last) off = 0;
-        else if (ends && empty < off) [off, short] = [empty, 1];
+        else if (!full && empty < off) [off, short] = [empty, 1];
       }
+      if (full && !starts(a) && started(a + 1, b)) off += MIXED;
       const cost = costs[a - from] + off;
       if (cost < costs[b - from]) {
         costs[b - from] = cost;
@@ -200,16 +210,17 @@ function pack(source, from, avail, atEnd, emit, look, order, beside, tall) {
   // Half a photograph more in a row than would fill it at `tall`. That is next to nothing on a
   // desktop, and on a phone it is three portraits across and not two.
   const aim = tall / (1 + (UNDER * tall) / avail);
+  const full = avail <= NARROW;
   let start = from;
   let end = from;
   while (start < known) {
     while (end < known && sizes.wide(start, end) * aim < avail * AHEAD) end++;
     const last = sizes.wide(start, end) * aim < avail * AHEAD; // all there is
     if (last && !atEnd) break;
-    const rows = cut(start, end, aim, last, sizes);
+    const rows = cut(start, end, aim, last, full, sizes);
     if (!last) rows.length = Math.max(1, rows.length - HELD);
     for (const row of rows) {
-      const loose = row.short || row.height > tall * STRETCH;
+      const loose = row.short || row.height > TALLEST;
       emit(row.from, row.to, Math.round(loose ? aim : row.height), loose);
       start = row.to;
     }
