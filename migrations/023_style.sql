@@ -1,0 +1,36 @@
+-- Where each photograph stands in each style, for the sliders behind Best photos: a mean of 0 and
+-- a spread of about 1 across the library. The first library's were scored by two large models that
+-- are not kept here (`scripts/train_style.py`); `photolib.style` scores what is added since.
+CREATE TABLE main.style (
+  sha256    TEXT PRIMARY KEY,
+  version   INTEGER NOT NULL,
+  quality   REAL NOT NULL,
+  unusual   REAL NOT NULL,
+  moody     REAL NOT NULL,
+  airy      REAL NOT NULL,
+  dramatic  REAL NOT NULL,
+  golden    REAL NOT NULL,
+  cinematic REAL NOT NULL,
+  dreamy    REAL NOT NULL,
+  serene    REAL NOT NULL,
+  solitude  REAL NOT NULL,
+  gritty    REAL NOT NULL,
+  minimal   REAL NOT NULL,
+  abstract  REAL NOT NULL,
+  graphic   REAL NOT NULL,
+  street    REAL NOT NULL,
+  story     REAL NOT NULL,
+  portrait  REAL NOT NULL,
+  epic      REAL NOT NULL,
+  intimate  REAL NOT NULL,
+  neon      REAL NOT NULL,
+  energy    REAL NOT NULL,
+  surreal   REAL NOT NULL,
+  playful   REAL NOT NULL,
+  light     REAL NOT NULL,
+  colour    REAL NOT NULL,
+  warm      REAL NOT NULL,
+  contrast  REAL NOT NULL,
+  space     REAL NOT NULL,
+  symmetry  REAL NOT NULL
+) WITHOUT ROWID;

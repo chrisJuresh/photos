@@ -31,6 +31,10 @@ read or to write.
 - `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
   the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means
   unknown, never bad.
+- `photolib/mix.py` lists the Style sliders behind Best photos and `style.py` scores them. The
+  owner wants them artistic rather than literal, taken from others' photography, and scored by
+  models and not agents. `scripts/train_style.py` ran the large models once; new photographs get a
+  small imitation of them.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.

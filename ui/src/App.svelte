@@ -15,6 +15,7 @@
   import { dayLabel, rememberDates, restoreDates } from "./lib/day.js";
   import Header from "./lib/Header.svelte";
   import PhoneHeader from "./lib/phone/PhoneHeader.svelte";
+  import { known, mixParam, rememberMix, restoreMix } from "./lib/mix.js";
   import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
   import { hosted, large } from "./lib/pictures.js";
@@ -98,6 +99,8 @@
   let filters = $state({});
   let sort = $state("newest");
   const dated = $derived(sort === "newest" || sort === "oldest");
+  let mix = $state(restoreMix()); // how much each style counts in Best photos, remembered too
+  const mixes = $derived(facets?.mix?.sorts.includes(sort) ? facets.mix.groups : null);
   let dates = $state(restoreDates()); // "above" their days, "beside" them, or "off"
   // Whether the frames verified to be the same photograph are drawn as one tile.
   // Restored from localStorage rather than defaulted, so the grid opens the way it
@@ -156,6 +159,7 @@
   // they are stacked, and the sheet keeps the reader's place among them.
   const gridView = $derived({
     sort,
+    ...(mixes && { mix: mixParam(known(mix, mixes)) }),
     ...Object.fromEntries(
       Object.entries(filters).filter(([, values]) => values.length > 0),
     ),
@@ -1058,6 +1062,9 @@
     {selectedTally}
     onfilter={setFilter}
     onsort={(next) => (sort = next)}
+    {mixes}
+    {mix}
+    onmix={(next) => (mix = rememberMix(next))}
     ondates={(next) => (dates = rememberDates(next))}
     onstack={(next) => (stacking = remember(next))}
     {size}
