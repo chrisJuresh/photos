@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import synthetic
 
-from photolib import browse, db, migrate, pack
+from photolib import browse, db, migrate, mix, pack
 from photolib import grid as grid_module
 from photolib import rebuild as rebuild_module
 from photolib.browse import SORTS, BadFilter, assignment_sql, page_sql, parse_cursor
@@ -905,6 +905,34 @@ def test_a_quality_sort_places_a_stack_by_the_cover_it_shows(stacked, sort, sign
     best = {stack: max(scores.get(member, -9) for member in members)
             for stack, members in expected_stacks(stacked.rows).items()}
     assert any(best[stack] != scores[cover] for stack, cover in covers.items())
+
+
+@pytest.mark.parametrize("level", browse.LEVELS)
+def test_the_sliders_move_stacks_and_never_what_is_in_them_or_on_top(stacked, tmp_path, level):
+    """Whatever the mix, a stack holds what `photolib.stacks` put in it under the cover it or the
+    owner chose, stands where that cover's own mix puts it, and comes once however it is paged."""
+    moods = {row[0]: (row[0] * 17 % 41) / 10 - 2 for row in stacked.rows}
+    writer = db.connect(tmp_path / "catalog.sqlite3", tmp_path / "state.sqlite3")
+    writer.executemany(
+        f"INSERT INTO style (sha256, version, {', '.join(mix.COLUMNS)}) VALUES (?, 1{', ?' * len(mix.COLUMNS)})",
+        [(row[1], *(moods[row[0]] if name == "moody" else 0.0 for name in mix.COLUMNS)) for row in stacked.rows])
+    writer.close()
+    first = next(members for members in expected_stacks(stacked.rows).values() if len(members) == 3)
+    shas = {row[0]: row[1] for row in stacked.rows}
+    assert correct(stacked, {"action": "cover", "photos": [shas[first[0]]], "over": [shas[i] for i in first[1:]]})[0] == 204
+
+    view = f"stack=on&level={level}"
+    plain = {photo["id"]: {frame["id"] for frame in photo.get("m", [photo])}
+             for photo in get_json(stacked.port, f"/api/photos?limit=1000&{view}")["photos"]}
+    assert first[0] in plain
+    scored = {row[0] for row in stacked.rows if row[7] is not None}
+    for sort, sign in (("best", -1), ("worst", 1)):
+        asked = f"{view}&sort={sort}&mix=insta:0,moody:100"
+        page = get_json(stacked.port, f"/api/photos?limit=1000&{asked}")["photos"]
+        assert {photo["id"]: {frame["id"] for frame in photo.get("m", [photo])} for photo in page} == plain
+        order = sorted(plain, key=lambda i: (i not in scored, sign * moods[i], sign * i))
+        for limit in (1000, 1, 7):
+            assert [photo_id for photo_id, _ in walk_stacked(stacked.port, asked, limit=limit)] == order
 
 
 def test_a_bracket_is_drawn_as_the_sharpest_frame_of_its_middle_exposure(stacked):
