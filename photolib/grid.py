@@ -577,6 +577,11 @@ class GridServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
+    # How many connections may wait to be accepted. The default is 5, and a page of photographs
+    # opens more than that at once: Windows refuses the rest, which the client takes for a
+    # server that has stopped, and Linux leaves them to try again a second later.
+    request_queue_size = 128
+
     # http.server sets this to 1. On Windows SO_REUSEADDR does not mean what it
     # means on POSIX: it lets a second process bind the same address and take
     # over connections. Silently.
