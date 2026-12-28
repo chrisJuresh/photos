@@ -66,6 +66,20 @@ def test_the_levels_the_grid_offers_are_the_ones_the_pass_writes():
     assert browse.DEFAULT_LEVEL in stacks.LEVELS
 
 
+def test_a_claim_to_the_top_is_told_from_the_score_without_its_taste():
+    """`browse.standing` against what the pass adds up."""
+    highest, lowest = stacks.RAISED, stacks.UNSCORED
+    tiers = [
+        crowd * stacks.EVERYBODY - behind
+        for crowd in range(40)
+        for behind in (stacks.EVERYBODY / 2, 0)
+    ]
+    for made in (0, stacks.MADE):
+        standings = [{browse.standing(tier - made + taste) for taste in (lowest, 0.0, highest)} for tier in tiers]
+        assert all(len(one) == 1 for one in standings)
+        assert [one.pop() for one in standings] == sorted({browse.standing(tier - made) for tier in tiers})
+
+
 def test_a_burst_is_one_stack_and_a_different_scene_is_another():
     a, b = scene(1), scene(2)
     photos = [photo("a1", 0, near(a, 0.2)), photo("a2", 1, near(a, 0.2)), photo("a3", 3, near(a, 0.2)),
@@ -124,6 +138,32 @@ def test_two_things_that_look_alike_are_one_subject_only_where_their_parts_match
     rows = stacks.assign(photos, parts=parts)["subject"]
     stack = {sha256: name for sha256, name, _ in rows}
     assert stack["castle"] == stack["nearer"] != stack["another"]
+
+
+def test_the_larger_network_knows_a_thing_again_where_the_smaller_does_not():
+    class Matched:
+        def __init__(self, score):
+            self.score = score
+
+        def among(self, names):
+            return np.full((2, 2), self.score, np.float32), np.full((2, 2), 6 * self.score, np.float32)
+
+    seed, shared = np.random.default_rng(5), np.eye(384)
+    photos = [photo(name, i * 20, unit(shared[0] * 0.6 ** 0.5 + shared[i + 1] * 0.4 ** 0.5))
+              for i, name in enumerate(["front", "side"])]
+    parts = {name: details.pack(seed.normal(size=(100, 384)).astype(np.float32)).tobytes() for name in ("front", "side")}
+    for score, tiles in ((0.95, 1), (0.1, 2)):
+        rows = stacks.assign(photos, parts=parts, matched=Matched(score))["subject"]
+        assert len({stack for _, stack, _ in rows}) == tiles
+
+
+def test_what_a_stricter_rule_holds_together_is_never_divided_by_who_is_in_it(monkeypatch):
+    """One of the four is said to be of somebody else, which the looser rule would divide by."""
+    held = np.array([0, 0, 2, 3])
+    monkeypatch.setattr(stacks, "by_people", lambda stack, found, answers: (
+        [([0], [1]), (stack[1:], [1] * (len(stack) - 1))] if 0 in stack else [(stack, [1] * len(stack))]))
+    kept = stacks.keeping([0, 1, 2, 3], held, np.array([7, 8, 9, 9]), [], [])
+    assert kept == [([0, 1], [7, 8]), ([2, 3], [1, 1])]
 
 
 def test_what_somebody_said_of_a_pair_beats_what_it_looks_like():
@@ -227,12 +267,42 @@ def ranked(photos, *given, level="day") -> dict[str, list[str]]:
     return {first: rest for first, *rest in found.values()}
 
 
-def test_a_verdict_beats_taste_and_the_owner_beats_every_verdict():
+def test_an_agent_beats_taste_and_opus_beats_sonnet_and_the_owners_old_picks_beat_nobody():
     photos = [photo(f"p{i}", i, scene(1), taste=t) for i, t in enumerate([1.0, 0.5, 0.0])]
     assert ranked(photos) == {"p0": ["p1", "p2"]}
     sonnet = said(["p0", "p1", "p2"], ["p1"], 3)
     assert ranked(photos, sonnet) == {"p1": ["p0", "p2"]}
-    assert set(ranked(photos, sonnet, said(["p0", "p1", "p2"], ["p2"], 1, "owner"))) == {"p2"}
+    owner = said(["p0", "p1", "p2"], ["p2"], 3, "owner")
+    opus = said(["p1", "p2"], ["p2"], 1, "claude-opus-5-6")
+    for given in ([sonnet, owner], [owner, sonnet]):
+        assert set(ranked(photos, *given)) == {"p1"}
+    for given in ([sonnet, owner, opus], [opus, sonnet, owner]):
+        assert set(ranked(photos, *given)) == {"p2"}
+    # Opus saw no difference between two, and nothing Sonnet said of those two is left.
+    level = said(["p0", "p1"], ["p0", "p1"], 0, "claude-opus-5-6")
+    assert set(ranked(photos, sonnet, level)) == {"p0"}
+    # Where nobody else has looked the owner's still counts.
+    assert set(ranked(photos, owner)) == {"p2"}
+
+
+def test_what_beat_the_favourite_is_on_top_and_not_a_third_nobody_compared():
+    photos = [photo(f"p{i}", i, scene(1), taste=t) for i, t in enumerate([2.0, 0.0, 1.0])]
+    assert ranked(photos, said(["p0", "p1"], ["p1"], 1)) == {"p1": ["p0", "p2"]}
+
+
+def test_the_last_word_of_one_judge_is_the_one_that_counts():
+    photos = [photo(f"p{i}", i, scene(1), taste=t) for i, t in enumerate([1.0, 0.0])]
+    first, again = said(["p0", "p1"], ["p1"], 3), said(["p0", "p1"], ["p0"], 1, at="2026-12-28")
+    assert set(ranked(photos, first)) == {"p1"}
+    assert set(ranked(photos, first, again)) == set(ranked(photos, again, first)) == {"p0"}
+
+
+def test_three_that_beat_each_other_in_a_ring_do_not_rise_for_ever():
+    photos = [photo(f"p{i}", i, scene(1), taste=0.0) for i in range(3)]
+    ring = [said(["p0", "p1"], ["p0"]), said(["p1", "p2"], ["p1"]), said(["p2", "p0"], ["p2"])]
+    rows = stacks.assign(photos, {"p1": [frozenset({"p0"})], "p2": [frozenset({"p1"})], "p0": [frozenset({"p2"})]})
+    assert len(ranked(photos, *ring)) == 1
+    assert max(score for level in rows.values() for *_, score in level) <= stacks.RAISED
 
 
 def test_no_difference_changes_nothing():
@@ -248,7 +318,9 @@ def test_verdicts_outlive_a_regroup_that_splits_one_stack_and_adds_to_another():
            photo("b0", 5, b, palette=9, taste=0.0), photo("b1", 6, b, palette=9, taste=1.0),
            photo("b2", 7, b, palette=9, taste=0.5)]  # taken since, so in no verdict
     # a1 is not in b's stack, so losing to it there costs b0 and b1 nothing.
-    assert ranked(now, *judged) == {"a1": ["a0"], "b2": ["b0", "b1"]}
+    assert ranked(now, *judged) == {"a1": ["a0"], "b0": ["b1", "b2"]}
+    better = photo("b2", 7, b, palette=9, taste=2.0)
+    assert ranked([*now[:-1], better], *judged) == {"a1": ["a0"], "b2": ["b0", "b1"]}
 
 
 def test_a_copy_shares_what_was_said_of_its_original():

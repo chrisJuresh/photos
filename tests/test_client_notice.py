@@ -29,6 +29,15 @@ def test_a_server_that_is_not_there_says_so():
 
 
 @needs_node
+def test_the_hosted_site_is_not_something_a_visitor_can_restart():
+    for raw in ("Error: /api/photos 500", "TypeError: Failed to fetch"):
+        said = call(NOTICE, "explain", raw, True)
+        assert "tart" not in said["text"] and said["again"] and not said.get("soon")
+    assert call(NOTICE, "explain", "Error: /api/photos 503 (library)", True)["soon"] is True
+    assert not call(NOTICE, "explain", "Error: /api/photos 503 (library)")["soon"]
+
+
+@needs_node
 @pytest.mark.parametrize(
     "raw",
     [

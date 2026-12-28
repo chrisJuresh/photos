@@ -24,6 +24,7 @@ import sys
 from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, datetime
+from itertools import combinations
 from pathlib import Path
 from typing import NamedTuple
 
@@ -35,9 +36,6 @@ from photolib.config import Config, load, substrate_path
 LABELS = "labels.sqlite3"  # beside the catalog, where `backup` looks for it
 OWNER = "owner"
 SURE = (0, 1, 2, 3)  # no difference, slight, clear, obvious
-# What losing to another photograph takes off a cover's score, in `taste`'s units.
-JUDGED = 0.5  # for each step of `sure`
-OWNER_SAID = 15.0  # more than anybody else and `taste` together
 MOST = 12  # photographs on one sheet; more are too small to judge
 SHEET = (1500, 1050)
 GAP = 8
@@ -136,16 +134,38 @@ def read(labels: Path) -> list[Verdict]:
         ]
 
 
-def beaten(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> dict[str, list[tuple[frozenset[str], float]]]:
-    """`{photograph: [(the ones it lost to, by how much), ...]}`, by each tile's present file."""
+def standing(judge: str) -> int:
+    """Whose word counts where two compared the same photographs: Opus's, then any other agent's.
+    The owner's sheets are old, and they asked for their picks to count for less than anybody's.
+    A cover they choose in the website is `state.stack_cover`, and beats all of this."""
+    return 0 if judge == OWNER else 2 if "opus" in judge else 1
+
+
+def beaten(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> dict[str, list[frozenset[str]]]:
+    """`{photograph: [the ones it lost to, ...]}`, by each tile's present file. Of each pair only
+    one judge is heard: of the highest `standing`, and then the last to look."""
     tile = dict(conn.execute(
         "SELECT m.sha256, p.rep_sha256 FROM photo_member AS m JOIN photo AS p ON p.id = m.photo_id"))
-    lost: dict[str, list[tuple[frozenset[str], float]]] = {}
+
+    def tile_of(sha256: str) -> str:
+        return tile.get(sha256, sha256)
+
+    verdicts = list(verdicts)
+    heard: dict[frozenset[str], tuple[int, str]] = {}
     for verdict in verdicts:
-        best = frozenset(tile.get(s, s) for s in verdict.best)
-        weight = OWNER_SAID if verdict.judge == OWNER else JUDGED * verdict.sure
-        for sha256 in {tile.get(s, s) for s in verdict.shown} - best:
-            lost.setdefault(sha256, []).append((best, weight))
+        for one in combinations({tile_of(s) for s in verdict.shown}, 2):
+            pair = frozenset(one)
+            heard[pair] = max(heard.get(pair, (0, "")), (standing(verdict.judge), verdict.at))
+    lost: dict[str, list[frozenset[str]]] = {}
+    for verdict in verdicts:
+        if not verdict.sure:
+            continue
+        best = {tile_of(s) for s in verdict.best}
+        for sha256 in {tile_of(s) for s in verdict.shown} - best:
+            to = frozenset(
+                one for one in best if heard[frozenset((one, sha256))] == (standing(verdict.judge), verdict.at))
+            if to:
+                lost.setdefault(sha256, []).append(to)
     return lost
 
 
