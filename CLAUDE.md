@@ -85,6 +85,22 @@ below-normal priority to it and its children, so it uses the spare time and slow
 tests, the website and anything being timed at normal priority. Only one such script at a time per
 session, with at most 6 worker processes.
 
+## The `G:` drive
+
+`G:` and `F:` are a 10 TB USB disk that the owner keeps asleep because it is noisy, so `G:` is often
+missing. That is not a fault, and it is not unplugged. Wake it whenever the work needs it, without
+asking: this is what the owner's own taskbar button runs. From PowerShell:
+
+```powershell
+schtasks.exe /run /tn "\DriveSleep\10TB Wake"
+```
+
+It returns at once. Wait up to a minute for `Test-Path G:\vault`. If you woke it, put it back when
+nothing is using it, with `"\DriveSleep\10TB Sleep"`: first check that no backup, import, rebuild
+or other session is reading `G:`, since that takes the disk offline under them. If it was already
+awake, leave it awake. `C:\ProgramData\DriveSleep\drive-power.log` says what happened. The website,
+the previews and the databases are on `E:` and do not need it; originals and backups do.
+
 ## Judging a change by eye
 
 Judge anything seen (looks, readability, layout, stacks, scrolling) on the owner's real library,
