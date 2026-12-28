@@ -25,7 +25,7 @@
     triage = false,
     // How stacks are drawn, one of `DECKS`' names; "plain" draws none.
     look = "plain",
-    // The usual height of a row, which is how far in the grid is zoomed.
+    // How tall a row may be, which is how far in the grid is zoomed.
     tall = TARGET_H,
     // Whether this sheet has the window. An inactive one is hidden and keeps its place.
     active = true,

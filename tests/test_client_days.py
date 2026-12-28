@@ -124,7 +124,7 @@ def test_a_day_has_one_heading_over_its_first_photograph():
 
 
 def test_small_days_share_a_row_and_their_names_keep_apart():
-    rows = pack([item for n in range(9, 4, -1) for item in day(f"2026-03-0{n}", 1)])
+    rows = pack([item for n in range(9, 4, -1) for item in day(f"2026-03-0{n}", 1)], avail=1700)
     assert len(rows) == 1
     heads = rows[0]["heads"]
     assert len(heads) == 5
@@ -289,6 +289,23 @@ def test_zoomed_rows_hold_everything_and_stand_near_the_height_asked_for(order, 
         assert heights[len(heights) // 2] == pytest.approx(tall, rel=0.25)
         assert heights[-1] <= tall * 1.55
     assert [len(rows) for rows in sheets] == sorted(len(rows) for rows in sheets)
+
+
+@pytest.mark.parametrize("beside", [False, True])
+@pytest.mark.parametrize("order", [None, "newest"])
+def test_no_row_stands_out_from_the_others(order, beside):
+    """However many photographs each day has."""
+    pick = random.Random(1)
+    items = []
+    for number in range(28, 0, -1):
+        for _ in range(pick.choice([1, 1, 2, 3, 7, 12, 25])):
+            w, h = pick.choice([(3, 2), (2, 3), (4, 3), (3, 4)])
+            items += day(f"2026-03-{number:02}", 1, w, h)
+    for tall in (125, 165, 220):
+        rows = pack(items, avail=1973, look="deck", order=order, beside=beside, tall=tall)
+        heights = [row["height"] for row in rows]
+        assert max(heights) <= min(heights) * 1.2
+        assert not any(row["loose"] for row in rows[:-1])
 
 
 def test_zoom_goes_a_step_at_a_time_and_stops_at_the_ends():

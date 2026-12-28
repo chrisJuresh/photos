@@ -1,4 +1,4 @@
-// How large the grid draws its photographs: the usual height of a row, in px. Remembered
+// How large the grid draws its photographs: how tall a row may be, in px. Remembered
 // between visits, as the stacking is.
 
 import { TARGET_H } from "./layout.js";
@@ -7,8 +7,8 @@ import { TARGET_H } from "./layout.js";
 // every press looks like the same amount. The slider between them stops anywhere.
 export const SIZES = [95, 125, 165, TARGET_H, 290, 380];
 
-// The sizes the photographs come to rest at: those, and one between each two. A row is up to
-// a fifth taller or shorter than asked for anyway, so nothing finer would show.
+// The sizes the photographs come to rest at: those, and one between each two. The
+// photographs of a phone's rows, being few, are often that far from what was asked for anyway.
 export const RUNGS = SIZES.flatMap((size, i) => (i ? [Math.round(Math.sqrt(SIZES[i - 1] * size)), size] : [size]));
 
 /** The nearest of them.
