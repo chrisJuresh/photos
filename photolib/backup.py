@@ -5,19 +5,20 @@
     python -m photolib.backup --dry-run          what is owed; writes nothing
     python -m photolib.backup --only data        some of: photos,data,thumbs,substrates,models
     python -m photolib.backup --verify [full|N]  re-hash N files (200) or all of them, there
+    python -m photolib.backup --verify --locked  the older photographs as well
     python -m photolib.backup restore <target> --to <dir>
+    python -m photolib.backup key                prints the key, to keep in a password manager
 
 Only what the target lacks is sent, in batches, so an interrupted run costs one
 batch and a re-run carries on. Photographs are never deleted from the target.
 
-A backup of the photographs to config.toml's own target ends by having Immich, which
-reads the by-day tree there, look for new ones, stack them as the grid does, and add
-them to its album, and by bringing the website there up to date (`photolib.publish`).
+A backup of the photographs to config.toml's own target ends by bringing the website there
+up to date (`photolib.publish`).
 
 Only the gallery goes: no original, preview or blur of a photograph that was triaged
-out. What does go is in an encrypted volume (`photolib.volume`), which this unlocks if the
-server has restarted. While it is open, the account that sent it and sudo can read it.
-`RESTORE` below is the layout, and is written there as RESTORE.md.
+out. What goes to a server is encrypted here first (`photolib.sealed_target`), and the key never
+goes there. What goes to a directory is plain files: `RESTORE` below is their layout, and is
+written there as RESTORE.md.
 
 The API key in `.env` is never sent. This reads the vault on `G:`; leave the drive
 alone while it runs.
@@ -26,6 +27,8 @@ alone while it runs.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import getpass
 import hashlib
 import json
 import os
@@ -41,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from photolib import days, db, immich, volume
+from photolib import days, db, immich, sealed, volume
 from photolib.backup_target import (
     BY_DAY,
     BadSource,
@@ -54,6 +57,7 @@ from photolib.backup_target import (
     safe_rel,
 )
 from photolib.config import CONFIG_PATH, Config, hosted_root, load
+from photolib.sealed_target import KEY_FILE, SealedTarget, parse_key, show_key
 
 GROUPS = ("data", "photos", "thumbs", "substrates", "models")
 LABELS = "labels.sqlite3"  # beside the catalog
@@ -84,7 +88,7 @@ MODEL_CODE = (
     "facebookresearch_dinov3_6876159a11b4df116f30f667f8c9888617df0751",
 )
 
-Target = LocalTarget | SshTarget
+Target = LocalTarget | SshTarget | SealedTarget
 
 RESTORE = """\
 # photolib backup
@@ -440,7 +444,7 @@ def backup(
     if "photos" in groups and not config.vault_root.is_dir():
         raise BackupRefused(f"no vault at {config.vault_root}")
     remote = target.list()
-    if not remote and not init and not dry_run:
+    if not getattr(target, "own", remote) and not init and not dry_run:
         # An unmounted disk looks exactly like this, and 435 GB would go beside it.
         raise BackupRefused(f"{target} is empty. If that is right, run again with --init")
 
@@ -516,7 +520,7 @@ def backup(
 
 def _known_sums(target: Target, remote: dict[str, int], manifest: dict) -> dict[str, str]:
     """What each file on the target should hash to: its name, or what was recorded."""
-    sums: dict[str, str] = {}
+    sums = {rel: sha for rel, (_, sha) in getattr(target, "held", {}).items()}
     texts: dict[str, bytes] = {}
     lists = sorted(rel for rel in remote if rel.startswith("checksums/"))
     if lists:
@@ -533,16 +537,20 @@ def _known_sums(target: Target, remote: dict[str, int], manifest: dict) -> dict[
 
 
 def verify(
-    config: Config, target: Target, *, sample: int | None, repair: bool = False
+    config: Config, target: Target, *, sample: int | None, repair: bool = False, locked: bool = False
 ) -> list[str]:
     """Re-hash files on the target, all of them if `sample` is None. Returns the problems.
 
     The current database snapshots are always among them. `repair` moves damaged
-    files aside, so that the next run sends them again.
+    files aside, so that the next run sends them again. `locked` opens the volume of the
+    older photographs and has those checked too.
     """
     remote = target.list()
     manifest = _read_manifest(target, remote)
     known = _known_sums(target, remote, manifest)
+    if (away := getattr(target, "held", {})) and not locked:
+        known = {rel: sha for rel, sha in known.items() if rel not in away}
+        _say(f"{len(away):,} older files are in the locked volume and not checked. --locked checks them too.")
     problems = []
 
     conn = db.connect(config.catalog_db, config.state_db, read_only=True)
@@ -666,11 +674,17 @@ def _fetch_batch(target, batch: list[Item], known, progress: Progress, sleep) ->
         item.source.parent.mkdir(parents=True, exist_ok=True)
         part = item.source.with_name(item.source.name + ".partial")
         digest = hashlib.sha256()
-        with part.open("wb") as out:
-            while data := stream.read(1 << 20):
-                digest.update(data)
-                out.write(data)
-                progress.add(len(data))
+        try:
+            with part.open("wb") as out:
+                while data := stream.read(1 << 20):
+                    digest.update(data)
+                    out.write(data)
+                    progress.add(len(data))
+        except sealed.Damaged:
+            part.unlink()
+            problems.append(f"damaged in the backup, not restored: {rel}")
+            del waiting[rel]
+            return
         if part.stat().st_size != item.size:
             raise TargetError(f"{rel} arrived incomplete")
         if known.get(rel, digest.hexdigest()) != digest.hexdigest():
@@ -727,19 +741,42 @@ def _restore_main(argv: list[str]) -> int:
     parser.add_argument("target", help="host:/path or a directory")
     parser.add_argument("--to", type=Path, required=True, help="an empty directory")
     args = parser.parse_args(argv)
-    problems = restore(open_target(args.target), args.to)
+    target = _open(args.target, ask=True)
+    with target if isinstance(target, SealedTarget) else contextlib.nullcontext():
+        problems = restore(target, args.to)
     _say(f"Restored to {args.to}." if not problems else f"{len(problems):,} problems:")
     if problems:
         _say("Running the same command again retries what is missing.")
     return _finish(problems)
 
 
-def _open_volume(config: Config) -> None:
-    """config.toml's own target is inside an encrypted volume, locked since the server last started."""
-    encrypted = volume.of(config)
-    if encrypted and not encrypted.is_open():
-        _say("Unlocking the encrypted volume on the server.")
-        encrypted.unlock()
+def _backup_key(*, ask: bool = False) -> bytes:
+    path = Path.home() / KEY_FILE
+    if ask and not path.exists():  # another computer than the one it was made on
+        return parse_key(getpass.getpass("The backup's key, from the password manager: "))
+    return parse_key(volume.read_key(path).decode())
+
+
+def _open(text: str, *, ask: bool = False) -> LocalTarget | SealedTarget:
+    """Nothing readable goes on a server's disk, so what is not on this computer is encrypted."""
+    target = open_target(text)
+    if isinstance(target, LocalTarget):
+        return target
+    return SealedTarget(target, _backup_key(ask=ask), unlock=volume.inside)
+
+
+def _key_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="python -m photolib.backup key")
+    parser.add_argument("--new", action="store_true", help="make it, once, before the first backup")
+    path = Path.home() / KEY_FILE
+    if parser.parse_args(argv).new:
+        if path.exists():
+            raise BackupRefused(f"there is a key already, in {path}")
+        volume.write_key(path, show_key(sealed.new_key()).encode())
+        _say("Made. Without --new this prints it: keep it in a password manager.")
+    else:
+        _say(show_key(_backup_key()))
+    return 0
 
 
 def _publish(config: Config) -> None:
@@ -769,18 +806,22 @@ def _backup_main(argv: list[str]) -> int:
         "--verify", type=_sample, nargs="?", const=VERIFY_SAMPLE, default=False, metavar="full|N"
     )
     parser.add_argument("--repair", action="store_true", help="with --verify: move damaged files aside")
+    parser.add_argument("--locked", action="store_true", help="with --verify: the older photographs too")
     args = parser.parse_args(argv)
-    if args.repair and args.verify is False:
-        parser.error("--repair goes with --verify")
+    if (args.repair or args.locked) and args.verify is False:
+        parser.error("--repair and --locked go with --verify")
 
     config = load()
-    target = open_target(args.target or config.backup_target)
+    target = _open(args.target or config.backup_target)
     if isinstance(target, LocalTarget) and target.root.is_relative_to(config.vault_root):
         raise BackupRefused("the target is inside the vault it would back up")
-    if not args.target:
-        _open_volume(config)
+    with target if isinstance(target, SealedTarget) else contextlib.nullcontext():
+        return _run(args, config, target)
+
+
+def _run(args: argparse.Namespace, config: Config, target: Target) -> int:
     if args.verify is not False:
-        problems = verify(config, target, sample=args.verify, repair=args.repair)
+        problems = verify(config, target, sample=args.verify, repair=args.repair, locked=args.locked)
         _say("Everything checked is intact." if not problems else f"{len(problems):,} problems:")
         return _finish(problems)
     report = backup(config, target, groups=args.only, dry_run=args.dry_run, init=args.init)
@@ -789,7 +830,6 @@ def _backup_main(argv: list[str]) -> int:
     else:
         _say(f"{target}: {report.sent:,} files sent ({report.sent_bytes / 1e9:,.2f} GB).")
         if "photos" in args.only and not args.target:
-            immich.mirror_library(config)  # it reads the by-day tree; the backup stands either way
             _publish(config)
     return _finish(report.problems)
 
@@ -800,6 +840,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if argv[:1] == ["restore"]:
             return _restore_main(argv[1:])
+        if argv[:1] == ["key"]:
+            return _key_main(argv[1:])
         return _backup_main(argv)
     except (BackupRefused, TargetError, OSError, ValueError) as exc:
         print(f"Stopped: {exc}", file=sys.stderr)

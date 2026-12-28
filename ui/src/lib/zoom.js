@@ -1,11 +1,11 @@
 // How large the grid draws its photographs: how tall a row may be, in px. Remembered
 // between visits, as the stacking is.
 
-import { TARGET_H } from "./layout.js";
+import { LARGEST_H, TARGET_H } from "./layout.js";
 
 // Where the header's minus and plus stop. Each is about a third more than the last, so that
 // every press looks like the same amount. The slider between them stops anywhere.
-export const SIZES = [95, 125, 165, TARGET_H, 290, 380];
+export const SIZES = [95, 125, 165, TARGET_H, 290, LARGEST_H];
 
 // The sizes the photographs come to rest at: those, and one between each two. The
 // photographs of a phone's rows, being few, are often that far from what was asked for anyway.

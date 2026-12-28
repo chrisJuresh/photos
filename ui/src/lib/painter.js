@@ -46,7 +46,7 @@ const FLOATS = 21;
 // How a stack's cards are told apart. These are app.css's `--print-*` over again, and have
 // to agree with them, or a deck changes when its tile takes over from the painter. `drops` is
 // two shadows, each how far down it falls, half its blur, and how dark it is.
-const LIGHTING = {
+export const LIGHTING = {
   dark: { rim: [0, 0, 0, 0.6], ink: [0, 0, 0], drops: [-1, 3.5, 0.55, 0, 1, 0], shine: 0.2, dim: 0.1 },
   light: {
     rim: [1, 1, 1, 0.9], ink: [20 / 255, 20 / 255, 40 / 255],

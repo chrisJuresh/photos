@@ -18,13 +18,13 @@ def config_in(root: Path) -> Config:
     vault = root / "library" / "vault"
     fast = root / "library" / "fast"
     return Config(
-        photos_root=root / "photos", restic_repo=root / "restic",
+        photos_root=root / "photos",
         mediavault_root=root / "MediaVault", mediavault_manifest_db=root / "MediaVault" / "m.sqlite3",
         vault_root=vault, staging_root=vault / ".staging", deriv_root=vault / "deriv",
         meta_root=vault / "meta", thumb_root=fast / "thumb", substrate_root=fast / "substrate",
         days_root=root / "library" / "by day", backup_target=str(root / "backup"), hosted_target=str(root / "data"),
         catalog_db=fast / "catalog.sqlite3", state_db=fast / "state.sqlite3",
-        backup_root=root / "backups", reveal_root=vault, restic_password_command="true",
+        backup_root=root / "backups", reveal_root=vault,
     )
 
 

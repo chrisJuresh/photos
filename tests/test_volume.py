@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from photolib import backup, volume
+from photolib import volume
 from photolib.backup_target import SshTarget, TargetError
 from test_backup import GIT_BIN, SH, posix, site  # noqa: F401  (site is a fixture)
 
@@ -21,7 +21,6 @@ STAND_INS = {
     "cryptsetup": 'case $1 in open) cat > "$STATE/key";; esac',
     "mount": ': > "$STATE/mounted"',
     "umount": 'rm "$STATE/mounted"',
-    "docker": "",
 }
 
 
@@ -68,17 +67,23 @@ def test_unlocking_and_locking(server, encrypted):
     assert server.log() == [
         f"cryptsetup open --key-file - {volume.VOLUME} {volume.MAPPED}",
         f"mount -o noatime,nosuid,nodev /dev/mapper/{volume.MAPPED} /mnt/disk/backup",
-        f"docker start {volume.IMMICH}",
-        f"docker stop {volume.IMMICH}",
         "umount /mnt/disk/backup",
     ]
 
 
-def test_unlocking_twice_only_starts_immich(server, encrypted):
+def test_unlocking_twice_does_nothing_more(server, encrypted):
     encrypted.unlock()
-    before = len(server.log())
+    before = server.log()
     encrypted.unlock()
-    assert server.log()[before:] == [f"docker start {volume.IMMICH}"]
+    assert server.log() == before
+
+
+def test_locking_waits_for_a_volume_that_is_busy_for_a_moment(server, encrypted):
+    encrypted.unlock()
+    busy = '#!/bin/sh\n[ -e "$STATE/tried" ] || { : > "$STATE/tried"; echo busy >&2; exit 32; }\nrm "$STATE/mounted"\n'
+    (server.bin / "umount").write_text(busy, "utf-8", newline="\n")
+    encrypted.lock()
+    assert not encrypted.is_open()
 
 
 def test_the_key_is_never_on_a_command_line(server, encrypted):
@@ -102,27 +107,49 @@ def test_a_wrong_key_mounts_nothing(server, encrypted):
     assert not encrypted.is_open()
 
 
-def test_the_volume_is_the_folder_above_a_target_on_a_server(site, tmp_path):  # noqa: F811
+def test_there_is_a_volume_only_on_a_server(site, tmp_path):  # noqa: F811
     config = dataclasses.replace(site.config, backup_target="host:/mnt/disk/backup/photolib")
-    assert volume.of(config).target.root == "/mnt/disk/backup"
+    assert str(volume.of(config).target) == f"host:{volume.MOUNTED}"
     assert volume.of(dataclasses.replace(site.config, backup_target=str(tmp_path))) is None
 
 
-def test_a_backup_unlocks_only_what_is_locked(monkeypatch, site):  # noqa: F811
-    class Fake:
-        opened, unlocked = False, 0
+class Fake:
+    def __init__(self, opened=False, stuck=False) -> None:
+        self.opened, self.stuck = opened, stuck
 
-        def is_open(self):
-            return self.opened
+    def is_open(self):
+        return self.opened
 
-        def unlock(self):
-            self.opened, self.unlocked = True, self.unlocked + 1
+    def unlock(self):
+        self.opened = True
 
+    def lock(self):
+        if self.stuck:
+            raise TargetError("target is busy")
+        self.opened = False
+
+
+def test_what_was_unlocked_is_locked_again_even_after_a_failure():
     fake = Fake()
-    monkeypatch.setattr(volume, "of", lambda config: fake)
-    backup._open_volume(site.config)
-    backup._open_volume(site.config)
-    assert fake.unlocked == 1
+    with volume.unlocked(fake):
+        assert fake.opened
+    assert not fake.opened
+    with pytest.raises(KeyboardInterrupt), volume.unlocked(fake):
+        raise KeyboardInterrupt
+    assert not fake.opened
+
+
+def test_what_was_open_is_left_open():
+    fake = Fake(opened=True)
+    with volume.unlocked(fake):
+        pass
+    assert fake.opened
+
+
+def test_a_volume_that_will_not_lock_is_said(capsys):
+    with volume.unlocked(Fake(stuck=True)):
+        pass
+    assert "STILL OPEN: target is busy" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="DPAPI")
