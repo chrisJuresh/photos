@@ -20,7 +20,6 @@ CONFIG_PATH = Path(
 @dataclass(frozen=True)
 class Config:
     photos_root: Path
-    restic_repo: Path
     mediavault_root: Path
     mediavault_manifest_db: Path
     vault_root: Path
@@ -36,7 +35,6 @@ class Config:
     state_db: Path
     backup_root: Path
     reveal_root: Path
-    restic_password_command: str
 
 
 @cache

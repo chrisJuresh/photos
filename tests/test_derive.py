@@ -61,7 +61,6 @@ def brightest_quadrant(image: Image.Image) -> str:
 def config(tmp_path: Path, migrated: tuple[Path, Path]) -> Config:
     return Config(
         photos_root=tmp_path / "photos",
-        restic_repo=tmp_path / "restic",
         mediavault_root=tmp_path / "MediaVault",
         mediavault_manifest_db=tmp_path / "MediaVault" / "state" / "manifest.sqlite3",
         vault_root=tmp_path / "vault",
@@ -77,7 +76,6 @@ def config(tmp_path: Path, migrated: tuple[Path, Path]) -> Config:
         state_db=migrated[1],
         backup_root=tmp_path / "backups",
         reveal_root=tmp_path / "MediaVault" / "objects",
-        restic_password_command="true",
     )
 
 
