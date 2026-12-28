@@ -498,13 +498,24 @@ def test_the_facets_route_serves_the_whole_vocabulary(grid):
     assert names[:3] == ["kind", "year", "month"]
     assert set(names) >= {"camera", "ext", "orient", "size", "taste", "people", "gps", "pair", "dup"}
     for dimension in body["dimensions"]:
-        assert set(dimension) == {"name", "title", "hint", "options"}
+        assert set(dimension) == {"name", "title", "hint", "one", "options"}
         assert dimension["title"]
         for option in dimension["options"]:
             assert set(option) == {"value", "label", "count"}
     # The sorts come with the vocabulary, so the client hardcodes no ordering.
     assert [entry["value"] for entry in body["sorts"]] == list(SORTS)
     assert all(entry["label"] for entry in body["sorts"])
+
+
+def test_each_choice_of_photos_and_videos_shows_what_it_counts(grid):
+    """The synthetic library has no videos, so they are not offered."""
+    kind = get_json(grid.port, "/api/facets")["dimensions"][0]
+    assert kind["one"] is True
+    assert [(option["value"], option["count"]) for option in kind["options"]] == [
+        ("image", 40), ("raw_image", 5),
+    ]
+    for option in kind["options"]:
+        assert get_json(grid.port, f"/api/photos?kind={option['value']}")["total"] == option["count"]
 
 
 def test_the_facets_route_is_built_once_for_the_life_of_the_server(grid):

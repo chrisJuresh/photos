@@ -8,6 +8,8 @@ screens. Timings are from the real catalog of about 24,500 tiles.
 - The vocabulary lives in `browse.py` alone. `/api/facets` serves every dimension, label and
   count, built once at startup, and the client hardcodes none of it. Adding a filter is a
   change to `browse.py`.
+- A dimension marked `one` holds one choice, not ticks, and its first option is what the view
+  does unasked. `kind` is the only one: videos are hidden, shown with the photographs, or alone.
 - Facet counts are unconditional: what the library holds, not the current view.
 - **Every filter has to leave the default sort on the `photo_sort` index.** A page is then
   9-15 ms. Other sorts cannot use it and cost about 250 ms. A test checks the query plan.
