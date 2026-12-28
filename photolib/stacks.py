@@ -36,7 +36,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import db, looks, people, taste, verdicts
+from photolib import best, db, looks, people, taste, verdicts
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds. Between them the levels run from
@@ -410,7 +410,8 @@ def store(conn: sqlite3.Connection, assigned: dict[str, list[tuple[str, str, flo
 
 
 def run(
-    config: Config | None = None, *, finder=people.load_finder, taster=taste.load_taster, **fill
+    config: Config | None = None, *, finder=people.load_finder, taster=taste.load_taster,
+    seer=best.load_seer, **fill
 ) -> int:
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db)
@@ -422,6 +423,7 @@ def run(
         people.fill(conn, config.substrate_root, finder=finder)
         count_people(conn)
         taste.fill(conn, config.substrate_root, taster=taster)
+        best.fill(conn, config.substrate_root, seer=seer)
         started = time.perf_counter()
         photos = conn.execute(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)

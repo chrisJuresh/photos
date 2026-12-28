@@ -237,7 +237,7 @@ def bursts(catalog_db: Path, state_db: Path, *, groups: int = 12) -> list[tuple]
                 (photo_id, sha, sort_key),
             )
         conn.executemany(
-            "INSERT INTO taste (sha256, version, score) VALUES (?, 1, ?)",
+            "INSERT INTO best (sha256, version, score) VALUES (?, 1, ?)",
             [(row[1], taste(row)) for row in rows if row[7] is not None],
         )
         place(conn, rows)
@@ -248,7 +248,7 @@ def bursts(catalog_db: Path, state_db: Path, *, groups: int = 12) -> list[tuple]
 
 
 def taste(row) -> float:
-    """What the taste model would say of a planned row: in no other column's order, and
+    """What `photolib.best` would say of a planned row: in no other column's order, and
     with as many digits as a real score."""
     return (row[0] * 29 % 83) / 11 - 3.5
 

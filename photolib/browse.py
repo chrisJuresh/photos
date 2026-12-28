@@ -44,15 +44,15 @@ from datetime import date
 # acceptable for a filter, which is why `res` exists at all.
 SHARPNESS = "json_extract(f.quality, '$.sharpness')"
 RESOLUTION = "json_extract(f.quality, '$.resolution_class')"
-# How good a cover `photolib.taste` thinks it would make. Rounded so that a cursor holding it
+# How much `photolib.best` thinks the owner would like it. Rounded so that a cursor holding it
 # is short enough for `_CURSOR_REAL`.
-TASTE = "(SELECT round(score, 6) FROM taste WHERE sha256 = f.sha256)"
+BEST = "(SELECT round(score, 6) FROM best WHERE sha256 = f.sha256)"
 # The index by name: SQLite prefers the primary key, which reads past every `found`.
 PEOPLE = "(SELECT subjects FROM people INDEXED BY people_count WHERE sha256 = f.sha256)"
 
 # What a NULL sorts as, so that a sort key is never NULL and a keyset cursor can
-# always compare against it. Below every real value in both cases: taste runs
-# -3.2..4.3 and sharpness 0.0..1.24, and a pixel count is never negative.
+# always compare against it. Below every real value in both cases: `best` runs
+# -4.1..3.9 and sharpness 0.0..1.24, and a pixel count is never negative.
 NULL_NUMBER = -1e9
 
 # Bounds on a request rather than on the data. A dimension nobody could select 64
@@ -119,8 +119,8 @@ SORTS: dict[str, Sort] = {
     "biggest": Sort(f"coalesce(f.width * f.height, {NULL_NUMBER})", True, "real", "Most pixels"),
     "tiniest": Sort(f"coalesce(f.width * f.height, {NULL_NUMBER})", False, "real", "Fewest pixels"),
     # The model that picks covers. It scores no videos, and they go last either way.
-    "best": Sort(f"coalesce({TASTE}, {NULL_NUMBER})", True, "real", "Best photos", by_cover=True),
-    "worst": Sort(f"coalesce({TASTE}, {-NULL_NUMBER})", False, "real", "Worst photos", by_cover=True),
+    "best": Sort(f"coalesce({BEST}, {NULL_NUMBER})", True, "real", "Best photos", by_cover=True),
+    "worst": Sort(f"coalesce({BEST}, {-NULL_NUMBER})", False, "real", "Worst photos", by_cover=True),
     # Phase 2b's.
     "sharpest": Sort(f"coalesce({SHARPNESS}, {NULL_NUMBER})", True, "real", "Sharpest"),
     "softest": Sort(f"coalesce({SHARPNESS}, {NULL_NUMBER})", False, "real", "Softest"),
@@ -183,9 +183,9 @@ def parse_cursor(sort: Sort, before: list[str], before_id: list[str]):
 # malformed request rather than a view that happens to match nothing.
 #
 # Byte and taste bands are ranges over a continuum. The taste ones are the p90, p75 and
-# p25 of `taste` version 1 over this library (2.605 / 1.364 / -1.492), to be measured again
+# p25 of `best` version 1 over this library (1.644 / 0.926 / -0.664), to be measured again
 # if the model changes. The top tenth is also in the top quarter.
-TOP_TENTH, TOP_QUARTER, BOTTOM_QUARTER = 2.605, 1.364, -1.492
+TOP_TENTH, TOP_QUARTER, BOTTOM_QUARTER = 1.644, 0.926, -0.664
 ENUMS: dict[str, dict[str, str]] = {
     "orient": {
         "landscape": "f.width > f.height",
@@ -206,9 +206,9 @@ ENUMS: dict[str, dict[str, str]] = {
         "over100mb": "f.size >= 104857600",
     },
     "taste": {
-        "top10": f"{TASTE} >= {TOP_TENTH}",
-        "top25": f"{TASTE} >= {TOP_QUARTER}",
-        "bottom25": f"{TASTE} < {BOTTOM_QUARTER}",
+        "top10": f"{BEST} >= {TOP_TENTH}",
+        "top25": f"{BEST} >= {TOP_QUARTER}",
+        "bottom25": f"{BEST} < {BOTTOM_QUARTER}",
     },
     "people": {
         "nobody": f"{PEOPLE} = 0",
@@ -640,8 +640,8 @@ HINTS: dict[str, str] = {
             "carry its bytes.",
     "res": "Phase 2b's resolution class. The few tiles whose quality pass "
            "failed have none.",
-    "taste": "Scored by the model that picks which photograph goes on top of a "
-             "stack. Videos have no score.",
+    "taste": "Scored by a model that learned from what you put on Instagram. "
+             "Videos have no score.",
     "people": "Who a photograph is of. Passers-by do not count.",
     "pair": "Phase 5 collapsed 13,840 RAW+JPEG pairs into one tile each.",
     "dup": "Frames that hash the same at the shipped threshold of 2, which is "
@@ -659,7 +659,7 @@ HINTS: dict[str, str] = {
 # one 350 ms read and some arithmetic.
 _FACET_SQL = f"""
 SELECT p.id, p.sort_key, f.kind, f.ext, f.size, f.camera, f.lens, f.taken_src,
-       f.gps_lat, f.gps_lon, f.width, f.height, {RESOLUTION}, {TASTE}, {PEOPLE}
+       f.gps_lat, f.gps_lon, f.width, f.height, {RESOLUTION}, {BEST}, {PEOPLE}
 FROM photo AS p
 JOIN file AS f ON f.sha256 = p.rep_sha256
 """
