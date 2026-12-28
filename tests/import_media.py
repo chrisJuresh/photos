@@ -90,6 +90,11 @@ def detector():
     return lambda rgb: np.empty((0, 15))
 
 
+def reader():
+    """Stands in for DINOv2's parts: every one is alike."""
+    return lambda frames: np.ones((len(frames), 4, 384), np.float32)
+
+
 def finder():
     """Nobody is in any of these."""
     return lambda rgb: np.zeros(0, people.FOUND)

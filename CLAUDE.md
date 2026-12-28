@@ -21,7 +21,8 @@ read or to write.
 - Add photos is `photolib/pipeline/importer.py` (scan, then add), `photolib/import_api.py` and
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
-  `looks` measures, `people` finds, `taste` scores and `verdicts` holds. The owner's rule: the one
+  `looks` and `details` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
+  It has three rules: `subject`, `row` and `day`. The stacking before them is in `archive/`. The owner's rule: the one
   on top shows everybody in its stack, nobody is never stacked with somebody, and passers-by do
   not count. `stack_fixes` holds the owner's corrections, which always win.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
@@ -33,8 +34,8 @@ read or to write.
 `catalog.sqlite3` can be regenerated. `state.sqlite3` holds the triage decisions and cannot.
 `labels.sqlite3`, beside the catalog, cannot either. It holds the owner's answers about which
 photographs belong together, which the weights in `stacks.py` were fitted to and nothing reads now,
-and the verdicts on which photograph should be on top, the owner's and Sonnet's, which every
-`photolib.stacks` applies as pairs. Copy a live database with SQLite's backup API or
+and the verdicts on which photograph should be on top and on which are of the same thing, the
+owner's and the agents', which every `photolib.stacks` applies as pairs. Copy a live database with SQLite's backup API or
 `VACUUM INTO`, never `cp`, which misses the WAL.
 
 ## Commands

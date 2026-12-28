@@ -64,10 +64,15 @@ MAX_VALUE_CHARS = 200
 
 STACK_ON = "on"
 
-# How eagerly similar photographs are stacked. `photolib.stacks` stores one assignment
-# per level; `tests/test_stacks.py` asserts these are the levels it writes.
-LEVELS = {"tight": "Tighter", "balanced": "Balanced", "loose": "Looser"}
-DEFAULT_LEVEL = "balanced"
+# What a stack is: `photolib.stacks` has the rules and stores one assignment per level;
+# `tests/test_stacks.py` asserts these are the levels it writes.
+LEVELS = {"subject": "Same subject", "row": "In a row", "day": "Same day"}
+LEVEL_HINTS = {
+    "subject": "The same thing, however the camera moved.",
+    "row": "Photos that look alike, one after another.",
+    "day": "Photos that look alike, from the whole day.",
+}
+DEFAULT_LEVEL = "row"
 
 
 class BadFilter(ValueError):
@@ -778,7 +783,10 @@ def facets(conn) -> dict:
         "kinds": {kind: count for kind, count in tally["kind"].items() if kind is not None},
         "stacking": {
             "default": DEFAULT_LEVEL,
-            "levels": [{"value": value, "label": label} for value, label in LEVELS.items()],
+            "levels": [
+                {"value": value, "label": label, "hint": LEVEL_HINTS[value]}
+                for value, label in LEVELS.items()
+            ],
         },
     }
 

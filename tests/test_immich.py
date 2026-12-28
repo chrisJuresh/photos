@@ -517,7 +517,7 @@ class Shoot:
             self.paths[sha_of(raw)] = f"2024/2024-07-04/{name}.RW2"
         immich.on_disk = {f"/vault/{path}" for path in self.paths.values()}
 
-    def stacked(self, *stacks: str, level: str = "balanced") -> None:
+    def stacked(self, *stacks: str, level: str = "row") -> None:
         """Each a run of names, the best-scoring first. A name left out is alone."""
         self.corpus.conn.execute("DELETE FROM stack WHERE level = ?", (level,))
         for names in stacks:
@@ -553,7 +553,7 @@ def shoot(corpus, ledger, immich) -> Shoot:
 
 
 def test_the_grids_stacks_are_mirrored_with_their_covers_and_raws(shoot) -> None:
-    shoot.stacked("ba", "cd", level="tight")
+    shoot.stacked("ba", "cd", level="subject")
     shoot.stacked("bac")
 
     report = shoot.mirror()

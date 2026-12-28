@@ -546,7 +546,7 @@ UNPLACED = (105, 113, 114)
 # apiece for the tiles no assignment holds.
 STACKS = len(PLACED) + len(UNPLACED)
 
-# What the `tight` level holds: the same frames, kept less together.
+# What the `subject` level holds: the same frames, kept less together.
 STRICTER_PLACED = {
     "bracket, unpicked": (101, 103),
     "bracket, the rest": (106, 107),
@@ -583,14 +583,14 @@ def bursts(tmp_path_factory) -> sqlite3.Connection:
         conn.execute("INSERT INTO photo (id, rep_sha256, sort_key) VALUES (?, ?, ?)",
                      (photo_id, sha, taken_at or "-"))
         conn.execute("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)", (sha, photo_id))
-    # `tight` holds a second, stricter grouping, so a level is seen to be a choice.
+    # `subject` holds a second, stricter grouping, so a level is seen to be a choice.
     synthetic.store_stacks(
         conn, [[(sha_for(m), 0.0) for m in members] for members in PLACED.values()],
-        levels=("balanced", "loose"),
+        levels=("row", "day"),
     )
     synthetic.store_stacks(
         conn, [[(sha_for(m), 0.0) for m in members] for members in STRICTER_PLACED.values()],
-        levels=("tight",),
+        levels=("subject",),
     )
     conn.execute("COMMIT")
     conn.close()
@@ -742,15 +742,15 @@ def test_a_malformed_stack_value_is_refused_by_name(value):
 
 def test_a_level_chooses_which_grouping_is_drawn(bursts):
     assert stack_sets(bursts, view(stack="on")) == stack_sets(
-        bursts, view(stack="on", level="balanced")
+        bursts, view(stack="on", level="row")
     )
-    tight = stack_sets(bursts, view(stack="on", level="tight"))
+    tight = stack_sets(bursts, view(stack="on", level="subject"))
     assert {stack for stack in tight if len(stack) > 1} == {
         frozenset(members) for members in STRICTER_PLACED.values() if len(members) > 1
     }
 
 
-@pytest.mark.parametrize("value", ["", "Tight", "20", "tightest"])
+@pytest.mark.parametrize("value", ["", "Subject", "20", "subjects"])
 def test_an_unknown_level_is_refused_by_name(value):
     with pytest.raises(browse.BadFilter) as raised:
         view(stack="on", level=value)

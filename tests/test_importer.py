@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from import_media import as_exif, config_in, decode_here, detector, encoder, finder, jpeg, picture, write
+from import_media import as_exif, config_in, decode_here, detector, encoder, finder, jpeg, picture, reader, write
 
 from photolib import db, migrate, pack, stacks
 from photolib.config import import_root, pack_root, substrate_path, thumb_path
@@ -38,7 +38,7 @@ class Library:
         importer.scan(self.conn, self.config, str(source or self.card), **MODELS)
 
     def add(self) -> dict:
-        return importer.add(self.conn, self.config, taster=lambda: None, **MODELS)
+        return importer.add(self.conn, self.config, taster=lambda: None, reader=reader, **MODELS)
 
     def bring_in(self, source: Path) -> dict:
         self.scan(source)
@@ -217,7 +217,7 @@ def test_what_is_kept_arrives_and_what_is_not_is_remembered(library, card):
         assert frozenset({sha256}) in library.tiles()
     assert library.one("SELECT state FROM file WHERE sha256 = ?", card["P3.JPG"]) == ("excluded",)
     assert not object_path(config.vault_root, card["P3.JPG"], ".jpg").exists()
-    stack = dict(library.conn.execute("SELECT sha256, stack FROM stack WHERE level = 'balanced'"))
+    stack = dict(library.conn.execute("SELECT sha256, stack FROM stack WHERE level = 'row'"))
     assert stack[card["P1.JPG"]] == stack[card["P2.JPG"]]
 
     assert (summary["photos"], summary["discarded"], summary["library"]) == (4, 1, 1)
