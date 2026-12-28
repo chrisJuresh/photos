@@ -301,8 +301,8 @@ EVERY_FILTER = [
     {"orient": "landscape,portrait,square,unknown"},
     {"res": "huge"},
     {"size": "5to20mb"},
-    {"grade": "best"},
-    {"grade": "unscored"},
+    {"taste": "top10"},
+    {"people": "two"},
     {"gps": "yes"},
     {"gps": "no"},
     {"pair": "pair"},
@@ -496,7 +496,7 @@ def test_the_facets_route_serves_the_whole_vocabulary(grid):
     assert body["kinds"] == {"image": 35, "raw_image": 5}  # every ninth is raw
     names = [dimension["name"] for dimension in body["dimensions"]]
     assert names[:3] == ["kind", "year", "month"]
-    assert set(names) >= {"camera", "ext", "orient", "size", "grade", "gps", "pair", "dup"}
+    assert set(names) >= {"camera", "ext", "orient", "size", "taste", "people", "gps", "pair", "dup"}
     for dimension in body["dimensions"]:
         assert set(dimension) == {"name", "title", "hint", "options"}
         assert dimension["title"]
@@ -1252,7 +1252,7 @@ def test_an_assignment_is_banked_under_a_cap_of_its_own(stacked):
         ("sort=cheapest", "sort"),
         ("year=202x", "year"),
         ("month=13", "month"),
-        ("grade=%3Cscript%3E", "grade"),
+        ("taste=%3Cscript%3E", "taste"),
         ("size=1MB", "size"),
         ("kind=nope", "kind"),
     ],

@@ -49,14 +49,17 @@ TILES = [
 # The resolution class Phase 2b would have recorded, which is a *label* in the
 # JSON rather than a function of width and height, so it is stated per tile. Tile
 # 3 has none: its quality is an error stub, so it has dimensions and no class,
-# exactly like the 23 tiles in the real corpus that `grade: unscored` finds and
-# no `res` option does.
+# exactly like the 23 tiles in the real corpus that no `res` option finds.
 RESOLUTION = {1: "huge", 2: "large", 4: "icon", 5: "medium", 6: "small", 7: "huge", 8: "medium"}
 
 # `photolib.taste`'s scores, in another order than the quality scalar's and as long as the
 # model's own. The video has none.
-TASTE = {1: -0.16907051205635071, 2: 2.6051607131958008, 4: 0.5, 5: -3.2237024307250977,
+TASTE = {1: -0.16907051205635071, 2: 2.6051607131958008,  # just inside the top tenth
+         4: 0.5, 5: -3.2237024307250977,
          6: 0.5, 7: 1.25, 8: 4.349644660949707}
+
+# How many people each is of. Tile 4 is not looked at yet, 8 is and has not been counted.
+PEOPLE = {1: 0, 2: 1, 5: 2, 6: 3, 7: 5, 8: None}
 
 # Tiles holding a second file, which is what Phase 5's RAW+JPEG pairing produces.
 PAIRED = {1, 5}
@@ -106,6 +109,9 @@ def catalog(tmp_path_factory) -> sqlite3.Connection:
         conn.execute("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)", (sha, photo_id))
         if photo_id in TASTE:
             conn.execute("INSERT INTO taste VALUES (?, 1, ?)", (sha, TASTE[photo_id]))
+        if photo_id in PEOPLE:
+            conn.execute("INSERT INTO people (sha256, version, found, subjects) VALUES (?, 1, x'', ?)",
+                         (sha, PEOPLE[photo_id]))
         if photo_id in PAIRED:
             # 'e' first, so a member sha cannot collide with a representative's:
             # every one of those is an id in hex and starts with a zero.
@@ -189,19 +195,22 @@ def counted(conn, query: browse.Query) -> int:
         ({"orient": "square"}, [5]),
         ({"orient": "unknown"}, [4]),
         ({"res": "huge"}, [7, 1]),
-        # Tile 3 is absent: an error stub has no resolution class. `res` cannot
-        # reach it and `grade: unscored` is what does.
+        # Tile 3 is absent: an error stub has no resolution class.
         ({"res": ["medium", "small"]}, [5, 6, 8]),
         ({"size": "under1mb"}, [4, 6]),
         ({"size": "1to5mb"}, [5, 8]),
         ({"size": "5to20mb"}, [7, 1]),
         ({"size": "20to100mb"}, [2]),
         ({"size": "over100mb"}, [3]),
-        ({"grade": "best"}, [7, 1]),  # 0.30 is `best`, not `good`: the edge is >=
-        ({"grade": "good"}, [5]),
-        ({"grade": "fair"}, [2, 6]),
-        ({"grade": "poor"}, [4, 8]),
-        ({"grade": "unscored"}, [3]),
+        ({"taste": "top10"}, [2, 8]),
+        ({"taste": "top25"}, [2, 8]),  # 1.25 is just under it
+        ({"taste": "bottom25"}, [5]),
+        ({"taste": "top10,bottom25"}, [5, 2, 8]),
+        ({"people": "nobody"}, [1]),
+        ({"people": "one"}, [2]),
+        ({"people": "two"}, [5]),
+        ({"people": "more"}, [7, 6]),
+        ({"people": "one,two"}, [5, 2]),
         ({"gps": "yes"}, [7, 1, 4]),
         ({"gps": "no"}, [5, 2, 3, 6, 8]),
         ({"pair": "pair"}, [5, 1]),
@@ -380,9 +389,8 @@ def test_options_are_ordered_for_reading(catalog):
     assert [option["value"] for option in facets["size"]] == [
         "over100mb", "20to100mb", "5to20mb", "1to5mb", "under1mb",
     ]
-    assert [option["value"] for option in facets["grade"]] == [
-        "best", "good", "fair", "poor", "unscored",
-    ]
+    assert [option["value"] for option in facets["taste"]] == ["top10", "top25", "bottom25"]
+    assert [option["value"] for option in facets["people"]] == ["nobody", "one", "two", "more"]
     # ...and years run backwards, like the default sort.
     assert [option["value"] for option in facets["year"]] == [
         "2026", "2025", "2024", "2023", "2022", "2021", "2010",
@@ -421,7 +429,8 @@ def test_an_undated_tile_is_not_offered_as_a_year(catalog, tmp_path):
         ({"orient": "portrait,sideways"}, "orient"),
         ({"res": "gigantic"}, "res"),
         ({"size": "3mb"}, "size"),
-        ({"grade": "excellent"}, "grade"),
+        ({"taste": "excellent"}, "taste"),
+        ({"people": "3"}, "people"),
         ({"gps": "maybe"}, "gps"),
         ({"pair": "triple"}, "pair"),
         ({"dup": "dupe"}, "dup"),

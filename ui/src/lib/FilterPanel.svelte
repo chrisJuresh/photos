@@ -17,11 +17,11 @@
   // A list longer than this is searched rather than read.
   const LONG = 20;
 
-  // Which filters are about the same thing: when, what with, the picture, the library's
-  // own bookkeeping. One that is not here goes on with the group before it.
+  // Which filters are about the same thing: when, what is in it, what with, the file, the
+  // library's own bookkeeping. One that is not here goes on with the group before it.
   const GROUPS = {
-    kind: 0, year: 1, month: 1, camera: 2, lens: 2, ext: 2, root: 2,
-    orient: 3, res: 3, size: 3, grade: 3, gps: 4, pair: 4, dup: 4, dated: 4,
+    kind: 0, year: 1, month: 1, taste: 2, people: 2, camera: 3, lens: 3, ext: 3, root: 3,
+    orient: 4, res: 4, size: 4, gps: 5, pair: 5, dup: 5, dated: 5,
   };
   const starts = (at) => {
     const [before, here] = [GROUPS[dimensions[at - 1]?.name], GROUPS[dimensions[at].name]];
