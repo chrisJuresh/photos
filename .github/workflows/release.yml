@@ -6,7 +6,7 @@ name: Release
 
 on:
   push:
-    branches: [development, main, release-pipeline]
+    branches: [development, main]
 
 permissions:
   contents: read
