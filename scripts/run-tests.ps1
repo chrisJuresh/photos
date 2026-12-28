@@ -1,4 +1,5 @@
-# Run the test suite on a hidden console of its own and return immediately.
+# Run the test suite on a hidden console of its own and return immediately. `run_tests.py`
+# does the running, several files at a time.
 #
 # The suite takes minutes, and when a tool call's console is torn down Windows sends
 # Ctrl-C to everything attached to it. The redirection has to happen inside the child:
@@ -7,15 +8,13 @@
 #   powershell -NoProfile -File scripts\run-tests.ps1
 #
 # Wait for <out>\pytest.done, which holds the exit code, then read <out>\pytest.out. Both
-# paths are printed on start and are this checkout's own.
-#
-# That console has no valid stdin, so code that spawns a subprocess without naming its
-# stdin fails here with WinError 6. Fix the spawn: `stdin=subprocess.DEVNULL`.
+# paths are printed on start and are this checkout's own. The last lines of pytest.out name
+# whatever failed.
 
 param(
     # Defaults to a directory of this checkout's own under %TEMP%.
     [string] $OutDir,
-    # Passed through to pytest, so a subset is `-Target tests/test_grid.py`.
+    # A subset is `-Target tests/test_grid.py`; several are separated by spaces.
     [string] $Target = 'tests'
 )
 
@@ -44,7 +43,7 @@ Remove-Item $out, $done -ErrorAction SilentlyContinue
 # Out-File rather than `*>`, which writes UTF-16 in PowerShell 5.1 and leaves the
 # transcript full of NULs for whatever reads it back. $LASTEXITCODE survives the
 # pipeline; $? does not, and is not what is recorded here.
-$inner = "python -m pytest $Target -q 2>&1 | Out-File -Encoding utf8 '$out'; " +
+$inner = "python scripts\run_tests.py $Target 2>&1 | Out-File -Encoding utf8 '$out'; " +
          "Set-Content -Encoding utf8 '$done' `$LASTEXITCODE"
 Start-Process -FilePath 'powershell.exe' `
     -ArgumentList '-NoProfile', '-NonInteractive', '-Command', $inner `
