@@ -843,7 +843,7 @@ code,
 
 .shell.bare .main {
   padding: calc(var(--header-top) + var(--header-h) + var(--page-top))
-    var(--page-right) var(--page-inset) var(--page-inset);
+    var(--page-right) calc(var(--page-inset) + var(--foot-h, 0px)) var(--page-inset);
 }
 
 .side {
@@ -890,6 +890,11 @@ code,
   top: 0;
   left: 0;
   pointer-events: none;
+}
+
+/* A day that changes rows takes its name out past the side with it. */
+.canvas.zooming {
+  overflow-x: clip;
 }
 
 /* Between two sizes it draws the sheet alone, but for the days' names, which are other
@@ -965,6 +970,12 @@ code,
 
 .tile.loaded .tile-photo img {
   opacity: 1;
+}
+
+/* The large picture, over the thumbnail. */
+.tile-photo img + img {
+  position: absolute;
+  inset: 0;
 }
 
 /* ---------------------------------------------------------------- headings */
@@ -1529,7 +1540,7 @@ h1 {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 20px;
+  bottom: calc(20px + var(--foot-h, 0px));
   z-index: 45;
   display: flex;
   flex-direction: column;

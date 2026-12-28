@@ -44,7 +44,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import db, details, edits, looks, people, taste, together, verdicts
+from photolib import best, db, details, edits, looks, people, taste, together, verdicts
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds, and how much of that is the average of
@@ -569,7 +569,7 @@ def store(conn: sqlite3.Connection, assigned: dict[str, list[tuple[str, str, flo
 
 def run(
     config: Config | None = None, *, finder=people.load_finder, taster=taste.load_taster,
-    reader=details.load_encoder, **fill
+    reader=details.load_encoder, seer=best.load_seer, **fill
 ) -> int:
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db)
@@ -583,6 +583,7 @@ def run(
         taste.fill(conn, config.substrate_root, taster=taster)
         details.fill(conn, config.substrate_root, encoder=reader)
         edits.fill(conn, config.substrate_root, encoder=fill.get("encoder", looks.load_encoder))
+        best.fill(conn, config.substrate_root, seer=seer)
         started = time.perf_counter()
         photos = conn.execute(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)

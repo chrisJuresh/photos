@@ -1,76 +1,90 @@
 // The motion between two sizes of the grid.
 //
 // Rows are packed anew for every size, and photographs change rows when they are, so a grid
-// that was simply packed again as the slider moves would shuffle at every step. Instead one
-// arrangement is enlarged or shrunk whole, as a picture is, and when it has gone as far as
-// looks right it flows into the next one, packed for about the size reached: see `join`.
+// that was simply packed again as the slider moves would shuffle at every step. Instead there
+// is an arrangement for each of a few sizes, `RUNGS`, and in between the picture is that far
+// on the way from one to the next: see `join`. The hand on the slider moves it, not a clock,
+// so it goes as fast as the hand does, stops when it stops, and goes back the way it came.
 // Pure arithmetic: `sheet.js` packs the arrangements and `painter.js` draws them.
 
 import { rowBoxes, visibleRows } from "./layout.js";
+import { RUNGS } from "./zoom.js";
 
-// How far an arrangement is enlarged before it gives way. It is hardly ever shrunk, because it
-// would no longer reach the sides of the sheet.
-const STRETCH = 1.25;
-const SLACK = 0.985;
-const LEAD = 1.18; // the next, going smaller, is packed for at least this much less
+// How much larger one arrangement may be than the one it turns into: a stop of the marks, and
+// under a hand rather more, to get to one that is any different.
+const REACH = 1.35;
+const FARTHEST = 1.55;
+const DIFFERENT = 1.1;
 
-const JUMP = 1.12; // a target this much away at once was pressed, or typed, and not dragged to
-
-export const FLOW_MS = 260; // one arrangement into another
-
-const PACE = 26; // per second: the picture is two of these behind the pointer, 77 ms
+// Per second: the picture is two of these behind. After a hand it only smooths, 80 ms; on its
+// own, going to a stop, it takes its time.
+const HELD = 25;
+const LOOSE = 15;
 
 /** The size after `ms`, following `target` without overshooting it: a critically damped
  * spring, by ratio, so that uneven pointer events come out as one even movement. `speed` is
  * in e-folds a second.
  * @param {{size: number, speed: number}} state
  * @param {number} target
- * @param {number} ms */
-export function follow({ size, speed }, target, ms) {
+ * @param {number} ms
+ * @param {boolean} [held] whether a hand is moving the target */
+export function follow({ size, speed }, target, ms, held = false) {
+  const pace = held ? HELD : LOOSE;
   const t = ms / 1000;
   const off = Math.log(size / target);
-  const lean = (speed + PACE * off) * t;
-  const fade = Math.exp(-PACE * t);
+  const lean = (speed + pace * off) * t;
+  const fade = Math.exp(-pace * t);
   const left = (off + lean) * fade;
-  const next = (speed - PACE * lean) * fade;
+  const next = (speed - pace * lean) * fade;
   if (Math.abs(left) < 0.0004 && Math.abs(next) < 0.01) return { size: target, speed: 0 };
   return { size: target * Math.exp(left), speed: next };
 }
 
-/** The size to pack the next arrangement for, or null while this one will do.
- * @param {{size: number, speed: number, target: number, drawn: number, still: boolean,
- *   jumped: boolean}} now `drawn` is what this one was packed for. `still`: the target has
- *   stopped moving. */
-export function due({ size, speed, target, drawn, still, jumped }) {
-  if (drawn === target) return null;
-  if (still || jumped) return target;
-  // Where the size will be, half way into the next one and all the way.
-  const soon = size * Math.exp((speed * FLOW_MS) / 2000);
-  const then = size * Math.exp((speed * FLOW_MS) / 1000);
-  if (size > drawn * STRETCH) return Math.max(size, Math.min(target, then));
-  if (soon < drawn * SLACK) return Math.min(size / LEAD, then / 1.08);
-  return null;
+/** The size of the arrangement to go to from the one for `from`, on the way to `target`.
+ *
+ * Left to itself it goes straight to a target that is near enough. Under a hand it is the
+ * next that looks any different: a row takes a whole photograph more or none, so two sizes
+ * near one another can have the very same rows, and the picture would stand still between
+ * them and then hurry.
+ * @param {number} from one of `RUNGS`
+ * @param {number} target
+ * @param {((size: number) => number) | null} seen how tall the photographs in the window are
+ *   at a size, for one under a hand
+ * @returns {number | null} null past the last */
+export function onward(from, target, seen = null) {
+  const up = target > from;
+  const ratio = (one, two) => (up ? one / two : two / one);
+  const ahead = RUNGS.filter((one) => ratio(one, from) > 1);
+  if (!up) ahead.reverse();
+  const near = ahead.filter((one) => ratio(one, from) <= (seen ? FARTHEST : REACH));
+  if (seen) return near.find((one) => ratio(seen(one), seen(from)) >= DIFFERENT) ?? near.at(-1) ?? null;
+  return near.filter((one) => ratio(target, one) >= 1).at(-1) ?? near[0] ?? null;
 }
 
-/** Whether a new target is a jump and not the next moment of a drag.
- * @param {number} from
- * @param {number} to */
-export const jumps = (from, to) => Math.max(from / to, to / from) > JUMP;
+/** How far the picture is from arrangement `a` to `b`, both sizes, 0 to 1 between them. By
+ * ratio, as the slider goes.
+ * @param {number} size
+ * @param {number} a
+ * @param {number} b */
+export const between = (size, a, b) => Math.log(size / a) / Math.log(b / a);
 
-/** How far one arrangement is into the next, 0 to 1, `ms` after it set off.
- * @param {number} ms */
-export function turned(ms) {
-  const t = Math.min(1, Math.max(0, ms / FLOW_MS));
+/** How much is seen, that far on the way, of what is only in the first (`fade` -1) or only in
+ * the second (1). A row that goes is seen until those either side have nearly closed over it,
+ * or there would be a dark band between them. The painter's shader says the same.
+ * @param {number} fade
+ * @param {number} turn */
+export function shown(fade, turn) {
+  if (!fade) return 1;
+  const t = Math.min(1, Math.max(0, (fade < 0 ? 1 - turn : turn) * 1.3 - 0.3));
   return t * t * (3 - 2 * t);
 }
 
-/** Where the top of an arrangement is drawn, in px below the top of the window, when it is
- * enlarged by `scale` and its `middle` is held at `y`. It leaves no more room above the sheet
- * than there is at the top of the page (`head`), nor more below than at its end (`foot`).
- * @param {{middle: number, y: number, scale: number, whole: number, head: number, foot: number,
- *   vh: number}} place */
-export function pan({ middle, y, scale, whole, head, foot, vh }) {
-  return Math.min(head, Math.max(vh - foot - whole * scale, y - middle * scale));
+/** Where the top of an arrangement is drawn, in px below the top of the window, when its
+ * `middle` is held at `y`. It leaves no more room above the sheet than there is at the top of
+ * the page (`head`), nor more below than at its end (`foot`).
+ * @param {{middle: number, y: number, whole: number, head: number, foot: number, vh: number}} place */
+export function pan({ middle, y, whole, head, foot, vh }) {
+  return Math.min(head, Math.max(vh - foot - whole, y - middle));
 }
 
 /**
@@ -83,11 +97,12 @@ export function pan({ middle, y, scale, whole, head, foot, vh }) {
  * Pairs keep their order, so nothing crosses anything. Rows left without a pair fade in the
  * room that opens between those, or closes.
  *
- * An arrangement is `{rows, items, width, look, size, middle, centre}`, `middle` being how far
- * down it stays where it is in the window, and `centre` how far across. `spanA` and `spanB` are the heights of each to cover.
+ * An arrangement is `{rows, items, width, look, size, middle}`, `middle` being how far down it
+ * stays where it is in the window. `spanA` and `spanB` are the heights of each to cover.
  *
- * @returns {{index: number, a: Box, b: Box, fade: number}[]} `fade`: 0 for one that is in
- *   both, -1 for one going, 1 for one coming.
+ * @returns {{index: number, a: Box, b: Box, only: number, fade: number}[]} `only`: 0 for one
+ *   that is in both, -1 for one in the first alone, 1 in the second. `fade` is the same, but 0
+ *   for one that comes or goes past the side of the sheet, and needs no fading.
  * @typedef {{x: number, y: number, w: number, h: number, top: number}} Box `top` is its row's
  */
 export function join(a, b, spanA, spanB) {
@@ -103,9 +118,10 @@ export function join(a, b, spanA, spanB) {
   // From the first photograph either shows to the last.
   const from = Math.min(a.rows[nearA[0]].from, b.rows[nearB[0]].from);
   const to = Math.max(a.rows[nearA[1]].to, b.rows[nearB[1]].to);
-  const { ofA, ofB } = pairs(a.rows, b.rows, from, to);
+  const { ofA, ofB } = pairs(a.rows, b.rows, from, to, a.middle, spanA[1] - spanA[0]);
 
   const out = [];
+  const off = ({ x, w }) => x + w <= 0 || x >= a.width;
   const seen = (row, [top, foot]) => row.top + row.height >= top && row.top <= foot;
   for (const [ra, rb] of ofA) {
     if (!seen(a.rows[ra], spanA) && !seen(b.rows[rb], spanB)) continue;
@@ -119,23 +135,24 @@ export function join(a, b, spanA, spanB) {
       const shared = index >= first && index <= last;
       const end = index < first ? first : last;
       const b = shared ? at(inB, index) : hang(box, at(inA, end), at(inB, end));
-      out.push({ index, a: box, b, fade: shared ? 0 : -1 });
+      out.push({ index, a: box, b, only: shared ? 0 : -1, fade: shared || off(b) ? 0 : -1 });
     }
     for (const box of inB) {
       const { index } = box;
       if (index >= first && index <= last) continue;
       const end = index < first ? first : last;
-      out.push({ index, a: hang(box, at(inB, end), at(inA, end)), b: box, fade: 1 });
+      const a = hang(box, at(inB, end), at(inA, end));
+      out.push({ index, a, b: box, only: 1, fade: off(a) ? 0 : 1 });
     }
   }
   const alone = (own, other, span, paired, fade) => {
     const [lo, hi] = rowsOf(own.rows, from, to);
     for (let r = lo; r <= hi; r++) {
       if (paired.has(r) || !seen(own.rows[r], span)) continue;
-      const there = between(own, other, paired, r);
+      const there = amid(own, other, paired, r);
       for (const box of boxes(own, r)) {
         const away = there(box);
-        out.push({ index: box.index, a: fade < 0 ? box : away, b: fade < 0 ? away : box, fade });
+        out.push({ index: box.index, a: fade < 0 ? box : away, b: fade < 0 ? away : box, only: fade, fade });
       }
     }
   };
@@ -159,19 +176,35 @@ function rowsOf(rows, from, to) {
   return [find(from), find(to - 1)];
 }
 
+/** How tall the photographs `from` up to `to` are, one with another.
+ * @param {{from: number, to: number, height: number}[]} rows
+ * @param {number} from
+ * @param {number} to */
+export function meanHeight(rows, from, to) {
+  let [r] = rowsOf(rows, from, to);
+  let sum = 0;
+  for (; rows[r] && rows[r].from < to; r++) {
+    sum += (Math.min(to, rows[r].to) - Math.max(from, rows[r].from)) * Math.log(rows[r].height);
+  }
+  return Math.exp(sum / (to - from));
+}
+
 /** Which row of `a` goes with which of `b`, both ways round, among those holding `from` up to
- * `to`: those sharing the most photographs first, each row once. */
-export function pairs(a, b, from, to) {
+ * `to`: those sharing the most photographs first, each row once. The further a row is from
+ * `middle`, by `reach`, the less they count, or one out of sight could take the partner of one
+ * being looked at, which would go and leave a hole. */
+export function pairs(a, b, from, to, middle = 0, reach = Infinity) {
   const [loA, hiA] = rowsOf(a, from, to);
   const [loB, hiB] = rowsOf(b, from, to);
   const shared = [];
   for (let i = loA, j = loB; i <= hiA && j <= hiB; ) {
     const both = Math.min(a[i].to, b[j].to) - Math.max(a[i].from, b[j].from);
-    if (both > 0) shared.push({ i, j, both });
+    const off = Math.abs(a[i].top + a[i].height / 2 - middle);
+    if (both > 0) shared.push({ i, j, worth: both / (1 + (2 * off) / reach) });
     if (a[i].to < b[j].to) i++;
     else j++;
   }
-  shared.sort((one, two) => two.both - one.both);
+  shared.sort((one, two) => two.worth - one.worth);
   const ofA = new Map();
   const ofB = new Map();
   for (const { i, j } of shared) {
@@ -193,8 +226,8 @@ function hang(box, end, mate) {
 }
 
 // Where the boxes of a row with no pair go in the other arrangement: the same place between
-// the nearest rows either side that have one, and the same size to the eye.
-function between(own, other, paired, r) {
+// the nearest rows either side that have one, at its own size.
+function amid(own, other, paired, r) {
   const by = other.size / own.size;
   const middle = (row) => row.top + row.height / 2;
   const mate = (step) => {
@@ -211,11 +244,5 @@ function between(own, other, paired, r) {
     over && under
       ? over.there + ((under.there - over.there) * (here - over.here)) / (under.here - over.here)
       : near.there + (here - near.here) * by;
-  return (box) => ({
-    x: other.centre + (box.x - own.centre) * by,
-    y: there + (box.y - here) * by,
-    w: box.w * by,
-    h: box.h * by,
-    top: there + (box.top - here) * by,
-  });
+  return (box) => ({ ...box, y: box.y + there - here, top: box.top + there - here });
 }

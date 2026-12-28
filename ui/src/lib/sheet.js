@@ -33,14 +33,16 @@ import {
   cards,
   dayOf,
   headings,
+  outgrows,
   rowBoxes,
   stackRows,
   STRAY,
   tilesIn,
   visibleRows,
 } from "./layout.js";
-import { due, follow, join, jumps, pan, turned } from "./glide.js";
+import { between, follow, join, meanHeight, onward, pan, shown } from "./glide.js";
 import { createPainter } from "./painter.js";
+import { settled } from "./zoom.js";
 
 // How much laid-out runway to keep ahead of the reader before asking for another
 // page. One page is roughly 2,500px of rows, so this is about one page of slack.
@@ -114,6 +116,9 @@ const STILL_MS = 120;
 // would see it as a catch in the next movement.
 const REST_MS = 450;
 
+// How many large pictures are read and decoded at once, for tiles that outgrow a thumbnail.
+const SHARPENERS = 4;
+
 // A tile's inner elements, by the tile element that owns them.
 const parts = new WeakMap();
 
@@ -148,7 +153,8 @@ export function createSheet(canvas, sentinel, options) {
   let look = options.look ?? "plain";
   let order = options.order ?? null; // "newest" or "oldest" where rows are laid out by day
   let beside = options.beside ?? false; // the dates beside their days, not above
-  let tall = options.tall ?? TARGET_H; // the usual height of a row
+  let asked = options.tall ?? TARGET_H; // the height of a row the slider is at
+  let tall = settled(asked); // and the usual one here
   let nextTop = 0; // y of the next row to commit
   let cursor = null; // the envelope's `next`, passed straight back
   let total = null; // rows the whole query has, or null while unknown
@@ -260,7 +266,7 @@ export function createSheet(canvas, sentinel, options) {
     img.addEventListener("error", () => el.classList.add("missing"));
     photo.appendChild(img);
     el.appendChild(photo);
-    parts.set(el, { img, photo, cards: [], frames: [], kept: false, w: 0, h: 0, tally: null, asked: false });
+    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
     if (options.extend) options.extend(el);
     return el;
   }
@@ -275,6 +281,7 @@ export function createSheet(canvas, sentinel, options) {
       // the browser builds an element of its own inside an image that loses it.
       if (!img.complete) img.removeAttribute("src");
     }
+    blunt(bits);
     bits.asked = false;
     el.classList.remove("loaded", "missing", "error", "found");
     bits.photo.style.backgroundImage = "";
@@ -362,6 +369,56 @@ export function createSheet(canvas, sentinel, options) {
     });
   }
 
+  // The 1536px picture over the thumbnail, on the tiles near the window that are too large
+  // for theirs. Only while the sheet is slow enough to be looked at, and the nearest to the
+  // middle first. The thumbnail stays under it, so the tile is never without a picture.
+  const dull = new Set(); // hashes that have no such picture
+  let sharpening = 0;
+
+  function sharpen(top = origin()) {
+    if (!options.sharp || !active || zoom || speed >= PEEK_SPEED) return;
+    const vh = window.innerHeight;
+    const near = [];
+    for (const [index, el] of mounted) {
+      const bits = parts.get(el);
+      const item = items[index];
+      if (!bits.sharp && (dull.has(item.s) || !outgrows(item, bits.w, bits.h, devicePixelRatio))) continue;
+      const away = Math.abs(bits.y + bits.h / 2 - top - vh / 2) - bits.h / 2;
+      // They are 6 MB each once decoded.
+      if (bits.sharp && away > vh * 1.5) blunt(bits);
+      else if (!bits.sharp && away < vh) near.push({ el, item, away });
+    }
+    near.sort((a, b) => a.away - b.away);
+    for (const { el, item } of near.slice(0, SHARPENERS - sharpening)) focus(parts.get(el), item.s);
+  }
+
+  async function focus(bits, s) {
+    const img = new Image();
+    bits.sharp = img;
+    img.alt = "";
+    img.draggable = false;
+    img.src = "/d/" + s + ".webp";
+    sharpening++;
+    try {
+      await img.decode();
+      if (bits.sharp === img) bits.img.after(img);
+    } catch {
+      if (bits.sharp === img) {
+        bits.sharp = null;
+        dull.add(s);
+      }
+    }
+    sharpening--;
+    sharpen();
+  }
+
+  function blunt(bits) {
+    if (!bits.sharp) return;
+    bits.sharp.remove();
+    if (!bits.sharp.complete) bits.sharp.removeAttribute("src"); // calls off the request
+    bits.sharp = null;
+  }
+
   const place = ({ y, s }) => `translateY(${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
 
   // Ask for the pictures behind the covers near the window.
@@ -388,12 +445,15 @@ export function createSheet(canvas, sentinel, options) {
   let lastAt = 0;
   let speed = 0; // px per ms
   function pacePeeks(top) {
-    if (speed < PEEK_SPEED) askPeeks(top);
-    else {
+    if (speed < PEEK_SPEED) {
+      askPeeks(top);
+      sharpen(top);
+    } else {
       clearTimeout(peekTimer);
       peekTimer = setTimeout(() => {
         speed = 0;
         askPeeks();
+        sharpen();
       }, PEEK_REST_MS);
     }
   }
@@ -427,6 +487,7 @@ export function createSheet(canvas, sentinel, options) {
       if (!el.isConnected) canvas.appendChild(el);
       mounted.set(index, el);
     }
+    parts.get(el).y = y;
     el.style.width = w + "px";
     el.style.height = h + "px";
     el.style.transform = "translate(" + x + "px," + y + "px)";
@@ -874,9 +935,9 @@ export function createSheet(canvas, sentinel, options) {
   // Going from one size to another: `glide.js` says how, and the painter alone draws it, each
   // frame, while the tiles are hidden. The rows here are still the old size's until it is over.
   //
-  // `a` is the arrangement being drawn and `b` the one it is turning into, since `set`, if it
-  // is: each what `stackRows` makes of the sheet at one size. `next` is one being made ready,
-  // a part of it a frame, because all of it at once takes longer than a frame lasts.
+  // `a` is the arrangement it is coming from and `b` the one it is going to, if it is between
+  // two: each what `stackRows` makes of the sheet at one size, and kept in `views`. `ahead` is
+  // the pair after them, made ready a part a frame, because all of it at once is a frame's worth.
   //
   // Nothing here may ask the page where anything is once a heading has moved: the browser
   // would lay all of it out again to answer. So `head`, the room above the sheet, is kept.
@@ -885,20 +946,31 @@ export function createSheet(canvas, sentinel, options) {
 
   const canZoom = () => active && painter !== null && painted(origin(), window.innerHeight);
 
-  function arrange(size, anchor, ready = null) {
-    const view = ready ?? { rows: [], packed: 0 };
-    if (!ready) view.packed = stackRows(view.rows, items, 0, width, exhausted, look, order, beside, size);
+  // Say where an arrangement is held.
+  function hold(view, anchor) {
+    const row = view.rows.find((one) => one.to > anchor.at) ?? view.rows[view.rows.length - 1];
+    view.middle = anchor.at < 0 ? 0 : row.top + row.height / 2;
+    return view;
+  }
+
+  // How tall the photographs that are in the window in one arrangement are at any size.
+  function talls(view) {
+    const top = -panOf(view);
+    const span = visibleRows(view.rows, top, top + window.innerHeight) ?? [0, 0];
+    const { from } = view.rows[span[0]];
+    const { to } = view.rows[span[1]];
+    return (size) => meanHeight(arranged(size).rows, from, to);
+  }
+
+  function arranged(size) {
+    let view = zoom.views.get(size);
+    if (view) return view;
+    view = size === zoom.began ? { rows, packed } : { rows: [] };
+    view.packed ??= stackRows(view.rows, items, 0, width, exhausted, look, order, beside, size);
     const last = view.rows[view.rows.length - 1];
-    view.heads ??= view.rows.flatMap((row) => headings(row, items, width, look));
-    const row = view.rows.find((one) => one.to > anchor.at) ?? last;
-    // At the sides if the photograph held is, or one alone on its row would leave the window.
-    const held = rowBoxes(row, items, width, look).find((box) => box.index === Math.max(0, anchor.at));
-    return Object.assign(view, {
-      size, items, width, look,
-      centre: !held || held.w >= width ? width / 2 : (width * held.x) / (width - held.w),
-      middle: anchor.at < 0 ? 0 : row.top + row.height / 2,
-      whole: last.top + last.height + GAP,
-    });
+    Object.assign(view, { size, items, width, look, whole: last.top + last.height + GAP });
+    zoom.views.set(size, hold(view, zoom.anchor));
+    return view;
   }
 
   // The photograph nearest the middle of the window keeps its height there, or at the top of
@@ -921,104 +993,118 @@ export function createSheet(canvas, sentinel, options) {
       const anchor = takeAnchor();
       const head = canvas.offsetTop;
       zoom = {
-        a: arrange(tall, anchor, { rows, heads, packed }), b: null, next: null, set: 0, near: null,
-        began: tall, anchor, size: tall, speed: 0, y: window.scrollY, since: 0, jumped: false, then: now, head,
+        began: tall, views: new Map(), a: null, b: null, near: null, ahead: null,
+        anchor, size: tall, speed: 0, y: window.scrollY, since: 0, dragged: false, then: now, head,
         foot: document.documentElement.scrollHeight - head - canvas.offsetHeight,
         signs: [], frame: requestAnimationFrame(glide),
       };
+      zoom.a = arranged(tall);
       clearTimeout(settling);
       clearTimeout(peekTimer);
       cancelAnimationFrame(filling);
     }
-    // Pressed or typed is one far target after a rest; a drag is a run of near ones.
-    zoom.jumped = now - zoom.since > STILL_MS && jumps(tall, size);
+    // A drag is a run of these. One after a rest was pressed or typed, or begins a drag.
+    zoom.dragged = now - zoom.since < STILL_MS;
     zoom.since = now;
-    tall = size;
+    asked = size;
+    tall = settled(size);
   }
 
-  // Where an arrangement is now: its top, below the window's.
-  function cameraOf(view) {
-    const scale = zoom.size / view.size;
-    return {
-      scale,
-      across: view.centre * (1 - scale),
-      pan: pan({
-        middle: view.middle, y: zoom.anchor.y, scale, whole: view.whole,
-        head: zoom.head, foot: exhausted ? zoom.foot : Infinity, vh: window.innerHeight,
-      }),
-    };
+  // Where the top of an arrangement is, below the window's.
+  const panOf = (view) => pan({
+    middle: view.middle, y: zoom.anchor.y, whole: view.whole,
+    head: zoom.head, foot: exhausted ? zoom.foot : Infinity, vh: window.innerHeight,
+  });
+
+  // Move the size on, and say which two arrangements it is between and how far.
+  function advance(now) {
+    const held = zoom.dragged && now - zoom.since < STILL_MS;
+    let goal = held ? asked : tall;
+    if (zoom.b && !held) {
+      // Let go between two that are not next to one another: to the one that looks more like
+      // where it is to rest, and there from that.
+      const { a: { size: a }, b: { size: b } } = zoom;
+      if (goal > Math.min(a, b) && goal < Math.max(a, b)) {
+        const seen = talls(zoom.a);
+        goal = between(seen(tall), seen(a), seen(b)) < 0.5 ? a : b;
+      }
+    }
+    // A long frame is not made up for in one leap.
+    Object.assign(zoom, follow(zoom, goal, Math.min(40, now - zoom.then), held), { then: now });
+    for (;;) {
+      if (!zoom.b) {
+        const { size, a } = zoom;
+        if (size === a.size) return 0;
+        const target = size > a.size ? Math.max(size, goal) : Math.min(size, goal);
+        const to = onward(a.size, target, held ? talls(a) : null);
+        if (to === null) return 0;
+        zoom.b = arranged(to);
+      }
+      const turn = between(zoom.size, zoom.a.size, zoom.b.size);
+      if (turn > 0 && turn < 1) return turn;
+      if (turn >= 1) zoom.a = zoom.b;
+      zoom.b = null;
+    }
   }
 
   function glide() {
     const now = performance.now();
     const vh = window.innerHeight;
     const y = window.scrollY;
-    // A long frame is not made up for in one leap.
-    const { size, speed } = follow(zoom, tall, Math.min(40, now - zoom.then));
-    Object.assign(zoom, { size, speed, then: now });
     if (Math.abs(y - zoom.y) > vh) {
       // Sent somewhere else, by the years or a key, in the page as it was: hold what is there.
       zoom.anchor = takeAnchor();
-      for (const view of [zoom.a, zoom.b, zoom.next?.view]) if (view) arrange(view.size, zoom.anchor, view);
-      zoom.near = null;
-      if (zoom.next) zoom.next.near = null;
+      for (const view of zoom.views.values()) hold(view, zoom.anchor);
+      zoom.near = zoom.ahead = null;
     } else if (y !== zoom.y) {
       // The wheel still scrolls: the photograph held goes with it.
       zoom.anchor = { ...zoom.anchor, y: zoom.anchor.y - (y - zoom.y) };
     }
     zoom.y = y;
-    const quiet = now - zoom.since;
-    let turn = zoom.b ? turned(now - zoom.set) : 0;
-    if (turn === 1) {
-      Object.assign(zoom, { a: zoom.b, b: null, near: null });
-      turn = 0;
-    }
-    if (zoom.next) {
-      if (!zoom.next.near) zoom.next.near = lookAround([zoom.a, zoom.next.view], vh);
-      else {
-        Object.assign(zoom, { b: zoom.next.view, near: zoom.next.near, next: null, set: now });
-        putSigns();
-      }
-    } else if (!zoom.b) {
-      const still = quiet > STILL_MS;
-      const next = due({ size, speed, target: tall, drawn: zoom.a.size, still, jumped: zoom.jumped });
-      if (next !== null) zoom.next = { view: arrange(next, zoom.anchor), near: null };
-    }
-    const views = [zoom.a, zoom.b ?? zoom.a];
-    const cameras = views.map(cameraOf);
-    const missed = zoom.near?.spans.some(([from, to], i) => {
-      const { scale, pan } = cameras[i];
-      return -pan / scale < from || (vh - pan) / scale > to;
-    });
-    if (!zoom.near || missed) {
-      zoom.near = lookAround(views, vh);
+    const turn = advance(now);
+    const { a } = zoom;
+    const b = zoom.b ?? a;
+    const pans = [a, b].map(panOf);
+    const fits = (near) => near?.a === a && near.b === b
+      && near.spans.every(([from, to], i) => -pans[i] >= from && vh - pans[i] <= to);
+    if (!fits(zoom.near)) {
+      zoom.near = fits(zoom.ahead) ? zoom.ahead : lookAround(a, b, vh);
+      zoom.ahead = null;
       putSigns();
-    }
+    } else if (zoom.b) lookAhead(vh);
     const { near } = zoom;
     const top = y - zoom.head;
     canvas.classList.add("zooming");
-    painter.glide(
-      near,
-      cameras.map((camera, i) => ({ ...camera, pan: camera.pan + near.down[i] * camera.scale })),
-      turn,
-      { width, top, vh },
-    );
-    placeSigns(cameras, turn, top);
-    const there = !zoom.b && !zoom.next && size === tall && zoom.a.size === tall;
-    if (there && quiet > REST_MS) land();
+    painter.glide(near, pans.map((pan, i) => pan + near.down[i]), turn, { width, top, vh });
+    placeSigns(pans, turn, top);
+    if (!zoom.b && zoom.size === tall && now - zoom.since > REST_MS) land();
     else zoom.frame = requestAnimationFrame(glide);
   }
 
   // The photographs and the headings that will be seen from here on, and some to spare.
-  function lookAround(views, vh) {
-    const spans = views.map(cameraOf).map(({ scale, pan }) => {
-      const spare = (vh / scale) * 0.4;
-      return [-pan / scale - spare, (vh - pan) / scale + spare];
+  function lookAround(a, b, vh) {
+    const spare = vh * 0.4;
+    const spans = [a, b].map(panOf).map((pan) => [-pan - spare, vh - pan + spare]);
+    const near = join(a, b, spans[0], spans[1]);
+    const signs = signsOf(b, 1, near);
+    if (a !== b) signs.push(...signsOf(a, 0, near));
+    return { a, b, near, items, look, down: spans.map(([from]) => from), spans, signs };
+  }
+
+  // The same for the two arrangements after these, if it goes on as it is going.
+  function lookAhead(vh) {
+    if (zoom.ahead) return;
+    const { a, b } = zoom;
+    const target = b.size > a.size ? Infinity : 0;
+    let fresh = false;
+    const seen = talls(b);
+    const next = onward(b.size, target, (size) => {
+      if (zoom.views.has(size)) return seen(size);
+      if (fresh) return target; // one a frame: say it will do, and ask again in the next
+      fresh = true;
+      return seen(size);
     });
-    const near = join(views[0], views[1], spans[0], spans[1]);
-    const signs = signsOf(views[1], 1, near);
-    if (views[0] !== views[1]) signs.push(...signsOf(views[0], 0, near));
-    return { near, items, look, down: spans.map(([from]) => from), spans, signs };
+    if (next !== null && !fresh) zoom.ahead = lookAround(b, arranged(next), vh);
   }
 
   function putSigns() {
@@ -1033,10 +1119,14 @@ export function createSheet(canvas, sentinel, options) {
     const boxes = new Map();
     for (const one of near) {
       // One that is in both has the same name in both, so the second speaks for the two.
-      if (which ? one.fade >= 0 : one.fade < 0) boxes.set(one.index, one);
+      if (which ? one.only >= 0 : one.only < 0) boxes.set(one.index, one);
     }
     const signs = [];
-    for (const head of view.heads) {
+    if (!boxes.size) return signs;
+    const last = Math.max(...boxes.keys());
+    const first = Math.min(...boxes.keys());
+    const shown = view.rows.filter((row) => row.to > first && row.from <= last);
+    for (const head of shown.flatMap((row) => headings(row, items, width, look))) {
       const box = boxes.get(head.at);
       if (!box) continue;
       const el = options.makeHead();
@@ -1048,15 +1138,14 @@ export function createSheet(canvas, sentinel, options) {
     return signs;
   }
 
-  function placeSigns(cameras, turn, top) {
-    const at = (box, { scale, across, pan }) => [box.x * scale + across, box.top * scale + pan];
+  function placeSigns(pans, turn, top) {
     for (const { el, box, right, down } of zoom.signs) {
-      const [xa, ya] = at(box.a, cameras[0]);
-      const [xb, yb] = at(box.b, cameras[1]);
-      const x = xa + (xb - xa) * turn + right;
-      const y = ya + (yb - ya) * turn + down + top;
+      const ya = box.a.top + pans[0];
+      const x = box.a.x + (box.b.x - box.a.x) * turn + right;
+      const y = ya + (box.b.top + pans[1] - ya) * turn + down + top;
       el.style.transform = "translate(" + x.toFixed(2) + "px," + y.toFixed(2) + "px)";
-      if (box.fade) el.style.opacity = (box.fade < 0 ? 1 - turn : turn).toFixed(3);
+      // One that comes or goes past the side fades all the same: the side does not clip it.
+      if (box.only) el.style.opacity = shown(box.only, turn).toFixed(3);
     }
   }
 
@@ -1074,15 +1163,17 @@ export function createSheet(canvas, sentinel, options) {
   // over, and the tiles follow.
   function land() {
     const { a: view, anchor } = zoom;
-    const down = Math.round(zoom.head - cameraOf(view).pan);
+    const down = Math.round(zoom.head - panOf(view));
     endZoom();
     if (view.rows !== rows) {
       for (const [index, el] of Array.from(mounted)) release(index, el);
       dropHeads();
       pending.length = 0;
       rows.length = 0;
-      for (const row of view.rows) rows.push(row);
-      for (const head of view.heads) heads.push(head);
+      for (const row of view.rows) {
+        rows.push(row);
+        for (const head of headings(row, items, width, look)) heads.push(head);
+      }
       packed = view.packed;
       nextTop = view.whole;
       pack(exhausted); // pages that came meanwhile
@@ -1106,8 +1197,7 @@ export function createSheet(canvas, sentinel, options) {
   // At its new size now, for whatever cannot wait.
   function finishZoom() {
     if (!zoom) return;
-    if (zoom.a.size !== tall) zoom.a = zoom.b?.size === tall ? zoom.b : arrange(tall, zoom.anchor);
-    zoom.size = tall;
+    zoom.a = arranged(tall);
     land();
   }
 
@@ -1450,15 +1540,16 @@ export function createSheet(canvas, sentinel, options) {
     },
     /** Draw the stacks another way or not at all, lay the rows out by day or not, and make
      * them another height. The reader stays where they are. */
-    setLook(next, high = tall, sorted = order, aside = beside) {
+    setLook(next, high = asked, sorted = order, aside = beside) {
       const same = next === look && sorted === order && aside === beside;
-      if (same && high === tall) return;
+      if (same && high === asked) return;
       if (same && (zoom || canZoom())) {
         zoomTo(high);
         return;
       }
       look = next;
-      tall = high;
+      asked = high;
+      tall = settled(high);
       order = sorted;
       beside = aside;
       width = canvas.clientWidth;

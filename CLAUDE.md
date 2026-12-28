@@ -22,9 +22,15 @@ read or to write.
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
   `looks` and `details` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
-  It has three rules: `subject`, `row` and `day`. The stacking before them is in `archive/`. The owner's rule: the one
-  on top shows everybody in its stack, nobody is never stacked with somebody, and passers-by do
-  not count. `stack_fixes` holds the owner's corrections, which always win.
+  It has three rules: `subject`, `row` and `day`. The stacking before them is in `archive/`. The
+  owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
+  and passers-by do not count. `edits` finds what was made from another photograph (Lightroom,
+  Snapseed, a white frame, back from Instagram or the web): it always stacks under its original,
+  whatever its date, and is never on top. `stack_fixes` holds the owner's corrections, which always
+  win.
+- `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
+  the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means
+  unknown, never bad.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
@@ -35,8 +41,9 @@ read or to write.
 `labels.sqlite3`, beside the catalog, cannot either. It holds the owner's answers about which
 photographs belong together, which the weights in `stacks.py` were fitted to and nothing reads now,
 and the verdicts on which photograph should be on top and on which are of the same thing, the
-owner's and the agents', which every `photolib.stacks` applies as pairs. Copy a live database with SQLite's backup API or
-`VACUUM INTO`, never `cp`, which misses the WAL.
+owner's and the agents', which every `photolib.stacks` applies as pairs, and what the owner put on
+Instagram with agents' marks. Copy a live database with SQLite's backup API or `VACUUM INTO`, never
+`cp`, which misses the WAL.
 
 ## Commands
 
@@ -61,12 +68,43 @@ commands act on the real vault, so run one only when asked to.
 
 ```bash
 python -m pytest tests/test_group.py -q                  # one file
-powershell -NoProfile -File scripts\run-tests.ps1        # all of it
+powershell -NoProfile -File scripts\run-tests.ps1        # all of it, several files at a time
 ```
 
-The full suite outlasts a tool call's console, which then kills it. The script runs it detached
+- While working: only the test files for what is being changed.
+- Before landing a change to code: all of it, once, after the last edit. If something fails, fix it,
+  rerun the files that failed and those the fix touches, and not the whole suite again.
+- A change to documentation or comments alone: none. To tests alone: the files changed.
+
+Always run the full suite with the script, never as one `python -m pytest tests`, which takes ten
+minutes. It outlasts a tool call's console, which then kills it, so the script runs it detached
 and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Tests use temporary
 databases and synthetic media only, never a path from `config.toml`, and never load a model.
+
+## Sharing the computer
+
+Several sessions work on this computer at once, and a busy CPU is normal. It is a fast desktop:
+do not wait for it to go quiet, or mention it unless it changed a result. Start a script that will
+keep several cores busy with `nice -n 5 python ...` from the Bash tool, which Windows applies as
+below-normal priority to it and its children, so it uses the spare time and slows nobody else. Run
+tests, the website and anything being timed at normal priority. Only one such script at a time per
+session, with at most 6 worker processes.
+
+## The `G:` drive
+
+`G:` and `F:` are a 10 TB USB disk that the owner keeps asleep because it is noisy, so `G:` is often
+missing. That is not a fault, and it is not unplugged. Wake it whenever the work needs it, without
+asking: this is what the owner's own taskbar button runs. From PowerShell:
+
+```powershell
+schtasks.exe /run /tn "\DriveSleep\10TB Wake"
+```
+
+It returns at once. Wait up to a minute for `Test-Path G:\vault`. If you woke it, put it back when
+nothing is using it, with `"\DriveSleep\10TB Sleep"`: first check that no backup, import, rebuild
+or other session is reading `G:`, since that takes the disk offline under them. If it was already
+awake, leave it awake. `C:\ProgramData\DriveSleep\drive-power.log` says what happened. The website,
+the previews and the databases are on `E:` and do not need it; originals and backups do.
 
 ## Judging a change by eye
 

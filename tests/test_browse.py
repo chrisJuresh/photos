@@ -52,11 +52,11 @@ TILES = [
 # exactly like the 23 tiles in the real corpus that no `res` option finds.
 RESOLUTION = {1: "huge", 2: "large", 4: "icon", 5: "medium", 6: "small", 7: "huge", 8: "medium"}
 
-# `photolib.taste`'s scores, in another order than the quality scalar's and as long as the
+# `photolib.best`'s scores, in another order than the quality scalar's and as long as the
 # model's own. The video has none.
-TASTE = {1: -0.16907051205635071, 2: 2.6051607131958008,  # just inside the top tenth
+TASTE = {1: -0.16907051205635071, 2: 1.6441607131958008,  # just inside the top tenth
          4: 0.5, 5: -3.2237024307250977,
-         6: 0.5, 7: 1.25, 8: 4.349644660949707}
+         6: 0.5, 7: 0.9213242530822754, 8: 4.349644660949707}
 
 # How many people each is of. Tile 4 is not looked at yet, 8 is and has not been counted.
 PEOPLE = {1: 0, 2: 1, 5: 2, 6: 3, 7: 5, 8: None}
@@ -108,7 +108,7 @@ def catalog(tmp_path_factory) -> sqlite3.Connection:
                      (photo_id, sha, sort_key))
         conn.execute("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)", (sha, photo_id))
         if photo_id in TASTE:
-            conn.execute("INSERT INTO taste VALUES (?, 1, ?)", (sha, TASTE[photo_id]))
+            conn.execute("INSERT INTO best VALUES (?, 1, ?)", (sha, TASTE[photo_id]))
         if photo_id in PEOPLE:
             conn.execute("INSERT INTO people (sha256, version, found, subjects) VALUES (?, 1, x'', ?)",
                          (sha, PEOPLE[photo_id]))
@@ -203,7 +203,7 @@ def counted(conn, query: browse.Query) -> int:
         ({"size": "20to100mb"}, [2]),
         ({"size": "over100mb"}, [3]),
         ({"taste": "top10"}, [2, 8]),
-        ({"taste": "top25"}, [2, 8]),  # 1.25 is just under it
+        ({"taste": "top25"}, [2, 8]),  # tile 7 is just under it
         ({"taste": "bottom25"}, [5]),
         ({"taste": "top10,bottom25"}, [5, 2, 8]),
         ({"people": "nobody"}, [1]),

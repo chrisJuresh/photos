@@ -23,6 +23,20 @@ export const DECKS = {
   deck: { steps: [5, 4, 3, 2, 1], lean: 0.3 },
 };
 
+const THUMB = 384; // the long side of a thumbnail, in its own px
+const SOFT = 0.9; // drawn at this much of its size, one is already seen to be soft
+
+/** Whether a photograph drawn `w` by `h` css px is too large for its thumbnail. One no larger
+ * than that itself has nothing more to show.
+ * @param {{ w?: number | null, h?: number | null }} item
+ * @param {number} w
+ * @param {number} h
+ * @param {number} dpr */
+export function outgrows(item, w, h, dpr) {
+  if (item.w && item.h && Math.max(item.w, item.h) <= THUMB) return false;
+  return Math.max(w, h) * dpr >= THUMB * SOFT;
+}
+
 // How much higher the furthest card stands when its deck is pointed at, in px. Less than
 // `GAP`, so it never reaches the row above.
 const OPEN = 3;

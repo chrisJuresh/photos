@@ -38,7 +38,8 @@ class Library:
         importer.scan(self.conn, self.config, str(source or self.card), **MODELS)
 
     def add(self) -> dict:
-        return importer.add(self.conn, self.config, taster=lambda: None, reader=reader, **MODELS)
+        return importer.add(
+            self.conn, self.config, taster=lambda: None, seer=lambda: None, reader=reader, **MODELS)
 
     def bring_in(self, source: Path) -> dict:
         self.scan(source)

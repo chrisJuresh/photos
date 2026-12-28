@@ -468,3 +468,30 @@ def test_a_malformed_correction_is_refused_by_name(corrected, payload, field):
     with pytest.raises(stack_fixes.BadFix) as raised:
         fix(**payload)
     assert raised.value.field == field
+
+
+@pytest.mark.parametrize("level", list(stacks.LEVELS))
+def test_an_edit_is_under_its_original_and_never_on_top(level):
+    a, b = scene(1), scene(2)
+    edit = list(photo("edit", 5000, near(b, 0.2), palette=9, who="AB", taste=50.0))
+    edit[1] = "2025-01-01T09:00:00"  # another day, looks like something else, and shows more people
+    photos = [photo("shot", 0, a, taste=-3.0), photo("next", 1, near(a, 0.2), taste=1.0), tuple(edit)]
+    rows = {name: (stack, score) for name, stack, score in
+            stacks.assign(photos, {"shot": [(frozenset({"edit"}), 9.0)]}, made={"edit": "shot"})[level]}
+    assert len({stack for stack, _ in rows.values()}) == 1
+    assert rows["edit"][1] < rows["shot"][1] == -3.0 < rows["next"][1]
+
+
+def test_an_edit_does_not_end_a_row():
+    a = scene(1)
+    photos = [photo("a1", 0, a), photo("edit", 1, scene(2), palette=9), photo("a2", 2, near(a, 0.2))]
+    rows = {name: stack for name, stack, _ in stacks.assign(photos, made={"edit": "a1"})["row"]}
+    assert len(set(rows.values())) == 1
+
+
+def test_an_edit_with_no_original_here_gives_way_to_a_photograph_as_it_was_taken():
+    a = scene(1)
+    photos = [photo("edit", 0, a, taste=9.0), photo("shot", 1, near(a, 0.1), taste=1.0)]
+    rows = stacks.assign(photos, made={"edit": None})["day"]
+    assert len({stack for _, stack, _ in rows}) == 1
+    assert max(rows, key=lambda row: row[2])[0] == "shot"
