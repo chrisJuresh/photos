@@ -52,6 +52,8 @@
     onstackthese = null,
     fixing = false,
     ontriage = () => {},
+    // On the hosted site, which has nothing to add to or to triage.
+    onsignout = null,
   } = $props();
 
   let panel = $state(""); // "" | "sort" | "filters" | "stacks" | "more"
@@ -322,12 +324,18 @@
     {:else if panel === "more"}
       <Popover label="More" {left} {width}>
         <div class="sorts" data-col>
-          <button class="item" data-item onclick={() => location.assign("/add")}>
-            <span class="name">Add photos</span>
-          </button>
-          <button class="item" data-item onclick={() => ontriage()}>
-            <span class="name">Triage</span>
-          </button>
+          {#if onsignout}
+            <button class="item" data-item onclick={() => onsignout()}>
+              <span class="name">Sign out</span>
+            </button>
+          {:else}
+            <button class="item" data-item onclick={() => location.assign("/add")}>
+              <span class="name">Add photos</span>
+            </button>
+            <button class="item" data-item onclick={() => ontriage()}>
+              <span class="name">Triage</span>
+            </button>
+          {/if}
         </div>
       </Popover>
     {/if}

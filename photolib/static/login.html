@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Photos</title>
+<link rel="stylesheet" href="/login.css">
+</head>
+<body>
+<!-- Served by photolib/hosted.py to anybody. It holds nothing about the photographs. -->
+<form method="post" action="/login">
+  <h1>Photos</h1>
+  <input type="text" name="username" value="photos" autocomplete="username" hidden>
+  <label for="password">Password</label>
+  <input type="password" id="password" name="password" autocomplete="current-password" maxlength="1024" required autofocus>
+  <p role="alert"><!-- said --></p>
+  <button type="submit">Open</button>
+</form>
+</body>
+</html>

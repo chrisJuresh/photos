@@ -4,8 +4,9 @@ Both offer the same few operations and the same promises:
 
   * a file appears under its real name only once it is whole;
   * `put` never replaces a file;
-  * nothing is deleted except a superseded `data/catalog-*` snapshot, a by-day
-    name that is still another name of its vault object, and `.incoming`.
+  * nothing is deleted except a superseded `data/catalog-*` snapshot, a picture
+    under `p/`, which `photolib.publish` can make again, a by-day name that is still
+    another name of its vault object, and `.incoming`.
 
 The ssh side runs small fixed `sh` scripts and needs only GNU tools and tar. File
 names travel on stdin or inside the tar, never on a command line. What it makes there is
@@ -35,8 +36,9 @@ ASIDE = ".set-aside"  # damaged files, kept rather than deleted
 BY_DAY = "by-day"
 BY_DAY_LIST = "by-day.tsv"  # the names we made there: "<vault path>\t<by-day path>"
 
-_PRUNABLE = re.compile(r"data/catalog-\d{8}T\d{6}Z\.sqlite3")
-_PUBLISHED = re.compile(r"manifest\.json|RESTORE\.md|manifests/\d{8}T\d{6}Z\.json")
+# Snapshots of a backup, and the pictures `photolib.publish` can make again.
+_PRUNABLE = re.compile(r"data/catalog-\d{8}T\d{6}Z\.sqlite3|p/[0-9a-f]{2}/[0-9a-f]{38}")
+_PUBLISHED = re.compile(r"manifest\.json|RESTORE\.md|key\.json|catalog|manifests/\d{8}T\d{6}Z\.json")
 
 
 class TargetError(RuntimeError):
@@ -279,7 +281,7 @@ def _check_published(rel: str) -> None:
 def _check_prunable(rels: Iterable[str]) -> list[str]:
     rels = list(rels)
     if bad := [rel for rel in rels if not _PRUNABLE.fullmatch(rel)]:
-        raise ValueError(f"not a catalog snapshot, so never deleted: {bad}")
+        raise ValueError(f"not something that is ever deleted: {bad}")
     return rels
 
 
@@ -354,7 +356,7 @@ while IFS= read -r f; do
 done
 """
 
-_PRUNE = 'cd "$1"; while IFS= read -r f; do case $f in data/catalog-*.sqlite3) rm -f -- "$f";; esac; done'
+_PRUNE = 'cd "$1"; while IFS= read -r f; do case $f in data/catalog-*.sqlite3|p/??/*) rm -f -- "$f";; esac; done'
 
 # stdin is the wanted list and then `.end`; without that line it was cut short, and
 # acting on it would remove names that are still wanted.

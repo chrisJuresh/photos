@@ -15,6 +15,7 @@
   import { takenOut } from "./fixes.js";
   import { refract } from "./glass.js";
   import { largeIn, onto, sheetOf } from "./frames.js";
+  import { large as larger, thumb } from "./pictures.js";
 
   let {
     frames = [],
@@ -27,7 +28,7 @@
     caption = async () => null,
     // Go to that day, or null where there is nowhere to go.
     onsameday = null,
-    // The stack's name, or null where photographs are not being stacked.
+    // The stack's name, or null where photographs are not being stacked or cannot be corrected.
     name = null,
     // Corrects the stack: `cover` or `remove` with a frame, or `reset`.
     onfix = () => {},
@@ -37,7 +38,8 @@
     back = false,
     forward = false,
     onstep = () => {},
-    onreveal = () => {},
+    // Shows a frame in its folder, or null where there is no folder to show.
+    onreveal = null,
     onclose = () => {},
   } = $props();
 
@@ -337,11 +339,11 @@
 <!-- The thumbnail first, which the grid has already read, so a frame is a picture from the
      start and not an empty box waiting for the larger one. While one is large the picture
      is decoded before it is shown: otherwise a step blinks. -->
-{#snippet picture(frame)}
-  <img class="thumb" src="/t/{frame.s}.webp" alt="" draggable="false" decoding="sync" fetchpriority="high" />
+{#snippet picture(frame, box)}
+  <img class="thumb" src={thumb(frame.s)} alt="" draggable="false" decoding="sync" fetchpriority="high" />
   <img
     class:loaded={loaded.has(frame.id)}
-    src="/d/{frame.s}.webp"
+    src={larger(frame.s, Math.max(box.w, box.h) * devicePixelRatio)}
     alt=""
     draggable="false"
     decoding={largeAt >= 0 ? "sync" : "async"}
@@ -395,10 +397,10 @@
               : `Enlarge photo ${index + 1} of ${frames.length}${index === coverAt ? ", the cover" : ""}`}
             onclick={(event) => (index === largeAt ? shrink() : enlarge(index, event.detail === 0))}
           >
-            {@render picture(frame)}
+            {@render picture(frame, boxes[index])}
           </button>
         {:else}
-          <div class="picture">{@render picture(frame)}</div>
+          <div class="picture">{@render picture(frame, boxes[index])}</div>
         {/if}
         {#if stacked && name}
           <div class="tools" class:small={boxes[index].w < 264} class:tiny={boxes[index].w < 130}>
@@ -451,7 +453,7 @@
         Same day<span class="n">{taken?.day ? count(taken.count) : ""}</span>
       </button>
     {/if}
-    {#if !(narrow && largeAt >= 0)}
+    {#if onreveal && !(narrow && largeAt >= 0)}
       <button
         type="button"
         title={stacked && largeAt < 0 ? "Show the cover in its folder" : null}

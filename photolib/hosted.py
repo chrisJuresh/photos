@@ -1,0 +1,466 @@
+"""The photographs on the owner's server, for whoever has the password and nobody else.
+
+    python -m photolib.hosted --data DIR --sessions DIR --origin https://gallery.example
+
+    GET  /login               the sign-in page, the only thing anybody else can see
+    POST /login               the password, which is what decrypts the library: `photolib.sealed`
+    POST /logout              end this session and have the browser forget the photographs
+    GET  /                    the same client as `photolib.grid`, told it is `data-hosted`
+    GET  /api/photos, /api/facets, /api/day      as `photolib.grid` answers them
+    GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px
+
+It only reads. Triage, importing, corrections and Explorer are not here, and neither is any
+original: `photolib.publish` sends small pictures and a catalogue without paths or places.
+
+It runs behind a Cloudflare tunnel, which carries it to the internet and is not what guards
+it: whoever is on the server, or in another container, meets this same sign-in.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import ipaddress
+import re
+import sqlite3
+import sys
+import threading
+import time
+import zlib
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from cryptography.exceptions import InvalidTag
+
+from photolib import grid, sealed
+
+EDGES = (160, 384, 768, 1536)
+PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, EDGES)))
+KEY_FILE = "key.json"
+CATALOG_FILE = "catalog"
+
+COOKIE = "__Host-photos"
+MAX_FORM = 8192  # a password of MAX_PASSWORD, percent-encoded, is smaller than this
+TRIES = 8  # wrong passwords from one address
+TRIES_SECONDS = 15 * 60
+MAX_ADDRESSES = 10_000
+SCRYPT_WAIT = 10  # seconds one sign-in waits for another's
+
+IDLE_SECONDS = 15 * 60  # how long the decrypted catalogue outlives the last request
+
+ASSETS = {
+    "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
+    "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
+}
+_ZIPPED = ("text/", "application/json")
+
+HEADERS = (
+    ("Strict-Transport-Security", "max-age=31536000"),
+    ("X-Robots-Tag", "noindex, nofollow, noarchive"),
+    # For Cloudflare: whatever its rules say, nothing here is kept at its edge.
+    ("CDN-Cache-Control", "no-store"),
+    ("Cross-Origin-Resource-Policy", "same-origin"),
+)
+# `same-origin` and not grid's `no-referrer`, under which a browser posts a form with
+# `Origin: null`; and the form is allowed to post.
+LOGIN_HEADERS = (
+    ("Content-Type", "text/html; charset=utf-8"),
+    ("Referrer-Policy", "same-origin"),
+    (
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'self'; img-src data:; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'",
+    ),
+)
+
+
+def _mark(*parts: bytes) -> str:
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(hashlib.sha256(part).digest())
+    return digest.hexdigest()[:20]
+
+
+class Tries:
+    """Wrong passwords, by address."""
+
+    def __init__(self, now=time.monotonic) -> None:
+        self.now = now
+        self._lock = threading.Lock()
+        self._missed: dict[str, list[float]] = {}
+
+    def _recent(self, address: str) -> list[float]:
+        since = self.now() - TRIES_SECONDS
+        return [at for at in self._missed.get(address, []) if at > since]
+
+    def allowed(self, address: str) -> bool:
+        with self._lock:
+            return len(self._recent(address)) < TRIES
+
+    def missed(self, address: str) -> None:
+        with self._lock:
+            recent = [*self._recent(address), self.now()]
+            self._missed.pop(address, None)  # to the end, so the stalest are dropped first
+            self._missed[address] = recent
+            while len(self._missed) > MAX_ADDRESSES:
+                del self._missed[next(iter(self._missed))]
+
+    def forget(self, address: str) -> None:
+        with self._lock:
+            self._missed.pop(address, None)
+
+
+class HostedServer(grid.GridServer):
+    """Grid's queries and memos over a catalogue decrypted into memory."""
+
+    allow_reuse_address = True  # on Linux this only skips TIME_WAIT
+
+    def __init__(self, address, data: Path, sessions: Path, origin: str) -> None:
+        self.data, self.sessions = data, sealed.Sessions(sessions)
+        self.tries = Tries()
+        self.scrypt = threading.Lock()  # 256 MB each, so one at a time
+        # What GridServer's memos live in. Its own __init__ is for a computer with a library on it.
+        self._totals_lock = threading.Lock()
+        self._facets = None
+        self._totals, self._assignments = {}, {}
+        self._loading = threading.Lock()
+        self._conn: sqlite3.Connection | None = None
+        self._stamp: tuple | None = None
+        self.catalog_mark = ""
+        self.used = 0.0
+
+        static = grid.STATIC_DIR
+        page = (static / "index.html").read_bytes()
+        plain = b'<html lang="en">'
+        if page.count(plain) != 1:
+            raise ValueError("index.html has changed; hosted.py marks its <html>")
+        self.assets = {"/": (page.replace(plain, b'<html lang="en" data-hosted>'), "text/html; charset=utf-8")}
+        for route, (name, content_type) in ASSETS.items():
+            self.assets[route] = ((static / name).read_bytes(), content_type)
+        self.login_page = (static / "login.html").read_text("utf-8")
+        self.login_css = (static / "login.css").read_bytes()
+        # A page of photographs is only as good as the client and the code that shaped it.
+        self.build = _mark(
+            *(body for body, _ in self.assets.values()),
+            *(Path(module.__file__).read_bytes() for module in (grid, grid.browse, sys.modules[__name__])),
+        )
+        ThreadingHTTPServer.__init__(self, address, HostedHandler)
+        self.allowed_hosts = frozenset({urlsplit(origin).netloc})
+        self.allowed_origins = frozenset({origin})
+
+    # -- the lock ---------------------------------------------------------
+
+    def lock_document(self) -> bytes | None:
+        try:
+            return (self.data / KEY_FILE).read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def key(self, token: str | None) -> bytes | None:
+        document = self.lock_document()
+        if not token or document is None:
+            return None
+        return self.sessions.key(token, _mark(document))
+
+    def sign_in(self, password: str) -> str:
+        """A new session's token, or WrongPassword."""
+        document = self.lock_document()
+        key = sealed.unlock(document, password)
+        return self.sessions.start(key, _mark(document))
+
+    # -- the catalogue ----------------------------------------------------
+
+    def ready(self, key: bytes) -> None:
+        """Have the current catalogue in memory."""
+        path = self.data / CATALOG_FILE
+        with self._loading:
+            self.used = time.monotonic()
+            found = path.stat()
+            stamp = (found.st_mtime_ns, found.st_size, found.st_ino)
+            if self._conn is not None and stamp == self._stamp:
+                return
+            blob = path.read_bytes()
+            conn = open_catalog(zlib.decompress(sealed.unseal(key, CATALOG_FILE, blob)))
+            self.invalidate()
+            self._conn, self._stamp = conn, stamp
+            self.catalog_mark = _mark(blob, self.build.encode())
+        threading.Thread(target=self._warm, args=(conn,), daemon=True).start()
+
+    def _warm(self, conn) -> None:
+        if self._conn is conn:
+            self.facets()
+            self.warm()
+
+    def connection(self) -> sqlite3.Connection:
+        return self._conn
+
+    def forget(self, idle: float = IDLE_SECONDS) -> None:
+        """Drop the decrypted catalogue if nobody has asked for anything for that long."""
+        with self._loading:
+            if self._conn is not None and time.monotonic() - self.used >= idle:
+                self._conn = self._stamp = None
+                self.invalidate()
+
+    def tend(self) -> None:
+        while True:
+            time.sleep(60)
+            self.forget()
+
+    def picture(self, key: bytes, edge: int, sha: str) -> bytes | None:
+        name = sealed.picture_name(key, sha, edge)
+        try:
+            return sealed.unseal(key, name, (self.data / name).read_bytes())
+        except FileNotFoundError:
+            return None
+
+
+def open_catalog(database: bytes) -> sqlite3.Connection:
+    """The catalogue `publish.catalogue` made, shared by every thread and never written."""
+    if sqlite3.threadsafety != 3:
+        raise RuntimeError("this SQLite cannot share a connection between threads")
+    conn = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+    conn.deserialize(database)
+    # The corrections travel in the same file; `photolib.browse` reads them from `state`.
+    conn.execute("ATTACH ':memory:' AS state")
+    for table in ("stack_fix", "stack_cover"):
+        conn.execute(f"CREATE TABLE state.{table} (sha256 TEXT PRIMARY KEY, stack TEXT) WITHOUT ROWID")
+        conn.execute(f"INSERT INTO state.{table} SELECT sha256, stack FROM main.{table}")
+    conn.execute("PRAGMA query_only = ON")
+    return conn
+
+
+class HostedHandler(grid.GridHandler):
+    # Longer than the 90 s cloudflared keeps an idle connection, so that it closes them and
+    # never sends a request into one that has just gone.
+    timeout = 120
+    server_version = "photos"
+
+    server: HostedServer
+
+    # -- answering --------------------------------------------------------
+
+    def _respond(self, status: int, body: bytes = b"", headers: tuple = ()) -> None:
+        given = {name.lower(): value for name, value in headers}
+        own = [(name, value) for name, value in (*grid.SECURITY_HEADERS, *HEADERS) if name.lower() not in given]
+        if "cache-control" not in given:
+            own.append(("Cache-Control", "private, no-store"))
+        if given.get("content-type", "").startswith(_ZIPPED):
+            own.append(("Vary", "Accept-Encoding"))
+            if len(body) > 1000 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                body = gzip.compress(body, 6, mtime=0)
+                own.append(("Content-Encoding", "gzip"))
+        self.send_response(status)
+        for name, value in (*own, *headers):
+            self.send_header(name, value)
+        if status != 204 and status != 304:
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            self.wfile.write(body)
+
+    def _kept(self, mark: str, content_type: str, body) -> None:
+        """An answer the browser may keep and must ask about. `body` is made only if it has another."""
+        fresh = (("ETag", f'"{mark}"'), ("Cache-Control", "private, no-cache"))
+        # Cloudflare weakens a tag when it compresses what the tag is on.
+        if (self.headers.get("If-None-Match") or "").removeprefix("W/") == f'"{mark}"':
+            self._respond(304, b"", fresh)
+            return
+        self._respond(200, body(), (("Content-Type", content_type), *fresh))
+
+    def log_message(self, format: str, *args) -> None:
+        """Nothing that says who looked at what."""
+
+    # -- who is asking ----------------------------------------------------
+
+    def _token(self) -> str | None:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE:
+                return value
+        return None
+
+    def _address(self) -> str:
+        """Whose wrong passwords these are. An IPv6 household has a /64 to pick from."""
+        given = self.headers.get("CF-Connecting-IP") or self.client_address[0]
+        try:
+            address = ipaddress.ip_address(given.strip())
+        except ValueError:
+            return "unknown"
+        if address.version == 6:
+            return str(ipaddress.ip_network((address, 64), strict=False))
+        return str(address)
+
+    def _own_origin(self) -> bool:
+        return self.headers.get("Origin") in self.server.allowed_origins
+
+    # -- routing ----------------------------------------------------------
+
+    def do_GET(self) -> None:
+        path, _, query = self.path.partition("?")
+        if path == "/healthz":
+            self._respond(204)
+            return
+        if not self._host_ok():
+            self._fail(403, "host")
+            return
+        if path == "/login.css":
+            self._kept(self.server.build, "text/css; charset=utf-8", lambda: self.server.login_css)
+            return
+        key = self.server.key(self._token())
+        if path == "/login":
+            self._go("/") if key else self._login()
+            return
+        # Everything below is for somebody who is signed in.
+        if key is None:
+            self._go("/login") if path == "/" else self._fail(401, "session")
+            return
+        try:
+            self._signed_in(key, path, query)
+        except InvalidTag:
+            self._fail(500, "library")
+
+    do_HEAD = do_GET
+
+    def _signed_in(self, key: bytes, path: str, query: str) -> None:
+        if asked := PICTURE.fullmatch(path):
+            self._picture(key, int(asked[1]), asked[2])
+            return
+        if path in self.server.assets:
+            body, content_type = self.server.assets[path]
+            self._kept(self.server.build, content_type, lambda: body)
+            return
+        if path not in ("/api/photos", "/api/facets", "/api/day"):
+            self._fail(404)
+            return
+        try:
+            self.server.ready(key)
+        except FileNotFoundError:
+            self._fail(503, "library")
+            return
+        # The same catalogue gives the same answer to the same question.
+        mark = f'"{_mark(self.server.catalog_mark.encode(), self.path.encode())}"'
+        if (self.headers.get("If-None-Match") or "").removeprefix("W/") == mark:
+            self._respond(304, b"", (("ETag", mark), ("Cache-Control", "private, no-cache")))
+            return
+        self.mark = mark
+        if path == "/api/photos":
+            self._photos(query)
+        elif path == "/api/day":
+            self._day(query)
+        else:
+            self._json(200, self.server.facets())
+
+    mark = None
+
+    def _json(self, status: int, payload: dict) -> None:
+        body = grid.json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers = [("Content-Type", "application/json")]
+        if status == 200 and self.mark:
+            headers += [("ETag", self.mark), ("Cache-Control", "private, no-cache")]
+        self.mark = None
+        self._respond(status, body, tuple(headers))
+
+    def _picture(self, key: bytes, edge: int, sha: str) -> None:
+        body = self.server.picture(key, edge, sha)
+        if body is None:
+            self._fail(404)
+            return
+        self._respond(200, body, (
+            ("Content-Type", "image/avif"),
+            # `private` is what keeps it out of every cache but the reader's own.
+            ("Cache-Control", "private, max-age=31536000, immutable"),
+        ))
+
+    # -- signing in and out -----------------------------------------------
+
+    def _go(self, where: str, headers: tuple = ()) -> None:
+        self._respond(303, b"", (("Location", where), *headers))
+
+    def _login(self, status: int = 200, said: str = "") -> None:
+        if not said and self.server.lock_document() is None:
+            said = "No password has been set for this site yet."
+        page = self.server.login_page.replace("<!-- said -->", said)
+        self._respond(status, page.encode(), LOGIN_HEADERS)
+
+    def do_POST(self) -> None:
+        if not self._host_ok() or not self._own_origin():
+            self._refuse_body()
+            self._fail(403, "origin")
+            return
+        if self.path == "/login":
+            self._sign_in()
+        elif self.path == "/logout":
+            self._refuse_body()
+            if token := self._token():
+                self.server.sessions.end(token)
+            self._respond(204, b"", (
+                ("Set-Cookie", f"{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"),
+                ("Clear-Site-Data", '"cache", "storage"'),
+            ))
+        else:
+            self._refuse_body()
+            self._fail(404)
+
+    def _sign_in(self) -> None:
+        length = self.headers.get("Content-Length") or ""
+        kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if self.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,6}", length):
+            self._refuse_body()
+            self._fail(411, "body")
+            return
+        if int(length) > MAX_FORM or kind != "application/x-www-form-urlencoded":
+            self._refuse_body()
+            self._fail(413 if int(length) > MAX_FORM else 415, "body")
+            return
+        form = parse_qs(self.rfile.read(int(length)).decode("utf-8", "replace"), max_num_fields=8)
+        password = form.get("password", [""])[0]
+        server, address = self.server, self._address()
+        if server.lock_document() is None or not password:
+            self._login(400, "" if password else "Enter the password.")
+            return
+        if not server.tries.allowed(address):
+            self._login(429, "Too many wrong passwords. Try again in 15 minutes.")
+            return
+        if not server.scrypt.acquire(timeout=SCRYPT_WAIT):
+            self._login(503, "The site is busy. Try again in a moment.")
+            return
+        try:
+            # Again, now that the ones ahead of this one have been counted.
+            if not server.tries.allowed(address):
+                self._login(429, "Too many wrong passwords. Try again in 15 minutes.")
+                return
+            token = server.sign_in(password)
+        except sealed.WrongPassword:
+            server.tries.missed(address)
+            self._login(403, "That is not the password.")
+            return
+        finally:
+            server.scrypt.release()
+        server.tries.forget(address)
+        self._go("/", ((
+            "Set-Cookie",
+            f"{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={sealed.SESSION_SECONDS}",
+        ),))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m photolib.hosted")
+    parser.add_argument("--data", type=Path, required=True, help="what photolib.publish sends")
+    parser.add_argument("--sessions", type=Path, required=True)
+    parser.add_argument("--origin", required=True, help="https://name, as a browser writes it")
+    parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8771)
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r"https://[a-z0-9.-]+", args.origin):
+        parser.error("--origin is https:// and a name")
+    server = HostedServer((args.bind, args.port), args.data, args.sessions, args.origin)
+    threading.Thread(target=server.tend, daemon=True).start()
+    print(f"serving {args.origin} on {args.bind}:{args.port}", flush=True)
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

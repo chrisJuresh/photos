@@ -826,3 +826,25 @@ def test_only_a_real_backup_of_the_photographs_updates_immich(site, tmp_path, mo
     assert updated == []
     assert backup.main(["--only", "photos"]) == 0
     assert updated == [config]
+
+
+def test_a_backup_updates_the_website_once_there_is_one(site, tmp_path, monkeypatch, capsys):
+    from photolib import publish
+
+    config = dataclasses.replace(site.config, backup_target=str(tmp_path / "copy"))
+    monkeypatch.setattr(backup, "load", lambda: config)
+    monkeypatch.setattr(backup.immich, "mirror_library", lambda config: None)
+    updated = []
+
+    def run(config):
+        updated.append(config)
+        raise publish.PublishRefused("no server")
+
+    monkeypatch.setattr(publish, "run", run)
+    assert backup.main(["--init", "--only", "photos"]) == 0
+    assert updated == []
+
+    publish.library_key(backup.hosted_root(config.catalog_db), make=True)
+    assert backup.main(["--only", "photos"]) == 0  # the backup stands
+    assert updated == [config]
+    assert "not brought up to date: no server" in capsys.readouterr().out

@@ -1,0 +1,51 @@
+# https://gallery.chrisj.uk, run from /home/chris/gallery/app on a3server.
+name: gallery
+
+services:
+  gallery:
+    container_name: gallery
+    build: .
+    image: gallery:local
+    command:
+      - --data=/data
+      - --sessions=/sessions
+      - --origin=https://gallery.chrisj.uk
+      - --bind=0.0.0.0
+      - --port=8000
+    # No `ports`: only the tunnel, on this network, reaches it, and nothing on the LAN does.
+    networks: [a3server]
+    user: "1001:1001" # chris, who owns ../data
+    volumes:
+      - type: bind
+        source: ../data
+        target: /data
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../sessions
+        target: /sessions
+        bind: { create_host_path: false }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The same figure twice means no swap, so nothing decrypted is ever written to the disk.
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 4
+    pids_limit: 512
+    ulimits:
+      core: 0 # nor in a crash dump
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      start_interval: 1s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  a3server:
+    external: true
