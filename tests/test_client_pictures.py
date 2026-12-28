@@ -7,10 +7,11 @@ MODULE = "ui/src/lib/pictures.js"
 pytestmark = needs_node
 
 
-def test_at_home_the_addresses_are_the_two_there_have_always_been():
+def test_at_home_a_tile_has_the_thumbnail_the_middle_size_or_the_largest():
     assert call(MODULE, "thumb", "ab", False) == "/t/ab.webp"
     assert call(MODULE, "sliver", "ab", False) == "/t/ab.webp"
-    assert call(MODULE, "large", "ab", 100, False) == "/d/ab.webp"
+    assert call(MODULE, "large", "ab", 853, False) == "/m/ab.webp"
+    assert call(MODULE, "large", "ab", 854, False) == "/d/ab.webp"
 
 
 @pytest.mark.parametrize(

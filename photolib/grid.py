@@ -6,8 +6,10 @@
     GET  /api/photos?before=&before_id=&limit=&<filters>  a keyset page
     GET  /api/facets                                      what can be filtered by
     GET  /t/<sha256>.webp                                 a thumbnail, immutable
+    GET  /m/<sha256>.webp                                 the 768px one, ditto
     GET  /d/<sha256>.webp                                 a 1536px substrate, ditto
     GET  /g?s=<sha256>.<sha256>...                        up to 64 textures, `pack`
+    GET  /g?l=<sha256>.<sha256>...                        up to 16 of the large ones
     POST /api/reveal {"id": N} | {"origin": N}            select its files in Explorer
     GET  /api/triage/*                                    the survey, read-only
     POST /api/triage/*                                    the only writes there are
@@ -77,7 +79,7 @@ from typing import NamedTuple
 from urllib.parse import parse_qs
 
 from photolib import browse, db, import_api, pack, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
-from photolib.config import load, pack_root, substrate_path, thumb_path
+from photolib.config import load, mid_path, pack_root, substrate_path, thumb_path
 from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
 DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review API
@@ -128,9 +130,13 @@ THUMB_ROUTE = re.compile(r"^/t/([0-9a-f]{64})\.webp$")
 # tier and not the other, and a request for the tier that is missing is a 404
 # rather than a fall back to the other one.
 SUBSTRATE_ROUTE = re.compile(r"^/d/([0-9a-f]{64})\.webp$")
+# And the one between, for a tile that is too large for its thumbnail.
+MID_ROUTE = re.compile(r"^/m/([0-9a-f]{64})\.webp$")
 
-# The whole query string of /g: 1 to 64 hashes and nothing else.
-TEXTURES_QUERY = re.compile(r"s=([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,63})")
+# The whole query string of /g: 1 to 64 hashes, or 1 to 16 for the large ones, and nothing else.
+TEXTURES_QUERY = re.compile(
+    r"s=([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,63})|l=([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,15})"
+)
 
 LIMIT_VALUE = re.compile(r"^[0-9]{1,5}$")
 PHOTO_ID = re.compile(r"^[0-9]{1,18}$")
@@ -580,6 +586,7 @@ class GridServer(ThreadingHTTPServer):
             permitted=lambda: serves_config(self.roots), after=self.invalidate
         )
         self.textures = pack.Reader(pack_root(roots.thumb_root))
+        self.large_textures = pack.Reader(pack_root(roots.thumb_root), pack.LARGE)
         self._local = threading.local()
         self._facets: dict | None = None
         self._totals: dict[browse.Query, int] = {}
@@ -809,6 +816,9 @@ class GridHandler(BaseHTTPRequestHandler):
         elif substrate:
             sha256 = substrate.group(1)
             self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256)
+        elif mid := MID_ROUTE.match(path):
+            sha256 = mid.group(1)
+            self._tile(mid_path(self.server.roots.thumb_root, sha256), sha256)
         elif path == "/g":
             self._textures(query)
         elif path == REBUILD_ROUTE:
@@ -957,7 +967,9 @@ class GridHandler(BaseHTTPRequestHandler):
         if asked is None:
             self._fail(400, "s")
             return
-        tiles = self.server.textures.read(asked.group(1).split("."))
+        small, large = asked.groups()
+        reader = self.server.textures if small else self.server.large_textures
+        tiles = reader.read((small or large).split("."))
         flags = bytes(tile is not None for tile in tiles)
         self._respond(
             200,
