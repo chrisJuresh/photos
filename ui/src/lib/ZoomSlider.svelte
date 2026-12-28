@@ -1,15 +1,25 @@
 <script>
   // Fewer photographs and larger, or more and smaller: a line with a bead on it, and a mark
   // at either end that goes a stop that way.
-  import { beyond, placeOf, sizeAt } from "./zoom.js";
+  import { RUNGS, beyond, placeOf, settled, sizeAt } from "./zoom.js";
 
   let { size, onzoom } = $props();
 
   const place = $derived(placeOf(size));
+  const seen = $derived(settled(size)); // what the photographs are at, which a stop goes from
+
+  // A key goes to the next size there is, where the browser's own step would not show.
+  function key(event) {
+    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    const next = beyond(seen, by, RUNGS);
+    if (next !== null) onzoom(next);
+  }
 </script>
 
 {#snippet mark(by, label, title, x, y, width, height, rx)}
-  {@const next = beyond(size, by)}
+  {@const next = beyond(seen, by)}
   <button
     {title}
     aria-label={label}
@@ -32,8 +42,9 @@
       max="100"
       step="any"
       aria-label="Photo size"
-      aria-valuetext="{size} pixels tall"
+      aria-valuetext="{seen} pixels tall"
       value={place}
+      onkeydown={key}
       oninput={(event) => onzoom(sizeAt(event.currentTarget.valueAsNumber))}
     />
   </div>
@@ -81,7 +92,9 @@
     background: color-mix(in srgb, var(--glass-ink) 20%, transparent);
   }
 
-  [aria-disabled="true"] {
+  [aria-disabled="true"],
+  [aria-disabled="true"]:is(:hover, :active) {
+    background: none;
     cursor: default;
   }
 

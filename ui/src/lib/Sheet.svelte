@@ -12,6 +12,7 @@
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
   import { nameOf } from "./select.js";
+  import { settled } from "./zoom.js";
 
   let {
     key = "",
@@ -142,7 +143,8 @@
 
   function takeBearings() {
     if (behind && canvas.clientWidth > 0) {
-      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order, beside, tall);
+      const high = settled(tall); // as the sheet has it
+      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order, beside, high);
       behind = false;
     }
     return bearings;
