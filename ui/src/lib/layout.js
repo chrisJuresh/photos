@@ -8,11 +8,11 @@
 // when one arrives.
 
 export const GAP = 4;
-// The usual height of a row: rows close once they fall to it. The header's zoom gives another,
-// `tall` below, and what a row may be instead follows it.
+// How tall photographs may be. Rows are all as near one height, a little under this, as filling
+// the width allows, so that none looks larger than the next. The header's zoom gives another,
+// `tall` below.
 /** @type {number} */
 export const TARGET_H = 220;
-const MAX = 340 / TARGET_H; // the final row is not stretched past this many of it to fill the width
 
 // How a stack is drawn: its other photographs stand behind the cover like a deck of
 // cards, square on, each showing a strip of itself above the one in front. `steps` is
@@ -57,57 +57,29 @@ export function aspect(item) {
   return Math.min(Math.max(item.w / item.h, 0.2), 5);
 }
 
-// Greedy justified packing, append-only. A row is committed only once it is
-// full — the trailing partial row waits for the next page — so rows[k] never
-// changes after being pushed and nothing already on screen can move. That is
-// the whole of "no layout shift"; there is no measuring step anywhere.
+// ------------------------------------------------------------------ rows
 //
-// `look` is how stacks are drawn. A stack's cover is shorter than its row by its deck's
-// strip and so takes less of the width, which the row equation gives back as height: no
-// photograph is cropped to make room for the cards.
-export function packRows(source, from, avail, atEnd, emit, look, tall = TARGET_H) {
-  let start = from;
-  while (start < source.length) {
-    let end = start;
-    let sum = 0;
-    let spare = 0; // width the strips do not take
-    let height = Infinity;
-    while (end < source.length) {
-      sum += aspect(source[end]);
-      spare += aspect(source[end]) * strip(look, source[end]);
-      end++;
-      height = (avail - GAP * (end - start - 1) + spare) / sum;
-      if (height <= tall) break;
-    }
-    if (height > tall && !atEnd) break; // incomplete: hold it back
-    // Too few left to fill a row: they stand at the usual height and end where they end.
-    emit(start, end, Math.round(height > tall * MAX ? tall : height));
-    start = end;
-  }
-  return start;
-}
-
-// ------------------------------------------------------------------ by day
+// Packing is append-only: a row is committed only once nothing that has yet to arrive could
+// change it, so rows[k] never changes after being pushed and nothing already on screen can
+// move. That is the whole of "no layout shift"; there is no measuring step anywhere.
 //
-// Under a sort by date each day has its date: above it, or beside its first photograph
-// (`packBeside`). Above, a day stands under a heading. Four days in ten hold one
-// photograph, so a day too small to fill a row shares it with its neighbours, each under
-// its own heading. Like `packRows` it is append-only: what depends on pages that have not
-// arrived is held back until they have.
+// Under a sort by date each day has its date: above it, under a heading, or beside its first
+// photograph. A day runs on from one row to the next and the day after it follows on the same
+// row, as sentences do. Were each day to fill rows of its own, their heights would be whatever
+// its number of photographs made them.
 
 export const DAY_GAP = 28; // between two days on one row
 const HEAD = 34; // the line a day's name is on, above its photographs
 const APART = 24; // between a row and the headings of the next
+const BESIDE = 28; // the column a date stands in, before its day's first photograph
+const BESIDE_GAP = 14; // more room between that and the day before, so it reads as its own day's
 
-// Rows that hold several days are as near the usual height as they can be between these many
-// of it.
-const LOW = 160 / TARGET_H;
-const HIGH = 300 / TARGET_H;
-// A phone is narrower than two photographs that tall.
-const lowest = (avail, tall) => Math.min(tall * LOW, avail * 0.3);
-
-const TAIL_ROWS = 4; // the end of a long day is shared out over about this many even rows
-const RUN = 64; // photographs in small days that are arranged together
+const AHEAD = 6; // about how many rows are arranged together
+const HELD = 2; // and how many of those are arranged again with what follows
+const STRETCH = 300 / TARGET_H; // a row that would have to be taller than this many of `tall` is not filled
+const LAST = 1.05; // nor is the last one, past this many of the height the others are near
+const UNDER = 0.375; // half the width of a portrait, for each px of its height
+const SPLIT = 0.001; // what starting a row partway through a day costs: as much as 3% of height
 
 // A stack stands where its first photograph does and is dated by its cover, which can be
 // from the other side of midnight. So a tile's day is what the next few agree the sheet
@@ -125,147 +97,93 @@ export function dayOf(items, at, order) {
   return day || null;
 }
 
-// What `packDays` asks of the photographs over and over, worked out once: their widths and
-// their strips, each added up from `from`, and their days. A drag of the zoom packs the whole
-// sheet between two frames.
+// What `pack` asks of the photographs over and over, worked out once: their widths, their strips
+// and the days that start, each added up from `from`. A drag of the zoom packs the whole sheet
+// between two frames.
 //
-// Widths are kept to a power of two, so that the sums are exact. Two ways to cut a day are
-// often equally good, and whichever page a day came with, the same one has to win.
+// Widths are kept to a power of two, so that the sums are exact. Two ways to cut a run are
+// often equally good, and whichever page a photograph came with, the same one has to win.
+//
+// A stack's cover is shorter than its row by its deck's strip and so takes less of the width,
+// which `fill` gives back as height: no photograph is cropped to make room for the cards.
 const EXACT = 2 ** 20;
-function measure(source, from, avail, look, order) {
+function measure(source, from, avail, look, order, beside) {
   const sums = new Float64Array(source.length - from + 1);
   const spares = new Float64Array(sums.length);
-  const days = [];
+  const starts = new Int32Array(sums.length);
+  let before = order && from > 0 ? dayOf(source, from - 1, order) : undefined;
   for (let i = from; i < source.length; i++) {
     const wide = Math.round(aspect(source[i]) * EXACT) / EXACT;
+    const day = order ? dayOf(source, i, order) : before;
     sums[i - from + 1] = sums[i - from] + wide;
     spares[i - from + 1] = spares[i - from] + wide * strip(look, source[i]);
-    days.push(dayOf(source, i, order));
+    starts[i - from + 1] = starts[i - from] + (day === before ? 0 : 1);
+    before = day;
   }
+  const started = (a, b) => starts[b - from] - starts[a - from];
   return {
-    day: (at) => days[at - from],
     /** How wide `a` up to `b` are, for each px of height. */
     wide: (a, b) => sums[b - from] - sums[a - from],
-    /** `a` up to `b` on one row, `held` days of them: the height that fills it. */
-    fill(a, b, held) {
-      const gaps = GAP * (b - a - 1) + (DAY_GAP - GAP) * (held - 1);
-      return (avail - gaps + spares[b - from] - spares[a - from]) / (sums[b - from] - sums[a - from]);
+    /** Whether a row may start at `at` without cutting a day in two. */
+    whole: (at) => !order || started(at, at + 1) > 0,
+    /** `a` up to `b` on one row: the height that fills it. */
+    fill(a, b) {
+      const inside = started(a + 1, b); // days that start after the row does
+      const dates = beside ? (BESIDE + GAP) * started(a, b) + BESIDE_GAP * inside : (DAY_GAP - GAP) * inside;
+      const width = avail - GAP * (b - a - 1) - dates;
+      return (width + spares[b - from] - spares[a - from]) / (sums[b - from] - sums[a - from]);
     },
   };
 }
 
-// How far a row's height is from the one wanted; past `HIGH` it is not filled, which costs
-// more than any height. Every row costs something, so days share where they can.
-function badness(height, tall) {
-  if (height > tall * HIGH) return 2 + 2 * (1 - tall / height);
-  return 0.1 + 3 * (height / tall - 1) ** 2;
-}
-
-// The cheapest way to cut `count` things into rows. `height(a, b)` is the row holding `a` up
-// to `b`, and rows only get lower as they get longer: none of several is under `low`.
-function cut(count, low, tall, height) {
-  const best = [{ cost: 0, from: 0, height: 0 }];
-  for (let b = 1; b <= count; b++) {
-    best[b] = { cost: Infinity, from: b - 1, height: 0 };
-    for (let a = b - 1; a >= 0; a--) {
-      const h = height(a, b);
-      if (h < low && a < b - 1) break;
-      const cost = best[a].cost + badness(h, tall);
-      if (cost < best[b].cost) best[b] = { cost, from: a, height: h };
+// The way to cut `from` up to `to` into rows that are the most nearly `tall`. The last may be
+// short, there being nothing after it to fill it with.
+function cut(from, to, tall, { fill, whole }) {
+  const costs = new Float64Array(to - from + 1); // of the best way to cut all before each place
+  const begins = new Int32Array(costs.length); // and where the last row of that way starts
+  for (let b = from + 1; b <= to; b++) {
+    let least = Infinity;
+    for (let a = b - 1; a >= from; a--) {
+      const height = fill(a, b);
+      const off = b === to && height > tall ? 0 : Math.log(height / tall) ** 2;
+      if (height < tall && off >= least) break; // rows only get lower as they get longer
+      const cost = costs[a - from] + off + (whole(a) ? 0 : SPLIT);
+      if (cost < least) {
+        least = cost;
+        begins[b - from] = a;
+      }
     }
+    costs[b - from] = least;
   }
   const rows = [];
-  for (let b = count; b > 0; b = best[b].from) rows.unshift({ from: best[b].from, to: b, height: best[b].height });
+  for (let b = to; b > from; b = rows[0].from) {
+    const a = begins[b - from];
+    rows.unshift({ from: a, to: b, height: fill(a, b) });
+  }
   return rows;
 }
 
-/** `packRows` by day. `emit(from, to, height, loose)`: a loose row is not as wide as the
- * sheet, there being too little to fill it. */
-export function packDays(source, from, avail, atEnd, emit, look, order, tall = TARGET_H) {
-  const known = atEnd ? source.length : source.length - STRAY; // how far days are settled
-  const put = (a, b, height) => {
-    const loose = height > tall * HIGH;
-    emit(a, b, Math.round(loose ? tall : height), loose);
-  };
-  const low = lowest(avail, tall);
-  const { day: dayAt, wide, fill } = measure(source, from, avail, look, order);
+// `emit(from, to, height, loose)`: a loose row is not as wide as the sheet, there being too
+// little to fill it.
+function pack(source, from, avail, atEnd, emit, look, order, beside, tall) {
+  const known = atEnd || !order ? source.length : source.length - STRAY; // how far days are settled
+  const sizes = measure(source, from, avail, look, order, beside);
+  // Half a photograph more in a row than would fill it at `tall`. That is next to nothing on a
+  // desktop, and on a phone it is three portraits across and not two.
+  const aim = tall / (1 + (UNDER * tall) / avail);
   let start = from;
+  let end = from;
   while (start < known) {
-    // The small days from here, up to one that fills rows by itself.
-    const run = [];
-    let at = start;
-    let settled = true;
-    while (at < known && at - start < RUN) {
-      const day = dayAt(at);
-      const inside = at > 0 && (at > from ? dayAt(at - 1) : dayOf(source, at - 1, order)) === day;
-      let end = at + 1;
-      while (end < known && dayAt(end) === day) end++;
-      if (inside || fill(at, end, 1) < low) break;
-      if (end === known && !atEnd) {
-        settled = false; // there may be more of it
-        break;
-      }
-      run.push({ from: at, to: end });
-      at = end;
+    while (end < known && sizes.wide(start, end) * aim < avail * AHEAD) end++;
+    const last = sizes.wide(start, end) * aim < avail * AHEAD; // all there is
+    if (last && !atEnd) break;
+    const rows = cut(start, end, aim, sizes);
+    if (!last) rows.length = Math.max(1, rows.length - HELD);
+    for (const row of rows) {
+      const loose = row.height > (last && row.to === end ? aim * LAST : tall * STRETCH);
+      emit(row.from, row.to, Math.round(loose ? aim : row.height), loose);
+      start = row.to;
     }
-    if (run.length) {
-      if (!settled || (at === known && !atEnd)) return start;
-      const rows = cut(run.length, low, tall, (a, b) => fill(run[a].from, run[b - 1].to, b - a));
-      // Cut off by its length, its last rows are arranged again with what follows.
-      if (at - start >= RUN && at < known && rows.length > 2) rows.length -= 2;
-      for (const row of rows) put(run[row.from].from, run[row.to - 1].to, row.height);
-      start = run[rows[rows.length - 1].to - 1].to;
-      continue;
-    }
-    if (!settled) return start;
-
-    // One day over several rows: full ones, then the last few evened out.
-    const day = dayAt(start);
-    let end = start + 1;
-    while (end < known && dayAt(end) === day) end++;
-    while (wide(start, end) * tall > avail * TAIL_ROWS) {
-      let stop = start + 1;
-      while (stop < end && fill(start, stop, 1) > tall) stop++;
-      put(start, stop, fill(start, stop, 1));
-      start = stop;
-    }
-    if (end === known && !atEnd) return start;
-    const base = start;
-    for (const row of cut(end - base, low, tall, (a, b) => fill(base + a, base + b, 1))) {
-      put(base + row.from, base + row.to, row.height);
-    }
-    start = end;
-  }
-  return start;
-}
-
-const BESIDE = 28; // the column a date stands in, before its day's first photograph
-const BESIDE_GAP = 14; // more room between that and the day before, so it reads as its own day's
-
-/** `packRows` with a date beside each day's first photograph, on the same row as it. */
-function packBeside(source, from, avail, atEnd, emit, look, order, tall) {
-  const known = atEnd ? source.length : source.length - STRAY;
-  let start = from;
-  while (start < known) {
-    let end = start;
-    let sum = 0;
-    let spare = avail + GAP; // width the photographs may have
-    let height = Infinity;
-    while (end < known) {
-      const wide = aspect(source[end]);
-      sum += wide;
-      spare += wide * strip(look, source[end]) - GAP;
-      if (end === 0 || dayOf(source, end, order) !== dayOf(source, end - 1, order)) {
-        spare -= BESIDE + GAP + (end > start ? BESIDE_GAP : 0);
-      }
-      end++;
-      height = spare / sum;
-      if (height <= tall) break;
-    }
-    if (height > tall && !atEnd) break;
-    const loose = height > tall * MAX;
-    emit(start, end, Math.round(loose ? tall : height), loose);
-    start = end;
   }
   return start;
 }
@@ -273,7 +191,7 @@ function packBeside(source, from, avail, atEnd, emit, look, order, tall) {
 /**
  * Pack onto the end of `rows` whatever of `items` is ready, by day if there is an `order`,
  * and return how many items are in rows now. `beside` puts the dates there and not above, and
- * `tall` is the usual height of a row.
+ * `tall` is how tall photographs may be.
  *
  * A row is `{top, height, from, to, lead, loose, days, beside}`. `top` is its photographs',
  * and `lead` the room above that for the headings of `days`: `{at, day, month}`, `at` being
@@ -296,11 +214,10 @@ export function stackRows(
     rows.push({ top: end + lead, height, from, to, lead, loose, days, beside });
     end += lead + height + GAP;
   };
-  if (!order) return packRows(items, packed, avail, atEnd, push, look, tall);
-  return (beside ? packBeside : packDays)(items, packed, avail, atEnd, push, look, order, tall);
+  return pack(items, packed, avail, atEnd, push, look, order, beside, tall);
 }
 
-// The other half of `packRows`. That one solves the row equation for the height
+// The other half of `pack`. That one solves the row equation for the height
 // every tile shares; this one solves it for each tile's width and walks the row
 // left to right accumulating the gaps. Together they are one equation, and it
 // lives here rather than in the renderer so that anything needing to know where
@@ -308,7 +225,7 @@ export function stackRows(
 // the same answer the renderer got, by construction rather than by agreement.
 //
 // Plain data in, plain data out: `row` is one of the {top, height, from, to}
-// records `packRows` emitted, `items` the array it packed, `avail` the canvas
+// records `stackRows` pushed, `items` the array it packed, `avail` the canvas
 // width it was packed against. Returns one {index, x, w, dy} per tile in the row, `dy`
 // being how far below the row's top its cover starts.
 //
