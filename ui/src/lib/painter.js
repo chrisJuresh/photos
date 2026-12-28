@@ -35,7 +35,10 @@ const IN_FLIGHT = 4;
 const TALL = 5;
 const BEHIND = 1;
 
-const FLOATS = 13; // x y w h, u v scale, layer, radius, r g b, deep, shown
+// x y w h, the same in the arrangement it is going to, u v scale in each, layer, radius, deep,
+// fade, r g b, how much is drawn in each
+const ATTRIBUTES = [4, 4, 4, 4, 3, 2];
+const FLOATS = 21;
 
 // How a stack's cards are told apart. These are app.css's `--print-*` over again, and have
 // to agree with them, or a deck changes when its tile takes over from the painter. `drops` is
@@ -51,12 +54,18 @@ const FRAME = 3; // the "framed" look's white border
 const SPREAD = 12; // how far round a card its shadow is drawn
 
 const VERTEX = `#version 300 es
-layout(location=0) in vec4 box;
-layout(location=1) in vec4 look; // u scale, v scale, layer, radius
-layout(location=2) in vec3 flat_;
-layout(location=3) in vec2 card; // how deep in its stack, -1 if in none; how much is drawn
+layout(location=0) in vec4 here; // x y w h
+layout(location=1) in vec4 there;
+layout(location=2) in vec4 crops; // u and v scale, here and there
+layout(location=3) in vec4 look; // layer, radius, how deep in its stack or -1, fade
+layout(location=4) in vec3 flat_;
+layout(location=5) in vec2 parts; // how much of its height is drawn, here and there
 uniform vec2 size;
+uniform vec3 from; // how much larger than packed, and how far across and down
+uniform vec3 to;
+uniform float turn; // how far on the way there, 0 to 1
 uniform float spread; // above 0, shadows are being drawn and not photographs
+flat out float seen;
 out vec3 at;
 out vec2 spot;
 flat out vec2 extent;
@@ -65,21 +74,28 @@ flat out vec3 colour;
 flat out float deep;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  vec4 box = mix(
+    vec4(here.xy * from.x + from.yz, here.zw * from.x),
+    vec4(there.xy * to.x + to.yz, there.zw * to.x), turn);
+  float drawn = mix(parts.x * from.x, parts.y * to.x, turn);
+  float layer = look.x;
   // A shadow is only seen on the cards above, so the foot of the box casts none.
-  float tall = spread > 0.0 ? min(card.y, look.w * 2.0) : card.y;
+  float tall = spread > 0.0 ? min(drawn, look.y * 2.0) : drawn;
   vec2 p = mix(box.xy - spread, box.xy + vec2(box.z, tall) + spread, corner);
   vec2 clip = p / size;
   gl_Position = vec4(clip.x * 2.0 - 1.0, 1.0 - clip.y * 2.0, 0.0, 1.0);
-  if (spread > 0.0 && card.x < 0.0) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+  if (spread > 0.0 && look.z < 0.0) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
   spot = p - box.xy - box.zw * 0.5;
-  at = vec3(spot / box.zw * look.xy + 0.5, look.z);
-  deep = card.x;
+  at = vec3(spot / box.zw * mix(crops.xy, crops.zw, turn) + 0.5, layer);
+  deep = look.z;
+  seen = look.w < 0.0 ? 1.0 - turn : look.w > 0.0 ? turn : 1.0;
   extent = box.zw * 0.5;
-  radius = look.w;
+  radius = look.y;
   colour = flat_;
 }`;
 
 const FRAGMENT = `#version 300 es
+#define SIDE ${SIDE}.0
 precision mediump float;
 precision mediump sampler2DArray;
 uniform sampler2DArray sheet;
@@ -89,6 +105,7 @@ flat in highp vec2 extent;
 flat in float radius;
 flat in vec3 colour;
 flat in float deep;
+flat in float seen;
 uniform highp float spread;
 uniform highp float px; // a CSS pixel
 uniform highp vec3 drops[2];
@@ -98,6 +115,20 @@ uniform float shine;
 uniform float dim;
 uniform float frame;
 out vec4 ink;
+// The pictures have no smaller copies of themselves, so where one is drawn well under its own
+// size a pixel is the mean of four looks at it. One look would leave gaps, and they shimmer
+// as the picture shrinks.
+vec3 picture() {
+  highp vec2 across = dFdx(at.xy);
+  highp vec2 down = dFdy(at.xy);
+  highp float most = max(length(across), length(down)) * SIDE;
+  highp float reach = clamp(most - 1.0, 0.0, 1.0);
+  if (reach == 0.0) return texture(sheet, at).rgb;
+  highp vec2 a = (across * 0.375 + down * 0.125) * reach;
+  highp vec2 b = (down * 0.375 - across * 0.125) * reach;
+  return 0.25 * (texture(sheet, vec3(at.xy + a, at.z)).rgb + texture(sheet, vec3(at.xy - a, at.z)).rgb
+    + texture(sheet, vec3(at.xy + b, at.z)).rgb + texture(sheet, vec3(at.xy - b, at.z)).rgb);
+}
 highp float outside(highp vec2 p) {
   highp vec2 q = abs(p) - extent + radius;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
@@ -112,16 +143,17 @@ void main() {
     }
     float line = rim.a * clamp(0.5 - edge + px, 0.0, 1.0);
     ink = vec4(rim.rgb * line, line) + vec4(shadow, 1.0) * (1.0 - clear) * (1.0 - line);
+    ink *= seen;
     return;
   }
   float cover = clamp(0.5 - edge, 0.0, 1.0);
-  vec3 c = at.z < 0.0 ? colour : texture(sheet, at).rgb;
+  vec3 c = at.z < 0.0 ? colour : picture();
   if (deep >= 0.0) {
     if (frame > 0.0) c = mix(c, vec3(0.965, 0.957, 0.937), clamp(0.5 + edge + frame, 0.0, 1.0));
     c = mix(c, vec3(1.0), shine * clamp(0.5 + outside(spot - vec2(0.0, px)), 0.0, 1.0));
     c *= 1.0 - dim * deep;
   }
-  ink = vec4(c * cover, cover);
+  ink = vec4(c * cover, cover) * seen;
 }`;
 
 /** How much of a photograph shows in a `w` by `h` box that it fills and is cropped to, as
@@ -134,6 +166,17 @@ export function crop(item, w, h) {
   const own = item.w / item.h;
   const box = w / h;
   return box > own ? [1, own / box] : [box / own, 1];
+}
+
+// Where `count` cards stand behind a cover's box, nearest first. Of a card, only what stands
+// above the cover and shows past its round corners is drawn: `shown`.
+function deck(look, count, { x, y, w, h }) {
+  return cards(look, count, w, h).map(({ rest }) => {
+    const above = -rest.y - (h * (1 - rest.s)) / 2;
+    return {
+      x: x + (w * (1 - rest.s)) / 2, y: y - above, w: w * rest.s, h: h * rest.s, shown: above + 6,
+    };
+  });
 }
 
 /** Where a canvas `tall` high goes for a window at `top`: most of it ahead of the reader,
@@ -194,9 +237,14 @@ export function createPainter(host, options) {
   gl.useProgram(shader);
   const uniform = (name) => gl.getUniformLocation(shader, name);
   const sizeAt = uniform("size");
+  const fromAt = uniform("from");
+  const toAt = uniform("to");
+  const turnAt = uniform("turn");
   const spreadAt = uniform("spread");
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  for (const at of [0, 1, 2, 3]) {
+  gl.uniform3f(fromAt, 1, 0, 0);
+  const standing = gl.createBuffer(); // what `paint` last drew
+  gl.bindBuffer(gl.ARRAY_BUFFER, standing);
+  for (const at of ATTRIBUTES.keys()) {
     gl.enableVertexAttribArray(at);
     gl.vertexAttribDivisor(at, 1);
   }
@@ -348,6 +396,21 @@ export function createPainter(host, options) {
     return true;
   }
 
+  // Make the canvas this size, if it is not.
+  function fit(width, height, dpr) {
+    if (height === tall && width === wide && dpr === sharp) return;
+    tall = height;
+    wide = width;
+    sharp = dpr;
+    surface.width = Math.round(width * dpr);
+    surface.height = Math.round(height * dpr);
+    surface.style.width = width + "px";
+    surface.style.height = height + "px";
+    gl.viewport(0, 0, surface.width, surface.height);
+    gl.uniform2f(sizeAt, surface.width, surface.height);
+    stale = true;
+  }
+
   /**
    * Have the canvas under the window, redrawing it only if it has to move or has changed.
    * `rows` are already packed and `from`..`to` finds the ones crossing a span.
@@ -361,37 +424,48 @@ export function createPainter(host, options) {
     const height = Math.min(vh * TALL, Math.ceil(whole), Math.floor(LIMIT / dpr));
     surface.hidden = height <= 0;
     if (surface.hidden) return;
-    if (height !== tall || width !== wide || dpr !== sharp) {
-      tall = height;
-      wide = width;
-      sharp = dpr;
-      surface.width = Math.round(width * dpr);
-      surface.height = Math.round(height * dpr);
-      surface.style.width = width + "px";
-      surface.style.height = height + "px";
-      gl.viewport(0, 0, surface.width, surface.height);
-      gl.uniform2f(sizeAt, surface.width, surface.height);
-      stale = true;
-    }
+    fit(width, height, dpr);
     if (light(look)) stale = true;
     const spot = berth(top, vh, tall, whole, upward);
     // Two windows left ahead, or next to nothing behind.
-    const near =
+    const close =
       (top - at < vh * (upward ? 2 : 0.25) && at > 0) ||
       (at + tall - top - vh < vh * (upward ? 0.25 : 2) && at + tall < whole);
-    if (!stale && (!near || spot === at)) return;
+    if (!stale && (!close || spot === at)) return;
     stale = false;
     at = spot;
     surface.style.transform = "translateY(" + at + "px)";
 
-    // By how deep in a stack each lies, because the nearer is drawn over the further, and
-    // in those by texture, because a draw reads from one.
-    const depths = [];
-    let count = 0;
     missing.clear();
     wanted = false;
+    const near = [];
+    const span = between(at, at + tall);
+    for (let r = span ? span[0] : 0; span && r <= span[1]; r++) {
+      const { top, height } = rows[r];
+      for (const { index, x, w, dy } of rowBoxes(rows[r], items, width, look)) {
+        const box = { x, y: top + dy, w, h: height - dy };
+        near.push({ index, a: box, b: box, fade: 0 });
+      }
+    }
+    const set = gather(near, items, look, at, at);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindBuffer(gl.ARRAY_BUFFER, standing);
+    gl.bufferData(gl.ARRAY_BUFFER, set.data, gl.STREAM_DRAW);
+    lay(set);
+  }
+
+  // Photographs and their cards as `lay` wants them: `data` for the buffer, and what is in it,
+  // `passes`. `near` is as `glide.js`'s `join` has it, and the boxes count down from `downA`
+  // and `downB`.
+  function gather(near, items, look, downA, downB) {
+    const dpr = sharp;
+    // By how deep in a stack each lies, because the nearer is drawn over the further, and
+    // in those by texture, because a draw reads from one. Those that are not staying are
+    // all under those that are.
+    const depths = [[], []];
+    let count = 0;
     // `stand` is drawn for a photograph whose own picture has not come.
-    const put = (item, stand, tint, x, y, w, h, shown, deep) => {
+    const put = (item, stand, tint, a, b, deep, fade) => {
       let slot = slots.get(item.s);
       if (slot === undefined) {
         missing.add(item.s);
@@ -399,70 +473,71 @@ export function createPainter(host, options) {
         item = stand;
       }
       const texture = slot === undefined ? 0 : Math.floor(slot / LAYERS);
-      const [u, v] = crop(item, w, h);
-      const groups = (depths[Math.max(0, deep)] ??= new Map());
+      const [ua, va] = crop(item, a.w, a.h);
+      const [ub, vb] = a === b ? [ua, va] : crop(item, b.w, b.h);
+      const groups = (depths[fade ? 0 : 1][Math.max(0, deep)] ??= new Map());
       let group = groups.get(texture);
       if (!group) groups.set(texture, (group = []));
       group.push(
-        x * dpr, (y - at) * dpr, w * dpr, h * dpr,
-        u, v, slot === undefined ? -1 : slot % LAYERS, (deep < 0 ? 3 : 5) * dpr,
-        tint[0], tint[1], tint[2], deep, Math.min(shown, h) * dpr,
+        a.x * dpr, (a.y - downA) * dpr, a.w * dpr, a.h * dpr,
+        b.x * dpr, (b.y - downB) * dpr, b.w * dpr, b.h * dpr,
+        ua, va, ub, vb,
+        slot === undefined ? -1 : slot % LAYERS, (deep < 0 ? 3 : 5) * dpr, deep, fade,
+        tint[0], tint[1], tint[2],
+        Math.min(a.shown ?? a.h, a.h) * dpr, Math.min(b.shown ?? b.h, b.h) * dpr,
       );
       count++;
     };
-    const span = between(at, at + tall);
-    for (let r = span ? span[0] : 0; span && r <= span[1]; r++) {
-      const row = rows[r];
-      for (const box of rowBoxes(row, items, width, look)) {
-        const item = items[box.index];
-        const h = row.height - box.dy;
-        const y = row.top + box.dy;
-        const tint = slots.has(item.s) ? [0, 0, 0] : options.colour(item);
-        if (!tint) {
-          missing.add(item.s);
-          continue;
-        }
-        const frames = behind(look, item);
-        put(item, item, tint, box.x, y, box.w, h, h, frames.length ? 0 : -1);
-        if (!frames.length) continue;
-        cards(look, frames.length, box.w, h).forEach(({ rest }, i) => {
-          const inset = (box.w * (1 - rest.s)) / 2;
-          const above = -rest.y - (h * (1 - rest.s)) / 2;
-          // Of a card, only what stands above the cover and shows past its round corners.
-          put(frames[i], item, tint, box.x + inset, y - above, box.w * rest.s, h * rest.s, above + 6, i + 1);
-        });
+    for (const { index, a, b, fade } of near) {
+      const item = items[index];
+      const tint = slots.has(item.s) ? [0, 0, 0] : options.colour(item);
+      if (!tint) {
+        missing.add(item.s);
+        continue;
       }
+      const frames = behind(look, item);
+      put(item, item, tint, a, b, frames.length ? 0 : -1, fade);
+      if (!frames.length) continue;
+      const inA = deck(look, frames.length, a);
+      const inB = a === b ? inA : deck(look, frames.length, b);
+      frames.forEach((frame, i) => put(frame, item, tint, inA[i], inB[i], i + 1, fade));
     }
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    if (!count) return;
+    for (const own of depths) own.reverse(); // the furthest cards first, the covers last
     const data = new Float32Array(count * FLOATS);
     let offset = 0;
-    depths.reverse(); // the furthest cards first, the covers last
-    for (const groups of depths) {
+    for (const groups of depths.flat()) {
       for (const group of groups?.values() ?? []) {
         data.set(group, offset);
         offset += group.length;
       }
     }
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+    const passes = depths.map((own) =>
+      own.filter(Boolean).map((groups) =>
+        [...groups].map(([texture, group]) => ({ texture, floats: group.length })),
+      ),
+    );
+    return { data, passes };
+  }
+
+  // Draw what `gather` found, from the buffer that is bound.
+  function lay({ passes }) {
     let start = 0;
-    for (const groups of depths) {
-      if (!groups) continue;
-      if (depths.length > 1) {
-        // Only on what is drawn already. The tiles cast their own on the page round them, and
-        // both would show.
-        gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        gl.uniform1f(spreadAt, SPREAD * dpr);
-        let floats = 0;
-        for (const group of groups.values()) floats += group.length;
-        draw(start, floats);
-      }
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniform1f(spreadAt, 0);
-      for (const [texture, group] of groups) {
-        gl.bindTexture(TARGET, textures[texture] ?? null);
-        draw(start, group.length);
-        start += group.length;
+    for (const own of passes) {
+      for (const pass of own) {
+        if (own.length > 1) {
+          // Only on what is drawn already. The tiles cast their own on the page round them, and
+          // both would show.
+          gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.uniform1f(spreadAt, SPREAD * sharp);
+          draw(start, pass.reduce((sum, { floats }) => sum + floats, 0));
+        }
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.uniform1f(spreadAt, 0);
+        for (const { texture, floats } of pass) {
+          gl.bindTexture(TARGET, textures[texture] ?? null);
+          draw(start, floats);
+          start += floats;
+        }
       }
     }
   }
@@ -470,11 +545,67 @@ export function createPainter(host, options) {
   // The boxes in this many floats of the buffer.
   function draw(start, floats) {
     let from = start * 4;
-    [4, 4, 3, 2].forEach((size, at) => {
+    ATTRIBUTES.forEach((size, at) => {
       gl.vertexAttribPointer(at, size, gl.FLOAT, false, FLOATS * 4, from);
       from += size * 4;
     });
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, floats / FLOATS);
+  }
+
+  // --------------------------------------------------- between two sizes
+
+  const moving = gl.createBuffer();
+  let flow = null; // {near, set}: what is in it
+
+  /**
+   * The window alone, `top` down the sheet, while the grid goes from one size to another.
+   * `near` is every photograph near it with its box in two arrangements, as `join` makes it,
+   * counted down from `down` in each. Each arrangement is enlarged by its `scale` and has that
+   * place `pan` below the top of the window and `across` from the side of the sheet, and the
+   * picture is `turn` of the way from the first to the second. `rest` when it is over.
+   *
+   * @param {{near: any[], items: any[], look: string, down: number[]}} sheet
+   * @param {{scale: number, across: number, pan: number}[]} cameras
+   * @param {number} turn
+   * @param {{width: number, top: number, vh: number}} view
+   */
+  function glide(sheet, cameras, turn, { width, top, vh }) {
+    if (dead) return;
+    const dpr = window.devicePixelRatio || 1;
+    surface.hidden = false;
+    // As tall as it is already, though only a window of it is drawn: making a canvas another
+    // size takes several frames.
+    fit(width, Math.max(tall, vh), dpr);
+    if (top < at || top + vh > at + tall) {
+      at = top < at ? top : top + vh - tall; // never past the window's foot at the page's end
+      surface.style.transform = "translateY(" + at + "px)";
+    }
+    light(sheet.look);
+    stale = true; // `paint` has all of it to draw again
+    gl.bindBuffer(gl.ARRAY_BUFFER, moving);
+    if (flow?.near !== sheet.near || wanted) {
+      missing.clear();
+      wanted = false;
+      flow = { near: sheet.near, set: gather(sheet.near, sheet.items, sheet.look, ...sheet.down) };
+      gl.bufferData(gl.ARRAY_BUFFER, flow.set.data, gl.STATIC_DRAW);
+    }
+    [fromAt, toAt].forEach((camera, i) => {
+      const { scale, across, pan } = cameras[i];
+      gl.uniform3f(camera, scale, across * dpr, (pan + top - at) * dpr);
+    });
+    gl.uniform1f(turnAt, turn);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, Math.floor((at + tall - top - vh) * dpr), surface.width, Math.ceil(vh * dpr) + 1);
+    lay(flow.set);
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
+  function rest() {
+    flow = null;
+    gl.uniform3f(fromAt, 1, 0, 0);
+    gl.uniform1f(turnAt, 0);
+    stale = true;
   }
 
   function stop() {
@@ -496,6 +627,9 @@ export function createPainter(host, options) {
 
   return {
     paint,
+    glide,
+    /** The sheet is at its new size: `paint` draws it from here on. */
+    rest,
     /** Whether a photograph's picture is here to draw. */
     has: (hash) => slots.has(hash),
     /** Whether it has been fetched, is on its way, or is not to be had. */

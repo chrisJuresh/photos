@@ -39,6 +39,7 @@ import {
   tilesIn,
   visibleRows,
 } from "./layout.js";
+import { due, follow, join, jumps, pan, turned } from "./glide.js";
 import { createPainter } from "./painter.js";
 
 // How much laid-out runway to keep ahead of the reader before asking for another
@@ -107,6 +108,12 @@ const PACE_MS = 40;
 
 const FLASH_MS = 2200;
 
+// The zoom has been let go, or is being held still, once it asks for nothing new for this long.
+const STILL_MS = 120;
+// The tiles come back after this long: placing them is work, and a hand that only paused
+// would see it as a catch in the next movement.
+const REST_MS = 450;
+
 // A tile's inner elements, by the tile element that owns them.
 const parts = new WeakMap();
 
@@ -174,7 +181,8 @@ export function createSheet(canvas, sentinel, options) {
     // is what delivers one.
     if (width <= 0) return;
     const had = rows.length;
-    packed = stackRows(rows, items, packed, width, atEnd, look, order, beside, tall);
+    const high = zoom ? zoom.began : tall; // the rows are the old size's until a zoom is over
+    packed = stackRows(rows, items, packed, width, atEnd, look, order, beside, high);
     if (rows.length > had) {
       const last = rows[rows.length - 1];
       nextTop = last.top + last.height + GAP;
@@ -484,13 +492,17 @@ export function createSheet(canvas, sentinel, options) {
       const head = heads[index];
       const el = nameless.pop() ?? options.makeHead();
       el.dataset.head = String(index);
-      el.style.width = head.w + "px";
-      el.style.height = head.height + "px";
-      el.style.transform = "translate(" + head.x + "px," + head.top + "px)";
-      options.fillHead(el, head, dayItems(head.at));
+      setHead(el, head);
       canvas.appendChild(el);
       named.set(index, el);
     }
+  }
+
+  function setHead(el, head) {
+    el.style.width = head.w + "px";
+    el.style.height = head.height + "px";
+    el.style.transform = "translate(" + head.x + "px," + head.top + "px)";
+    options.fillHead(el, head, dayItems(head.at));
   }
 
   function dropHeads() {
@@ -579,7 +591,7 @@ export function createSheet(canvas, sentinel, options) {
   // The window is measured once, before any tile moves. Asking for `scrollY` or
   // `offsetTop` after that makes the browser lay the page out again on the spot.
   function render(whole = false) {
-    if (!active) return;
+    if (!active || zoom) return;
     const vh = window.innerHeight;
     const y = window.scrollY;
     const top = y - canvas.offsetTop;
@@ -799,6 +811,8 @@ export function createSheet(canvas, sentinel, options) {
   // scrolled since: zooming out for a look and back in ends where it began.
   let held = null; // {anchor, y}
   function repack(relist) {
+    endZoom();
+    poised = null;
     const span = visibleRows(rows, origin(), origin() + window.innerHeight);
     const seen = [];
     if (span) {
@@ -835,6 +849,248 @@ export function createSheet(canvas, sentinel, options) {
     render(true);
     options.laid?.();
     if (needsMore()) loadNext();
+  }
+
+  // ------------------------------------------------------------- zooming
+
+  // Going from one size to another: `glide.js` says how, and the painter alone draws it, each
+  // frame, while the tiles are hidden. The rows here are still the old size's until it is over.
+  //
+  // `a` is the arrangement being drawn and `b` the one it is turning into, since `set`, if it
+  // is: each what `stackRows` makes of the sheet at one size. `next` is one being made ready,
+  // a part of it a frame, because all of it at once takes longer than a frame lasts.
+  //
+  // Nothing here may ask the page where anything is once a heading has moved: the browser
+  // would lay all of it out again to answer. So `head`, the room above the sheet, is kept.
+  let zoom = null;
+  let poised = null; // {anchor, y}: as `held`, for the next zoom
+
+  const canZoom = () => active && painter !== null && painted(origin(), window.innerHeight);
+
+  function arrange(size, anchor, ready = null) {
+    const view = ready ?? { rows: [], packed: 0 };
+    if (!ready) view.packed = stackRows(view.rows, items, 0, width, exhausted, look, order, beside, size);
+    const last = view.rows[view.rows.length - 1];
+    view.heads ??= view.rows.flatMap((row) => headings(row, items, width, look));
+    const row = view.rows.find((one) => one.to > anchor.at) ?? last;
+    // At the sides if the photograph held is, or one alone on its row would leave the window.
+    const held = rowBoxes(row, items, width, look).find((box) => box.index === Math.max(0, anchor.at));
+    return Object.assign(view, {
+      size, items, width, look,
+      centre: !held || held.w >= width ? width / 2 : (width * held.x) / (width - held.w),
+      middle: anchor.at < 0 ? 0 : row.top + row.height / 2,
+      whole: last.top + last.height + GAP,
+    });
+  }
+
+  // The photograph nearest the middle of the window keeps its height there, or at the top of
+  // the page the top does. The same one again if the reader has not scrolled since the last
+  // zoom, so that out for a look and back in ends where it began.
+  function takeAnchor() {
+    const y = window.scrollY;
+    if (!zoom && poised?.y === y) return poised.anchor;
+    if (y <= 0) return { at: -1, y: canvas.offsetTop };
+    const middle = (canvas.offsetTop + window.innerHeight) / 2;
+    const [r] = visibleRows(rows, origin() + middle, origin() + middle);
+    const off = (box) => Math.abs(box.x + box.w / 2 - width / 2);
+    const { index } = rowBoxes(rows[r], items, width, look).reduce((a, b) => (off(b) < off(a) ? b : a));
+    return { at: index, y: rows[r].top + rows[r].height / 2 - origin() };
+  }
+
+  function zoomTo(size) {
+    const now = performance.now();
+    if (!zoom) {
+      const anchor = takeAnchor();
+      const head = canvas.offsetTop;
+      zoom = {
+        a: arrange(tall, anchor, { rows, heads, packed }), b: null, next: null, set: 0, near: null,
+        began: tall, anchor, size: tall, speed: 0, y: window.scrollY, since: 0, jumped: false, then: now, head,
+        foot: document.documentElement.scrollHeight - head - canvas.offsetHeight,
+        signs: [], frame: requestAnimationFrame(glide),
+      };
+      clearTimeout(settling);
+      clearTimeout(peekTimer);
+      cancelAnimationFrame(filling);
+    }
+    // Pressed or typed is one far target after a rest; a drag is a run of near ones.
+    zoom.jumped = now - zoom.since > STILL_MS && jumps(tall, size);
+    zoom.since = now;
+    tall = size;
+  }
+
+  // Where an arrangement is now: its top, below the window's.
+  function cameraOf(view) {
+    const scale = zoom.size / view.size;
+    return {
+      scale,
+      across: view.centre * (1 - scale),
+      pan: pan({
+        middle: view.middle, y: zoom.anchor.y, scale, whole: view.whole,
+        head: zoom.head, foot: exhausted ? zoom.foot : Infinity, vh: window.innerHeight,
+      }),
+    };
+  }
+
+  function glide() {
+    const now = performance.now();
+    const vh = window.innerHeight;
+    const y = window.scrollY;
+    // A long frame is not made up for in one leap.
+    const { size, speed } = follow(zoom, tall, Math.min(40, now - zoom.then));
+    Object.assign(zoom, { size, speed, then: now });
+    if (Math.abs(y - zoom.y) > vh) {
+      // Sent somewhere else, by the years or a key, in the page as it was: hold what is there.
+      zoom.anchor = takeAnchor();
+      for (const view of [zoom.a, zoom.b, zoom.next?.view]) if (view) arrange(view.size, zoom.anchor, view);
+      zoom.near = null;
+      if (zoom.next) zoom.next.near = null;
+    } else if (y !== zoom.y) {
+      // The wheel still scrolls: the photograph held goes with it.
+      zoom.anchor = { ...zoom.anchor, y: zoom.anchor.y - (y - zoom.y) };
+    }
+    zoom.y = y;
+    const quiet = now - zoom.since;
+    let turn = zoom.b ? turned(now - zoom.set) : 0;
+    if (turn === 1) {
+      Object.assign(zoom, { a: zoom.b, b: null, near: null });
+      turn = 0;
+    }
+    if (zoom.next) {
+      if (!zoom.next.near) zoom.next.near = lookAround([zoom.a, zoom.next.view], vh);
+      else {
+        Object.assign(zoom, { b: zoom.next.view, near: zoom.next.near, next: null, set: now });
+        putSigns();
+      }
+    } else if (!zoom.b) {
+      const still = quiet > STILL_MS;
+      const next = due({ size, speed, target: tall, drawn: zoom.a.size, still, jumped: zoom.jumped });
+      if (next !== null) zoom.next = { view: arrange(next, zoom.anchor), near: null };
+    }
+    const views = [zoom.a, zoom.b ?? zoom.a];
+    const cameras = views.map(cameraOf);
+    const missed = zoom.near?.spans.some(([from, to], i) => {
+      const { scale, pan } = cameras[i];
+      return -pan / scale < from || (vh - pan) / scale > to;
+    });
+    if (!zoom.near || missed) {
+      zoom.near = lookAround(views, vh);
+      putSigns();
+    }
+    const { near } = zoom;
+    const top = y - zoom.head;
+    canvas.classList.add("zooming");
+    painter.glide(
+      near,
+      cameras.map((camera, i) => ({ ...camera, pan: camera.pan + near.down[i] * camera.scale })),
+      turn,
+      { width, top, vh },
+    );
+    placeSigns(cameras, turn, top);
+    const there = !zoom.b && !zoom.next && size === tall && zoom.a.size === tall;
+    if (there && quiet > REST_MS) land();
+    else zoom.frame = requestAnimationFrame(glide);
+  }
+
+  // The photographs and the headings that will be seen from here on, and some to spare.
+  function lookAround(views, vh) {
+    const spans = views.map(cameraOf).map(({ scale, pan }) => {
+      const spare = (vh / scale) * 0.4;
+      return [-pan / scale - spare, (vh - pan) / scale + spare];
+    });
+    const near = join(views[0], views[1], spans[0], spans[1]);
+    const signs = signsOf(views[1], 1, near);
+    if (views[0] !== views[1]) signs.push(...signsOf(views[0], 0, near));
+    return { near, items, look, down: spans.map(([from]) => from), spans, signs };
+  }
+
+  function putSigns() {
+    for (const { el } of zoom.signs) el.remove();
+    zoom.signs = zoom.near.signs;
+    canvas.append(...zoom.signs.map(({ el }) => el));
+  }
+
+  // The headings of one arrangement. Each goes with the photograph its day starts with, and
+  // stays the size it is: they are page text, and the photographs are what is being enlarged.
+  function signsOf(view, which, near) {
+    const boxes = new Map();
+    for (const one of near) {
+      // One that is in both has the same name in both, so the second speaks for the two.
+      if (which ? one.fade >= 0 : one.fade < 0) boxes.set(one.index, one);
+    }
+    const signs = [];
+    for (const head of view.heads) {
+      const box = boxes.get(head.at);
+      if (!box) continue;
+      const el = options.makeHead();
+      el.classList.add("adrift");
+      setHead(el, head);
+      const own = which ? box.b : box.a;
+      signs.push({ el, box, right: head.x - own.x, down: head.top - own.top });
+    }
+    return signs;
+  }
+
+  function placeSigns(cameras, turn, top) {
+    const at = (box, { scale, across, pan }) => [box.x * scale + across, box.top * scale + pan];
+    for (const { el, box, right, down } of zoom.signs) {
+      const [xa, ya] = at(box.a, cameras[0]);
+      const [xb, yb] = at(box.b, cameras[1]);
+      const x = xa + (xb - xa) * turn + right;
+      const y = ya + (yb - ya) * turn + down + top;
+      el.style.transform = "translate(" + x.toFixed(2) + "px," + y.toFixed(2) + "px)";
+      if (box.fade) el.style.opacity = (box.fade < 0 ? 1 - turn : turn).toFixed(3);
+    }
+  }
+
+  // Stop drawing it, leaving the sheet as it was before.
+  function endZoom() {
+    if (!zoom) return;
+    cancelAnimationFrame(zoom.frame);
+    for (const { el } of zoom.signs) el.remove();
+    zoom = null;
+    canvas.classList.remove("zooming");
+    painter?.rest();
+  }
+
+  // The sheet is packed at the new size already, and drawn where it is going to be: take that
+  // over, and the tiles follow.
+  function land() {
+    const { a: view, anchor } = zoom;
+    const down = Math.round(zoom.head - cameraOf(view).pan);
+    endZoom();
+    if (view.rows !== rows) {
+      for (const [index, el] of Array.from(mounted)) release(index, el);
+      dropHeads();
+      pending.length = 0;
+      rows.length = 0;
+      for (const row of view.rows) rows.push(row);
+      for (const head of view.heads) heads.push(head);
+      packed = view.packed;
+      nextTop = view.whole;
+      pack(exhausted); // pages that came meanwhile
+    }
+    held = null;
+    if (!active) {
+      savedY = down; // the page is another sheet's by now
+      return;
+    }
+    if (window.scrollY !== down) window.scrollTo(0, down);
+    // Not a scroll of the reader's, so no reason for the tiles to wait.
+    lastY = savedY = window.scrollY;
+    lastAt = performance.now();
+    speed = 0;
+    poised = { anchor, y: window.scrollY };
+    render();
+    options.laid?.();
+    if (needsMore()) loadNext();
+  }
+
+  // At its new size now, for whatever cannot wait.
+  function finishZoom() {
+    if (!zoom) return;
+    if (zoom.a.size !== tall) zoom.a = zoom.b?.size === tall ? zoom.b : arrange(tall, zoom.anchor);
+    zoom.size = tall;
+    land();
   }
 
   // Read again down to a little past the window and swap those pages in at once, so a
@@ -951,6 +1207,7 @@ export function createSheet(canvas, sentinel, options) {
   }
 
   function onPointerDown(event) {
+    finishZoom(); // what is pressed has to be where it looks
     sweptClick = false;
     // Shift is the other gesture: it extends from the last tile touched, and a
     // press that could be either would have to guess which.
@@ -1091,6 +1348,7 @@ export function createSheet(canvas, sentinel, options) {
       idle: warmAll,
       lost: () => {
         painter = null;
+        endZoom();
         repack(); // the tiles were leaning on it
         goOn(); // and what it held is fetched ahead for them instead
         revival = setTimeout(() => {
@@ -1110,6 +1368,7 @@ export function createSheet(canvas, sentinel, options) {
     // in-flight page from the previous one land nowhere.
     reset(sorted = null, aside = false) {
       generation++;
+      endZoom();
       order = sorted;
       beside = aside;
       inflight = false;
@@ -1120,7 +1379,7 @@ export function createSheet(canvas, sentinel, options) {
       pending.length = 0;
       packed = 0;
       nextTop = 0;
-      held = null;
+      held = poised = null;
       cursor = null;
       // A new predicate is a new answer and therefore a new size. Keeping the
       // old one would reserve the previous screen's height for this one.
@@ -1156,7 +1415,12 @@ export function createSheet(canvas, sentinel, options) {
     /** Draw the stacks another way or not at all, lay the rows out by day or not, and make
      * them another height. The reader stays where they are. */
     setLook(next, high = tall, sorted = order, aside = beside) {
-      if (next === look && high === tall && sorted === order && aside === beside) return;
+      const same = next === look && sorted === order && aside === beside;
+      if (same && high === tall) return;
+      if (same && (zoom || canZoom())) {
+        zoomTo(high);
+        return;
+      }
       look = next;
       tall = high;
       order = sorted;
@@ -1171,6 +1435,7 @@ export function createSheet(canvas, sentinel, options) {
       // `savedY` is kept as the reader scrolls rather than read here: by now the canvas
       // is hidden and the page has collapsed under it.
       active = next;
+      finishZoom();
       clearTimeout(peekTimer);
       if (!next) return;
       window.scrollTo(0, savedY);
@@ -1206,6 +1471,10 @@ export function createSheet(canvas, sentinel, options) {
     },
     /** Ring a mounted tile for a moment, so the eye finds it. */
     flash(index) {
+      if (zoom) {
+        finishZoom();
+        render(true);
+      }
       const el = mounted.get(index);
       if (!el) return;
       el.classList.add("found");
@@ -1215,6 +1484,7 @@ export function createSheet(canvas, sentinel, options) {
     // window, mount it, and hand back the item with its element. `packed` and not
     // `items.length`, because a trailing partial row is held back until the next page.
     async walkTo(index) {
+      finishZoom();
       while (index >= packed && !exhausted) {
         const before = packed;
         await loadNext();
@@ -1228,6 +1498,8 @@ export function createSheet(canvas, sentinel, options) {
       const el = mounted.get(index);
       return el ? { item: items[index], tile: el } : null;
     },
+    /** Be done with a zoom that is on its way, before asking where anything is. */
+    finishZoom,
     // Put the keyboard back on a tile. The overlay hands focus back on the way
     // out, and after a walk that is a different tile from the one it opened on.
     focus(index) {
@@ -1280,6 +1552,7 @@ export function createSheet(canvas, sentinel, options) {
       clearTimeout(revival);
       cancelAnimationFrame(filling);
       cancelAnimationFrame(placeholderFrame);
+      endZoom();
       painter?.destroy();
       cancelAnimationFrame(sweepFrame);
       band?.remove();

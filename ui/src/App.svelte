@@ -935,6 +935,7 @@
     const photo = from.photo ?? null;
     opened = null;
     leftAt = at;
+    sheetView?.finishZoom(); // the browser notes how far down the page is, for the way back
     history.pushState({ photo, entered: true }, "", dayUrl(found.day));
     day = { ...found, photo };
   }
