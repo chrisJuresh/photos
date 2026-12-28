@@ -4,9 +4,6 @@
 # The original source tree. Read-only.
 photos_root = 'G:\photos'
 
-# restic repository holding G:\photos, on the same physical disk.
-restic_repo = 'G:\ResticPhotos'
-
 # The previous vault. Read-only; photolib/substrates.py still reads its derivatives.
 mediavault_root         = 'G:\MediaVault'
 mediavault_manifest_db  = 'G:\MediaVault\state\manifest.sqlite3'
@@ -44,6 +41,3 @@ backup_root = 'C:\photolib-backups'
 # The single root /api/reveal proves containment against. `grid` joins relpaths to
 # vault_root, so the two move together.
 reveal_root = 'G:\vault'
-
-# Passed to restic as --password-command. The password is a DPAPI blob, not in here.
-restic_password_command = 'powershell -NoProfile -File C:/Users/Chris/.restic-pw.ps1'
