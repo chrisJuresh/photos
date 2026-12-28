@@ -67,6 +67,15 @@ The full suite outlasts a tool call's console, which then kills it. The script r
 and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Tests use temporary
 databases and synthetic media only, never a path from `config.toml`, and never load a model.
 
+## Sharing the computer
+
+Several sessions work on this computer at once, and a busy CPU is normal. It is a fast desktop:
+do not wait for it to go quiet, or mention it unless it changed a result. Start a script that will
+keep several cores busy with `nice -n 5 python ...` from the Bash tool, which Windows applies as
+below-normal priority to it and its children, so it uses the spare time and slows nobody else. Run
+tests, the website and anything being timed at normal priority. Only one such script at a time per
+session, with at most 6 worker processes.
+
 ## Judging a change by eye
 
 Judge anything seen (looks, readability, layout, stacks, scrolling) on the owner's real library,

@@ -1762,12 +1762,15 @@ def test_the_expected_origin_is_not_derived_from_the_host_header(grid):
 
 
 def test_reveal_requires_a_json_content_type(grid):
+    # The body is declared and not sent: the refusal comes before it is read, and closing
+    # on unread bytes can reset the connection before the client has seen the answer.
     status, _, _ = http_request(
         grid.port,
         "POST",
         "/api/reveal",
         headers=(("Origin", f"http://127.0.0.1:{grid.port}"), ("Content-Type", "text/plain")),
         body=b'{"id": 1}',
+        send_body=False,
     )
     assert status == 415
     assert grid.spawns == []
