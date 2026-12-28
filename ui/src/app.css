@@ -1145,6 +1145,16 @@ button.day-name:hover:not(:disabled) {
   transform: var(--rest);
 }
 
+/* The whole of them as one picture, where there is no painter: `deck.js`. */
+.deck {
+  position: absolute;
+  pointer-events: none;
+}
+
+.deck[hidden] {
+  display: none;
+}
+
 /* Shown while the sheet was moving: in its place at once. Pointing at it still opens it. */
 .tile:not(:hover) .print.prompt {
   transition: none;
