@@ -38,6 +38,7 @@
   import Tuner from "./lib/Tuner.svelte";
   import * as fixes from "./lib/fixes.js";
   import { step } from "./lib/walk.js";
+  import { rememberZoom, restoreZoom } from "./lib/zoom.js";
 
   // `/tune` is the grid with the material's controls bolted on: the same header
   // over the same photographs, which is the only place the material can honestly
@@ -96,6 +97,7 @@
   // was left. This and `dates` are all of the header's state that is remembered, and the
   // reason they are is that each is a preference about the grid rather than a search in it.
   let stacking = $state(restore());
+  let size = $state(restoreZoom()); // how large the photographs are drawn, remembered too
   // The open tile — its frames, the rect they came out of, and where it sits in
   // the sheet's page order — or null. Held here rather than in the sheet because
   // the sheet is not what is open: the overlay floats above it and leaves its
@@ -1051,6 +1053,8 @@
     onsort={(next) => (sort = next)}
     ondates={(next) => (dates = rememberDates(next))}
     onstack={(next) => (stacking = remember(next))}
+    {size}
+    onzoom={(next) => (size = rememberZoom(next))}
     onclear={() => (filters = {})}
     onselecting={(next) => {
       selecting = next;
@@ -1237,6 +1241,7 @@
           selecting={mode === "grid" && selecting}
           {selectedKeys}
           look={mode === "grid" ? look : "plain"}
+          tall={mode === "grid" ? size : undefined}
           active={!day}
           dated={mode === "grid" && dated ? sort : null}
           {dates}
@@ -1274,6 +1279,7 @@
         key={JSON.stringify(dayQuery)}
         fetchPage={fetchDay}
         {look}
+        tall={size}
         onMenu={openMenu}
         onActivate={activate}
         onState={(state) => (dayState = { ...dayState, ...sheetState(state) })}

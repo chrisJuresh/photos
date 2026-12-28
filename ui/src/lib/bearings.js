@@ -2,7 +2,7 @@
 // and the arrow keys. `sheet.js` keeps its rows to itself, so they are packed again here
 // by the same function, and only when one of the two asks.
 
-import { dayOf, rowBoxes, stackRows, visibleRows } from "./layout.js";
+import { TARGET_H, dayOf, rowBoxes, stackRows, visibleRows } from "./layout.js";
 
 export function createBearings() {
   let items = [];
@@ -12,12 +12,14 @@ export function createBearings() {
   let look = "plain";
   let order = null;
   let beside = false;
+  let tall = 0;
 
   return {
     /** Catch up with the sheet. Rows never change once packed, so a page only adds some;
      * another first item is another view. */
-    update(next, avail, drawn, atEnd, sorted = null, aside = false) {
-      const same = avail === width && drawn === look && sorted === order && aside === beside;
+    update(next, avail, drawn, atEnd, sorted = null, aside = false, high = TARGET_H) {
+      const same =
+        avail === width && drawn === look && sorted === order && aside === beside && high === tall;
       if (!same || next[0] !== items[0] || next.length < packed) {
         rows = [];
         packed = 0;
@@ -25,10 +27,11 @@ export function createBearings() {
         look = drawn;
         order = sorted;
         beside = aside;
+        tall = high;
       }
       items = next;
       if (width <= 0) return;
-      packed = stackRows(rows, items, packed, width, atEnd, look, order, beside);
+      packed = stackRows(rows, items, packed, width, atEnd, look, order, beside, tall);
     },
     /** The day of the row at `y`: null if undated, undefined before there is a row. */
     dayAt(y) {

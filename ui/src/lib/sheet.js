@@ -141,6 +141,7 @@ export function createSheet(canvas, sentinel, options) {
   let look = options.look ?? "plain";
   let order = options.order ?? null; // "newest" or "oldest" where rows are laid out by day
   let beside = options.beside ?? false; // the dates beside their days, not above
+  let tall = options.tall ?? TARGET_H; // the usual height of a row
   let nextTop = 0; // y of the next row to commit
   let cursor = null; // the envelope's `next`, passed straight back
   let total = null; // rows the whole query has, or null while unknown
@@ -173,7 +174,7 @@ export function createSheet(canvas, sentinel, options) {
     // is what delivers one.
     if (width <= 0) return;
     const had = rows.length;
-    packed = stackRows(rows, items, packed, width, atEnd, look, order, beside);
+    packed = stackRows(rows, items, packed, width, atEnd, look, order, beside, tall);
     if (rows.length > had) {
       const last = rows[rows.length - 1];
       nextTop = last.top + last.height + GAP;
@@ -196,10 +197,10 @@ export function createSheet(canvas, sentinel, options) {
     // Same guard as `pack`: with no width there is no row to average and no
     // sensible per-row occupancy, and guessing one asks for a 278M px canvas.
     if (total === null || exhausted || width <= 0 || packed >= total) return 0;
-    const perRow = rows.length ? packed / rows.length : Math.max(1, width / TARGET_H);
+    const perRow = rows.length ? packed / rows.length : Math.max(1, width / tall);
     const rowHeight = rows.length
       ? nextTop / rows.length
-      : TARGET_H + GAP;
+      : tall + GAP;
     const wanted = Math.round(((total - packed) / perRow) * rowHeight);
     return Math.max(0, Math.min(wanted, MAX_CANVAS_PX - nextTop));
   }
@@ -793,6 +794,10 @@ export function createSheet(canvas, sentinel, options) {
   // Pack everything again, keeping the reader where they were: a tile that was in view
   // stays at the height in the window it was at. `relist` may change the items first, and
   // then the tile that moved least in the order is the one held still.
+  //
+  // Otherwise it is the first whole row's, and the same one for as long as they have not
+  // scrolled since: zooming out for a look and back in ends where it began.
+  let held = null; // {anchor, y}
   function repack(relist) {
     const span = visibleRows(rows, origin(), origin() + window.innerHeight);
     const seen = [];
@@ -810,7 +815,8 @@ export function createSheet(canvas, sentinel, options) {
     packed = 0;
     nextTop = 0;
     painter?.spoil();
-    let anchor = seen[0];
+    const whole = seen.find((one) => one.offset >= canvas.offsetTop) ?? seen[0];
+    let anchor = held && held.y === window.scrollY ? held.anchor : whole;
     if (relist) {
       relist();
       const now = new Map(items.flatMap((item, at) => (item.m ?? [item]).map((one) => [one.id, at])));
@@ -824,7 +830,8 @@ export function createSheet(canvas, sentinel, options) {
     // At the top of the page there is nothing to hold still, and the lead changes.
     if (target && window.scrollY > 0) {
       window.scrollTo(0, target.top + canvas.offsetTop - anchor.offset);
-    }
+      held = { anchor, y: window.scrollY };
+    } else held = null;
     render(true);
     options.laid?.();
     if (needsMore()) loadNext();
@@ -1113,6 +1120,7 @@ export function createSheet(canvas, sentinel, options) {
       pending.length = 0;
       packed = 0;
       nextTop = 0;
+      held = null;
       cursor = null;
       // A new predicate is a new answer and therefore a new size. Keeping the
       // old one would reserve the previous screen's height for this one.
@@ -1145,11 +1153,12 @@ export function createSheet(canvas, sentinel, options) {
       if (!options.fill) return;
       for (const [index, el] of mounted) options.fill(el, items[index]);
     },
-    /** Draw the stacks another way or not at all, and lay the rows out by day or not. The
-     * reader stays where they are. */
-    setLook(next, sorted = order, aside = beside) {
-      if (next === look && sorted === order && aside === beside) return;
+    /** Draw the stacks another way or not at all, lay the rows out by day or not, and make
+     * them another height. The reader stays where they are. */
+    setLook(next, high = tall, sorted = order, aside = beside) {
+      if (next === look && high === tall && sorted === order && aside === beside) return;
       look = next;
+      tall = high;
       order = sorted;
       beside = aside;
       width = canvas.clientWidth;

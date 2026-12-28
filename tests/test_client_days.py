@@ -24,12 +24,12 @@ PACK = """
 import { stackRows, rowBoxes, headings } from "./ui/src/lib/layout.js";
 let text = "";
 for await (const chunk of process.stdin) text += chunk;
-const out = JSON.parse(text).map(({ items, avail, order, look, first, page, beside }) => {
+const out = JSON.parse(text).map(({ items, avail, order, look, first, page, beside, tall }) => {
   const rows = [];
   let packed = 0;
   for (let have = first; ; have += page) {
     const end = have >= items.length;
-    packed = stackRows(rows, items.slice(0, have), packed, avail, end, look, order, beside);
+    packed = stackRows(rows, items.slice(0, have), packed, avail, end, look, order, beside, tall);
     if (end) break;
   }
   return rows.map((row) => ({
@@ -271,3 +271,29 @@ def test_two_months_in_one_row_are_both_there_to_press():
     edge = call(SCALE, "ladder", [{"day": "2016-01-04", "top": 0}, {"day": "2015-10-02", "top": 0}], 900, 416)
     days = [call(SCALE, "placeAt", edge, rung["y"])["day"] for rung in edge["rungs"]]
     assert days == ["2016-01-04", "2015-10-02"]
+
+
+@pytest.mark.parametrize("beside", [False, True])
+@pytest.mark.parametrize("order", [None, "newest"])
+def test_zoomed_rows_hold_everything_and_stand_near_the_height_asked_for(order, beside):
+    """At every size, each photograph is on one row, no row is wider than the sheet, and the
+    usual row is about as tall as the size says."""
+    sizes = [95, 125, 165, 220, 290, 380]
+    items = library(5, "newest")
+    how = {"items": items, "avail": 1890, "look": "deck", "order": order, "beside": beside}
+    sheets = pack_all([{**how, "tall": tall} for tall in sizes])
+    for tall, rows in zip(sizes, sheets, strict=True):
+        assert [i for row in rows for i in range(row["from"], row["to"])] == list(range(len(items)))
+        assert all(row["boxes"][-1]["x"] + row["boxes"][-1]["w"] <= 1890 for row in rows)
+        heights = sorted(row["height"] for row in rows)
+        assert heights[len(heights) // 2] == pytest.approx(tall, rel=0.25)
+        assert heights[-1] <= tall * 1.55
+    assert [len(rows) for rows in sheets] == sorted(len(rows) for rows in sheets)
+
+
+def test_zoom_goes_a_step_at_a_time_and_stops_at_the_ends():
+    zoom = "ui/src/lib/zoom.js"
+    assert call(zoom, "beyond", 220, 1) == 290
+    assert call(zoom, "beyond", 220, -1) == 165
+    assert call(zoom, "beyond", 380, 1) is None
+    assert call(zoom, "beyond", 95, -1) is None

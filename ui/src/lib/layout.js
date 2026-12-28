@@ -8,8 +8,11 @@
 // when one arrives.
 
 export const GAP = 4;
-export const TARGET_H = 220; // rows close once they fall to this height
-export const MAX_H = 340; // ...and the final one is not stretched past this to fill the width
+// The usual height of a row: rows close once they fall to it. The header's zoom gives another,
+// `tall` below, and what a row may be instead follows it.
+/** @type {number} */
+export const TARGET_H = 220;
+const MAX = 340 / TARGET_H; // the final row is not stretched past this many of it to fill the width
 
 // How a stack is drawn: its other photographs stand behind the cover like a deck of
 // cards, square on, each showing a strip of itself above the one in front. `steps` is
@@ -50,7 +53,7 @@ export function aspect(item) {
 // `look` is how stacks are drawn. A stack's cover is shorter than its row by its deck's
 // strip and so takes less of the width, which the row equation gives back as height: no
 // photograph is cropped to make room for the cards.
-export function packRows(source, from, avail, atEnd, emit, look) {
+export function packRows(source, from, avail, atEnd, emit, look, tall = TARGET_H) {
   let start = from;
   while (start < source.length) {
     let end = start;
@@ -62,11 +65,11 @@ export function packRows(source, from, avail, atEnd, emit, look) {
       spare += aspect(source[end]) * strip(look, source[end]);
       end++;
       height = (avail - GAP * (end - start - 1) + spare) / sum;
-      if (height <= TARGET_H) break;
+      if (height <= tall) break;
     }
-    if (height > TARGET_H && !atEnd) break; // incomplete: hold it back
+    if (height > tall && !atEnd) break; // incomplete: hold it back
     // Too few left to fill a row: they stand at the usual height and end where they end.
-    emit(start, end, Math.round(height > MAX_H ? TARGET_H : height));
+    emit(start, end, Math.round(height > tall * MAX ? tall : height));
     start = end;
   }
   return start;
@@ -84,11 +87,12 @@ export const DAY_GAP = 28; // between two days on one row
 const HEAD = 34; // the line a day's name is on, above its photographs
 const APART = 24; // between a row and the headings of the next
 
-// Rows that hold several days are as near `TARGET_H` as they can be between these.
-const LOW_H = 160;
-const HIGH_H = 300;
+// Rows that hold several days are as near the usual height as they can be between these many
+// of it.
+const LOW = 160 / TARGET_H;
+const HIGH = 300 / TARGET_H;
 // A phone is narrower than two photographs that tall.
-const lowest = (avail) => Math.min(LOW_H, avail * 0.3);
+const lowest = (avail, tall) => Math.min(tall * LOW, avail * 0.3);
 
 const TAIL_ROWS = 4; // the end of a long day is shared out over about this many even rows
 const RUN = 64; // photographs in small days that are arranged together
@@ -121,23 +125,23 @@ function fill(source, from, to, days, avail, look) {
   return (avail - gaps + spare) / sum;
 }
 
-// How far a row's height is from the one wanted; past `HIGH_H` it is not filled, which costs
+// How far a row's height is from the one wanted; past `HIGH` it is not filled, which costs
 // more than any height. Every row costs something, so days share where they can.
-function badness(height) {
-  if (height > HIGH_H) return 2 + 2 * (1 - TARGET_H / height);
-  return 0.1 + 3 * (height / TARGET_H - 1) ** 2;
+function badness(height, tall) {
+  if (height > tall * HIGH) return 2 + 2 * (1 - tall / height);
+  return 0.1 + 3 * (height / tall - 1) ** 2;
 }
 
 // The cheapest way to cut `count` things into rows. `height(a, b)` is the row holding `a` up
 // to `b`, and rows only get lower as they get longer: none of several is under `low`.
-function cut(count, low, height) {
+function cut(count, low, tall, height) {
   const best = [{ cost: 0, from: 0, height: 0 }];
   for (let b = 1; b <= count; b++) {
     best[b] = { cost: Infinity, from: b - 1, height: 0 };
     for (let a = b - 1; a >= 0; a--) {
       const h = height(a, b);
       if (h < low && a < b - 1) break;
-      const cost = best[a].cost + badness(h);
+      const cost = best[a].cost + badness(h, tall);
       if (cost < best[b].cost) best[b] = { cost, from: a, height: h };
     }
   }
@@ -148,13 +152,13 @@ function cut(count, low, height) {
 
 /** `packRows` by day. `emit(from, to, height, loose)`: a loose row is not as wide as the
  * sheet, there being too little to fill it. */
-export function packDays(source, from, avail, atEnd, emit, look, order) {
+export function packDays(source, from, avail, atEnd, emit, look, order, tall = TARGET_H) {
   const known = atEnd ? source.length : source.length - STRAY; // how far days are settled
   const put = (a, b, height) => {
-    const loose = height > HIGH_H;
-    emit(a, b, Math.round(loose ? TARGET_H : height), loose);
+    const loose = height > tall * HIGH;
+    emit(a, b, Math.round(loose ? tall : height), loose);
   };
-  const low = lowest(avail);
+  const low = lowest(avail, tall);
   let start = from;
   while (start < known) {
     // The small days from here, up to one that fills rows by itself.
@@ -176,7 +180,7 @@ export function packDays(source, from, avail, atEnd, emit, look, order) {
     }
     if (run.length) {
       if (!settled || (at === known && !atEnd)) return start;
-      const rows = cut(run.length, low, (a, b) => fill(source, run[a].from, run[b - 1].to, b - a, avail, look));
+      const rows = cut(run.length, low, tall, (a, b) => fill(source, run[a].from, run[b - 1].to, b - a, avail, look));
       // Cut off by its length, its last rows are arranged again with what follows.
       if (at - start >= RUN && at < known && rows.length > 2) rows.length -= 2;
       for (const row of rows) put(run[row.from].from, run[row.to - 1].to, row.height);
@@ -190,16 +194,16 @@ export function packDays(source, from, avail, atEnd, emit, look, order) {
     let end = start + 1;
     while (end < known && dayOf(source, end, order) === day) end++;
     let left = 0;
-    for (let i = start; i < end; i++) left += aspect(source[i]) * TARGET_H;
+    for (let i = start; i < end; i++) left += aspect(source[i]) * tall;
     while (left > avail * TAIL_ROWS) {
       let stop = start + 1;
-      while (stop < end && fill(source, start, stop, 1, avail, look) > TARGET_H) stop++;
+      while (stop < end && fill(source, start, stop, 1, avail, look) > tall) stop++;
       put(start, stop, fill(source, start, stop, 1, avail, look));
-      for (; start < stop; start++) left -= aspect(source[start]) * TARGET_H;
+      for (; start < stop; start++) left -= aspect(source[start]) * tall;
     }
     if (end === known && !atEnd) return start;
     const base = start;
-    for (const row of cut(end - base, low, (a, b) => fill(source, base + a, base + b, 1, avail, look))) {
+    for (const row of cut(end - base, low, tall, (a, b) => fill(source, base + a, base + b, 1, avail, look))) {
       put(base + row.from, base + row.to, row.height);
     }
     start = end;
@@ -211,7 +215,7 @@ const BESIDE = 28; // the column a date stands in, before its day's first photog
 const BESIDE_GAP = 14; // more room between that and the day before, so it reads as its own day's
 
 /** `packRows` with a date beside each day's first photograph, on the same row as it. */
-function packBeside(source, from, avail, atEnd, emit, look, order) {
+function packBeside(source, from, avail, atEnd, emit, look, order, tall) {
   const known = atEnd ? source.length : source.length - STRAY;
   let start = from;
   while (start < known) {
@@ -228,10 +232,11 @@ function packBeside(source, from, avail, atEnd, emit, look, order) {
       }
       end++;
       height = spare / sum;
-      if (height <= TARGET_H) break;
+      if (height <= tall) break;
     }
-    if (height > TARGET_H && !atEnd) break;
-    emit(start, end, Math.round(height > MAX_H ? TARGET_H : height), height > MAX_H);
+    if (height > tall && !atEnd) break;
+    const loose = height > tall * MAX;
+    emit(start, end, Math.round(loose ? tall : height), loose);
     start = end;
   }
   return start;
@@ -239,13 +244,16 @@ function packBeside(source, from, avail, atEnd, emit, look, order) {
 
 /**
  * Pack onto the end of `rows` whatever of `items` is ready, by day if there is an `order`,
- * and return how many items are in rows now. `beside` puts the dates there and not above.
+ * and return how many items are in rows now. `beside` puts the dates there and not above, and
+ * `tall` is the usual height of a row.
  *
  * A row is `{top, height, from, to, lead, loose, days, beside}`. `top` is its photographs',
  * and `lead` the room above that for the headings of `days`: `{at, day, month}`, `at` being
  * the day's first item and `month` whether it is also the month's.
  */
-export function stackRows(rows, items, packed, avail, atEnd, look, order = null, beside = false) {
+export function stackRows(
+  rows, items, packed, avail, atEnd, look, order = null, beside = false, tall = TARGET_H,
+) {
   const last = rows[rows.length - 1];
   let end = last ? last.top + last.height + GAP : 0;
   const push = (from, to, height, loose = false) => {
@@ -260,8 +268,8 @@ export function stackRows(rows, items, packed, avail, atEnd, look, order = null,
     rows.push({ top: end + lead, height, from, to, lead, loose, days, beside });
     end += lead + height + GAP;
   };
-  const into = !order ? packRows : beside ? packBeside : packDays;
-  return into(items, packed, avail, atEnd, push, look, order);
+  if (!order) return packRows(items, packed, avail, atEnd, push, look, tall);
+  return (beside ? packBeside : packDays)(items, packed, avail, atEnd, push, look, order, tall);
 }
 
 // The other half of `packRows`. That one solves the row equation for the height

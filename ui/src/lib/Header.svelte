@@ -12,6 +12,7 @@
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
   import ThemeButton from "./ThemeButton.svelte";
+  import ZoomButtons from "./ZoomButtons.svelte";
 
   let {
     facets = null,
@@ -22,6 +23,8 @@
     // Where the days' dates go, one of `DATES`; null where the order is not by date.
     dates = null,
     stacking = { on: false, look: "deck", level: null },
+    // How large the photographs are drawn, one of zoom.js's `SIZES`.
+    size,
     // The rows the answer holds and, while stacking is on, the photographs behind them;
     // `tiles` is null when a row is already a photograph.
     total = null,
@@ -37,6 +40,7 @@
     onsort = () => {},
     ondates = () => {},
     onstack = () => {},
+    onzoom = () => {},
     onclear = () => {},
     onday = () => {},
     onleaveday = () => {},
@@ -219,6 +223,7 @@
         </div>
         <div class="end last">
           {@render opener("stacks", !stacking.on)}
+          <ZoomButtons {size} {onzoom} />
           <ThemeButton />
         </div>
       {:else}
@@ -257,6 +262,7 @@
           {/if}
         </div>
         <div class="app">
+          <ZoomButtons {size} {onzoom} />
           <ThemeButton />
           <!-- Two jobs done now and then, kept out of the row used every day. -->
           <button
@@ -438,7 +444,7 @@
   }
 
   /* No room beside the bar: it goes under, and the photographs start lower. */
-  @media (max-width: 940px) {
+  @media (max-width: 1010px) {
     .topbar {
       flex-direction: column;
       align-items: center;
@@ -590,7 +596,7 @@
   }
 
   /* One run of pills rather than a column at either end. */
-  @media (max-width: 700px) {
+  @media (max-width: 780px) {
     .bar {
       --glass-radius: 24px;
       justify-content: center;
