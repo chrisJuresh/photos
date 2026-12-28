@@ -1,35 +1,41 @@
-"""The encrypted volume on the server that the backup is in.
+"""The encrypted volume on the server that holds the backup made until 2026-12-28.
 
     python -m photolib.volume            whether it is open
-    python -m photolib.volume unlock     a backup does this by itself, and locks it again
+    python -m photolib.volume unlock     a restore does this by itself, and locks it again
     python -m photolib.volume lock       closes it
-    python -m photolib.volume key        prints the key, to keep in a password manager
+    python -m photolib.volume key        prints its key
 
-`VOLUME` is one LUKS2 file, mounted on the folder above the backup target. Without the key
-it is noise to whoever has the disk. While it is open, the account the backup logs in as can
-read the photographs in it, and so can anybody with sudo there.
+Backups are encrypted on this computer now (`photolib.sealed_target`) and do not touch it. It
+stays as it is, closed, so that 400 GB need not be sent again: a restore, or
+`photolib.backup --verify --locked`, opens it.
+
+`VOLUME` is one LUKS2 file, mounted on `MOUNTED`. Without the key it is noise to whoever has the
+disk. While it is open, the account the backup logs in as can read the photographs in it, and so
+can anybody with sudo there.
 
 The key is on this computer only, as a DPAPI blob this Windows account can read, and goes to
-the server on standard input: it is never written there, and never on a command line. If this
-computer is lost, so is the blob, which is what the copy in a password manager is for.
+the server on standard input: it is never written there, and never on a command line. The new
+backup holds a copy of it, encrypted, so the backup's key is the only one to keep.
 
-Closed, the folder is empty and nothing can be written in it, so no backup can land beside
-the volume instead of in it. It is kept closed except while a backup runs. Nothing on the server
-reads it: the owner's Immich shows other photographs, and not these.
+Closed, the folder is empty and nothing can be written in it. Nothing on the server reads it:
+the owner's Immich shows other photographs, and not these.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import subprocess
 import sys
-from pathlib import Path, PurePosixPath
+from collections.abc import Iterator
+from pathlib import Path
 
 from photolib.backup_target import SshTarget, TargetError, parse
 from photolib.config import Config, load
 
 VOLUME = "/mnt/bay6/photolib-encrypted/volume.luks"
+MOUNTED = "/mnt/bay6/photolib-backup"
 MAPPED = "photolib"  # its name under /dev/mapper
 KEY_FILE = ".photolib-volume-key"  # in the home directory
 
@@ -58,16 +64,36 @@ _DECRYPT = (
 )
 
 
+_ENCRYPT = (
+    "$s = ConvertTo-SecureString ([Console]::In.ReadToEnd().Trim()) -AsPlainText -Force;"
+    "[Console]::Out.Write((ConvertFrom-SecureString $s))"
+)
+
+
+def _powershell(script: str, given: bytes) -> subprocess.CompletedProcess:
+    powershell = Path(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return subprocess.run(
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
+        input=given,
+        capture_output=True,
+        check=False,
+    )
+
+
+def write_key(path: Path, key: bytes) -> None:
+    """Keep `key` where only this Windows account can read it. Never replaces one."""
+    done = _powershell(_ENCRYPT, key)
+    if done.returncode or not done.stdout:
+        raise TargetError("Windows would not encrypt the key")
+    with path.open("xb") as handle:
+        handle.write(done.stdout)
+
+
 def read_key(path: Path | None = None) -> bytes:
     path = path or Path.home() / KEY_FILE
     if not path.is_file():
         raise TargetError(f"no key at {path}")
-    powershell = Path(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-    done = subprocess.run(
-        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", _DECRYPT],
-        input=path.read_bytes(),
-        capture_output=True,
-    )
+    done = _powershell(_DECRYPT, path.read_bytes())
     if done.returncode or not done.stdout:
         raise TargetError(f"{path} cannot be decrypted by this Windows account")
     return done.stdout
@@ -92,12 +118,39 @@ class Volume:
 
 
 def of(config: Config) -> Volume | None:
-    """The volume the backup goes into, or None where the target is a plain directory."""
+    """The volume on the server the backup goes to, or None where that is a plain directory."""
     where = parse(config.backup_target)
     if isinstance(where, Path):
         return None
-    host, root = where
-    return Volume(SshTarget(host, str(PurePosixPath(root).parent)))
+    return Volume(SshTarget(where[0], MOUNTED))
+
+
+@contextlib.contextmanager
+def unlocked(encrypted: Volume) -> Iterator[None]:
+    """Open while this lasts, and closed again however it ends."""
+    if encrypted.is_open():  # something else may be using it
+        print("The encrypted volume on the server was already open, and will be left open.", flush=True)
+        yield
+        return
+    print("Unlocking the encrypted volume on the server.", flush=True)
+    try:
+        encrypted.unlock()
+        yield
+    finally:
+        try:
+            encrypted.lock()
+            print("Locked the encrypted volume again.", flush=True)
+        except (TargetError, OSError) as exc:
+            print(f"THE ENCRYPTED VOLUME IS STILL OPEN: {exc}", flush=True)
+            print("Close it with: python -m photolib.volume lock", flush=True)
+
+
+@contextlib.contextmanager
+def inside(where: str, key: str) -> Iterator[SshTarget]:
+    """The old backup at `where`, `host:/path`, with the volume open around it."""
+    host, root = parse(where)
+    with unlocked(Volume(SshTarget(host, MOUNTED), read_key=key.encode)):
+        yield SshTarget(host, root)
 
 
 def main(argv: list[str] | None = None) -> int:

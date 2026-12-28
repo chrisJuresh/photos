@@ -23,8 +23,9 @@ substrate_root = 'E:\photolib\substrate'
 days_root = 'G:\Photos by day'
 
 # Where `python -m photolib.backup` copies everything: `host:/absolute/path` over
-# ssh, or a plain directory. The folder above it must be one that login may write to.
-backup_target = 'a3server:/mnt/bay6/photolib-backup/photolib'
+# ssh, encrypted on this computer first, or a plain directory, as plain files. The login must
+# own the folder there.
+backup_target = 'a3server:/mnt/bay6/photolib-sealed'
 
 # Where `python -m photolib.publish` sends the encrypted pictures the hosted site shows. It
 # has to end in /data: the site's code and its sign-ins are beside that, and it runs there.

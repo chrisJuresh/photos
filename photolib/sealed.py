@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESSIV
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 
@@ -70,6 +70,99 @@ def picture_name(key: bytes, sha: str, edge: int) -> str:
     """What a picture is called on the server. Without the key it cannot be matched to a photograph."""
     name = hmac.new(_derive(key, "names"), f"{edge}/{sha}".encode(), hashlib.sha256).hexdigest()
     return f"p/{name[:2]}/{name[2:40]}"
+
+
+# --- files of any size, and names that can be read back -----------------------
+
+FILE_CHUNK = 1 << 20
+FILE_SALT = 32
+TAG_BYTES = 16
+
+
+class Damaged(ValueError):
+    """Not what was sealed: changed, cut short, under another name or with another key."""
+
+
+def _file_cipher(key: bytes, salt: bytes) -> AESGCM:
+    return AESGCM(_derive(key, f"file {salt.hex()}"))  # a key for each file, so nonces can count
+
+
+def _file_nonce(at: int, last: bool) -> bytes:
+    return at.to_bytes(NONCE_BYTES - 1, "big") + bytes([last])
+
+
+def _exactly(stream, count: int) -> bytes:
+    parts = []
+    while count and (data := stream.read(count)):
+        parts.append(data)
+        count -= len(data)
+    return b"".join(parts)
+
+
+def seal_stream(key: bytes, label: str, stream):
+    """`stream` encrypted and bound to `label`, in pieces. A piece moved or missing is noticed."""
+    salt = os.urandom(FILE_SALT)
+    cipher = _file_cipher(key, salt)
+    yield salt
+    at, piece = 0, _exactly(stream, FILE_CHUNK)
+    while True:
+        after = _exactly(stream, FILE_CHUNK)
+        yield cipher.encrypt(_file_nonce(at, not after), piece, label.encode())
+        if not after:
+            return
+        at, piece = at + 1, after
+
+
+def opened_size(size: int) -> int:
+    """The size of what `size` bytes of `seal_stream` hold."""
+    pieces = -(-(size - FILE_SALT) // (FILE_CHUNK + TAG_BYTES))
+    held = size - FILE_SALT - TAG_BYTES * pieces
+    if pieces < 1 or held < 0 or max(1, -(-held // FILE_CHUNK)) != pieces:
+        raise ValueError(f"nothing sealed is {size} bytes")
+    return held
+
+
+class Opened:
+    """Reads what `seal_stream` made. Raises Damaged, at the latest at its end."""
+
+    def __init__(self, key: bytes, label: str, stream) -> None:
+        self.key, self.label, self.stream = key, label.encode(), stream
+        self.cipher: AESGCM | None = None
+        self.at, self.waiting, self.ready, self.ended = 0, b"", b"", False
+
+    def _next(self) -> None:
+        if self.cipher is None:
+            self.cipher = _file_cipher(self.key, _exactly(self.stream, FILE_SALT))
+            self.waiting = _exactly(self.stream, FILE_CHUNK + TAG_BYTES)
+        after = _exactly(self.stream, FILE_CHUNK + TAG_BYTES)
+        try:
+            self.ready += self.cipher.decrypt(_file_nonce(self.at, not after), self.waiting, self.label)
+        except (InvalidTag, ValueError):
+            raise Damaged(f"{self.label.decode()} does not open") from None
+        self.at, self.waiting, self.ended = self.at + 1, after, not after
+
+    def read(self, count: int = -1) -> bytes:
+        parts, have = [], 0
+        while count < 0 or have < count:
+            if not self.ready:
+                if self.ended:
+                    break
+                self._next()
+                continue
+            piece = self.ready if count < 0 else self.ready[: count - have]
+            self.ready = self.ready[len(piece) :]
+            parts.append(piece)
+            have += len(piece)
+        return b"".join(parts)
+
+
+def seal_name(key: bytes, name: bytes) -> bytes:
+    """Always the same for one name, so a file can be looked for by it."""
+    return AESSIV(_derive(key, "file names")).encrypt(name, None)
+
+
+def unseal_name(key: bytes, hidden: bytes) -> bytes:
+    return AESSIV(_derive(key, "file names")).decrypt(hidden, None)
 
 
 # --- the password ------------------------------------------------------------

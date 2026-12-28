@@ -37,7 +37,7 @@ read or to write.
   small imitation of them. While a slider is moved a stack shows its best match for them, of the
   photographs its rules let on top.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
-- `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
+- `photolib/days.py` keeps the day folders; `backup.py`, `backup_target.py` and `sealed_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
 - The website on the server, https://photo.chrisj.uk and https://gallery.chrisj.uk, is `photolib/hosted.py`: `grid`, read-only,
   behind a password. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
@@ -67,7 +67,7 @@ python -m photolib.verdicts             # which covers nobody has compared; `she
 python -m photolib.pack --dry-run       # the grid's textures and 768px pictures; the website keeps them up to date
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
-python -m photolib.volume lock          # closes the encrypted volume the backup is in; a backup opens it and closes it again
+python -m photolib.volume lock          # closes the volume of the older backup, if a restore or a check left it open
 python -m photolib.publish --dry-run    # the website on the server; a backup ends by doing it. `site` sends compose.yml and update.sh
 python -m photolib.restore_state --list # roll triage back to a snapshot
 ```
@@ -160,9 +160,10 @@ literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `st
    that was triaged out.
 8. No photograph goes anywhere on a server that can be seen without a password: no public share,
    web folder or open link.
-9. No readable copy of a photograph, preview or database goes on a server's disk. The backup is inside
-   the encrypted volume (`photolib/volume.py`), whose key is never stored there and which is locked except
-   while a backup runs. The owner's Immich shows HugeWD only, and is never given a photolib photograph.
+9. No readable copy of a photograph, preview or database goes on a server's disk. A backup is
+   encrypted on this computer (`photolib/sealed_target.py`) and its key never goes there. What was backed up
+   before that is in an encrypted volume (`photolib/volume.py`), which stays locked and is never written again.
+   The owner's Immich shows HugeWD only, and is never given a photolib photograph.
 
 Keep changes small and do only what was asked. Validate at the boundaries (user input, files,
 subprocesses, HTTP) and not for things that cannot happen.
