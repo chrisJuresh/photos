@@ -17,6 +17,7 @@
   import PhoneHeader from "./lib/phone/PhoneHeader.svelte";
   import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
+  import { hosted, large } from "./lib/pictures.js";
   import Probe from "./lib/Probe.svelte";
   import Rebuild from "./lib/Rebuild.svelte";
   import RuleBar from "./lib/RuleBar.svelte";
@@ -792,11 +793,12 @@
   // moment, so holding an arrow down does not ask for every photograph it passes.
   $effect(() => {
     const at = opened?.at;
-    if (at === undefined) return;
+    // Over the internet, only for somebody who is going from one to the next.
+    if (at === undefined || (hosted && !opened.still)) return;
     const timer = setTimeout(() => {
       for (const near of [at + 1, at - 1]) {
         const item = near >= 0 && near < shown.count ? front?.tileAt(near)?.item : null;
-        if (item) new Image().src = `/d/${item.s}.webp`;
+        if (item && !(hosted && item.m)) new Image().src = large(item.s);
       }
     }, 200);
     return () => clearTimeout(timer);
@@ -902,7 +904,7 @@
     return [
       { label: item.m?.length > 1 ? "Open stack" : "Open", run: () => open(item, tile, at) },
       ...(day ? [] : [{ label: "Same day", run: () => openDay({ photo: item.id }, at) }]),
-      { label: "Show in folder", run: () => revealFrame(item) },
+      ...(hosted ? [] : [{ label: "Show in folder", run: () => revealFrame(item) }]),
       ...(day
         ? []
         : [{ label: isSelected(item) ? "Deselect" : "Select", run: () => pickTile(item, at) }]),
@@ -1066,10 +1068,11 @@
       if (!next) clearSelection();
     }}
     oncopy={copyIds}
-    onstackthese={stacking.on && selected.length > 1 ? stackSelected : null}
+    onstackthese={!hosted && stacking.on && selected.length > 1 ? stackSelected : null}
     {fixing}
     ondeselect={clearSelection}
     ontriage={() => (mode = "triage")}
+    onsignout={hosted ? () => guard(api.signOut) : null}
   />
 {/if}
 
@@ -1274,7 +1277,7 @@
           <button onclick={() => (filters = {})}>Clear filters</button>
         {:else}
           <h2>No photos here yet</h2>
-          <button onclick={() => location.assign("/add")}>Add photos</button>
+          {#if !hosted}<button onclick={() => location.assign("/add")}>Add photos</button>{/if}
         {/if}
       </div>
     {/if}
@@ -1301,7 +1304,7 @@
     cover={opened.cover}
     origin={opened.origin}
     prints={opened.prints}
-    name={opened.name}
+    name={hosted ? null : opened.name}
     still={opened.still}
     {fixing}
     onfix={correctOpened}
@@ -1310,7 +1313,7 @@
     back={canStepBack}
     forward={canStepOn}
     onstep={walk}
-    onreveal={revealFrame}
+    onreveal={hosted ? null : revealFrame}
     onclose={closeOverlay}
   />
 {/if}

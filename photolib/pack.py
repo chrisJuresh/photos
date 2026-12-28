@@ -19,7 +19,6 @@ import argparse
 import ctypes
 import io
 import itertools
-import msvcrt
 import os
 import shutil
 import sqlite3
@@ -100,6 +99,8 @@ def append(root: Path, tiles: list[tuple[bytes, bytes]]) -> None:
 @contextmanager
 def only_one(root: Path) -> Iterator[None]:
     """Hold a lock the system releases however this process ends."""
+    import msvcrt  # here, because `photolib.hosted` imports this module on Linux
+
     root.mkdir(parents=True, exist_ok=True)
     with open(root / "lock", "a+b") as handle:
         handle.seek(0)

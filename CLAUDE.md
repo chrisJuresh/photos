@@ -30,6 +30,11 @@ read or to write.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
+- The website on the server, https://gallery.chrisj.uk, is `photolib/hosted.py`: `grid`, read-only,
+  behind a password. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
+  `sealed.py` and sends it. The server's disk holds nothing readable, whoever is logged in there,
+  and must stay that way: nothing decrypted, no password and no key is ever written or logged there.
+  `deploy/hosted/` is its container. The library key is `E:\photolib\hosted\key`.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
@@ -52,6 +57,7 @@ python -m photolib.pack --dry-run       # thumbnails as GPU textures; the websit
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.volume unlock        # the encrypted volume the backup is in; after the server restarts, or Immich stays off
+python -m photolib.publish --dry-run    # the website on the server; a backup ends by doing it. `site` sends its code
 python -m photolib.restore_state --list # roll triage back to a snapshot
 python -m photolib.immich --dry-run     # where Immich's stacks and album are behind the grid's; a backup ends by doing it
 ```
