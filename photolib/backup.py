@@ -65,9 +65,9 @@ VERIFY_SAMPLE = 200
 RETRY_WAITS = (5, 30, 120)  # seconds
 PROGRESS_SECONDS = 10
 
-# What `photolib.looks`, `people` and `taste` load from torch hub's cache: DINOv2, the bodies,
-# two for faces, and the tastes in covers and photographs and the styles, which cannot be
-# downloaded again. Named here because importing those would need numpy; a test compares them.
+# What `photolib.looks`, `people`, `taste` and `matches` load from torch hub's cache: DINOv2 and
+# DINOv3, the bodies, two for faces, and the tastes in covers and photographs, the styles and
+# the matching, which cannot be downloaded again. Named here because importing those would need numpy; a test compares them.
 MODEL_FILES = (
     "checkpoints/dinov2_vits14_pretrain.pth",
     "checkpoints/47534e2_face_detection_yunet_2023mar.onnx",
@@ -76,8 +76,13 @@ MODEL_FILES = (
     "checkpoints/photolib_taste_1.pth",
     "checkpoints/photolib_best_1.pth",
     "checkpoints/photolib_style_1.pth",
+    "checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth",
+    "checkpoints/photolib_match_1.pth",
 )
-MODEL_CODE = "facebookresearch_dinov2_main"
+MODEL_CODE = (
+    "facebookresearch_dinov2_main",
+    "facebookresearch_dinov3_6876159a11b4df116f30f667f8c9888617df0751",
+)
 
 Target = LocalTarget | SshTarget
 
@@ -226,7 +231,7 @@ def _models(hub: Path, problems: list[str]) -> list[Item]:
             paths.append(hub / name)
         else:
             problems.append(f"not backed up, there is no {hub / name}")
-    for path in sorted((hub / MODEL_CODE).rglob("*")):
+    for path in sorted(path for code in MODEL_CODE for path in (hub / code).rglob("*")):
         parts = path.relative_to(hub).parts
         if path.is_file() and "__pycache__" not in parts and not any(p[0] == "." for p in parts):
             paths.append(path)

@@ -11,9 +11,10 @@ There are three rules, and the reader picks one:
 - `day`: photographs that look alike, from anywhere in the day.
 
 Two photographs score by how alike they look as a whole and in colour and layout (`looks`), and
-by how many parts of one are found in the other (`details`). For `subject` the time between them
-counts too. The weights are logistic regressions over 440 sheets of this library's photographs
-that agents judged, and what was said of a pair (`together`) beats what is measured. Groups then
+by how many parts of one are found in the other (`details`, and `matches`, whose larger network
+knows a thing again from another side). For `subject` the time between them counts too. The weights
+are logistic regressions over the sheets of this library's photographs that agents judged, and what
+was said of a pair (`together`) beats what is measured. Groups then
 merge best-first while they still resemble each other as a whole, which is what stops a chain of
 small steps walking across an afternoon. No stack crosses midnight.
 
@@ -23,15 +24,16 @@ original at every level, whoever is in it, and never on top of a photograph as t
 
 Then the people have the last word. The photograph on top shows everybody who is in the
 stack, and a photograph with nobody in it is never stacked with one of somebody. Where
-no photograph shows everybody, the stack is divided until each part has one that does.
+no photograph shows everybody, the stack is divided until each part has one that does, but
+never through what a stricter rule holds together.
 Only the people a photograph is of count: a passer-by is too small in it to be one.
 
 Among those that show everybody, the one on top is the one that beat the others when somebody
 compared them (`verdicts`), and then the one `taste` scores highest.
 
 Re-running is cheap and safe. It rewrites `stack` in one transaction and never touches
-the owner's own corrections in `state.stack_fix` and `state.stack_cover`. The stacking this
-replaced is in `archive/stacks-2026-12`.
+the owner's own corrections in `state.stack_fix` and `state.stack_cover`. The stackings
+before this one are in `archive/`.
 """
 
 from __future__ import annotations
@@ -45,19 +47,20 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import best, db, details, edits, looks, people, style, taste, together, verdicts
+from photolib import best, db, details, edits, looks, matches, people, style, taste, together, verdicts
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds, and how much of that is the average of
 # all their pairs and not the best one.
-LEVELS = {"subject": 0.0, "row": -1.0, "day": -1.5}
-AVERAGE = {"subject": 0.5, "row": 0.7, "day": 0.7}
+LEVELS = {"subject": 0.6, "row": 0.0, "day": 0.1}
+AVERAGE = {"subject": 0.3, "row": 0.7, "day": 0.7}
 
-SAME = {"alike": 5.2145, "colour": 1.6841, "layout": 0.4941, "whole": -4.2775, "mutual": 11.2498,
-        "apart": -0.2105, "pause": -0.1481}
-SAME_BIAS = -3.5930
-SIMILAR = {"alike": 7.7633, "colour": 1.8436, "layout": 0.5438, "whole": 8.7524, "mutual": 6.1579}
-SIMILAR_BIAS = -15.3074
+SAME = {"alike": -3.2151, "colour": 0.2135, "layout": -0.2554, "whole": 2.0726, "mutual": 5.2724,
+        "known": 7.1057, "found": 1.5625, "apart": -0.0947, "pause": -0.1683}
+SAME_BIAS = -13.6992
+SIMILAR = {"alike": 1.2677, "colour": 1.3128, "layout": 0.0833, "whole": 1.825, "mutual": 4.8511,
+           "known": 4.7914, "found": 1.8054}
+SIMILAR_BIAS = -15.9110
 SAID = 9.0  # what somebody's word counts for, and the most any measurement does
 SURE = 2.0  # groups this alike are one burst, and an answer about one of them goes for them all
 
@@ -66,6 +69,9 @@ SURE = 2.0  # groups this alike are one burst, and an answer about one of them g
 COMPARE = 0.5
 WHOLE = (0.4494, 0.5504)
 MUTUAL = (0.6161, -0.0451)
+# The same for what `matches` says of two that it has not compared.
+KNOWN = (0.8419, -0.0163)
+FOUND = (2.2670, 3.2023)
 
 SESSION_GAP = 600  # seconds; an import looks no further than this for a photograph's twin
 COPY_ALIKE = 0.95  # vectors this close...
@@ -113,8 +119,13 @@ def taken(sort_key: str, source: str | None) -> float:
         return float("nan")
 
 
-def measure(vectors, colours, layouts, parts: list[np.ndarray | None]) -> dict[str, np.ndarray]:
-    """Everything about how alike each two photographs look, as one table for each measure."""
+def measure(
+    vectors, colours, layouts, parts: list[np.ndarray | None],
+    matched: tuple[np.ndarray, np.ndarray] | None = None,
+) -> dict[str, np.ndarray]:
+    """Everything about how alike each two photographs look, as one table for each measure.
+
+    `matched` is `matches.Found.among`."""
     alike = vectors @ vectors.T
     layout = np.stack([np.abs(layouts - row).mean(1) for row in layouts])
     whole, mutual = (slope * alike + start for slope, start in (WHOLE, MUTUAL))
@@ -124,9 +135,12 @@ def measure(vectors, colours, layouts, parts: list[np.ndarray | None]) -> dict[s
         filled = [np.zeros((1, details.SIZE), np.float32) if part is None else part for part in parts]
         whole[one, other], mutual[one, other] = details.compare(filled, one, other)
         whole[other, one], mutual[other, one] = whole[one, other], mutual[one, other]
+    thing, found = (slope * alike + start for slope, start in (KNOWN, FOUND))
+    if matched is not None:
+        thing, found = (np.where(np.isnan(told), guess, told) for told, guess in zip(matched, (thing, found)))
     return {
         "alike": alike, "colour": colours @ colours.T, "layout": np.log(layout + 0.05),
-        "whole": whole, "mutual": mutual,
+        "whole": whole, "mutual": mutual, "known": thing, "found": found,
     }
 
 
@@ -400,6 +414,7 @@ def believe(score: np.ndarray, said: list[tuple[int, int, bool]]) -> np.ndarray:
 def look_alike(
     names: list[str], days: np.ndarray, times: np.ndarray, vectors, colours, layouts,
     parts: list[np.ndarray | None], said: dict[tuple[str, str], tuple[bool, bool]],
+    matched: matches.Found | None = None,
 ) -> dict[str, np.ndarray]:
     """A label for every photograph at each level, by looks alone. `days` is -1 for one that has
     no date, or is a copy, and is left on its own."""
@@ -413,7 +428,8 @@ def look_alike(
         shots = dated[days[dated] == day]
         if len(shots) < 2:
             continue
-        measures = measure(vectors[shots], colours[shots], layouts[shots], [parts[i] for i in shots])
+        measures = measure(vectors[shots], colours[shots], layouts[shots], [parts[i] for i in shots],
+                           matched and matched.among([names[i] for i in shots]))
         thing, look = same(measures, times[shots]), similar(measures)
         place = {names[index]: at for at, index in enumerate(shots)}
         pairs = [
@@ -469,18 +485,40 @@ def by_people(stack: list[int], found: list, answers: list[str | None]) -> list[
     return [(part, [crowd[index] for index in part]) for part in parts.values()]
 
 
+def keeping(
+    stack: list[int], held: np.ndarray, shown: np.ndarray, found: list, answers: list[str | None]
+) -> list[tuple[list[int], list[int]]]:
+    """`by_people`, but what the level before holds together, as `held` names it, stays together.
+
+    Where who is in it would cut through one of its stacks, that stack comes out whole. The
+    photograph on top of it there shows everybody in it, by `shown`, and does here."""
+    parts = by_people(stack, found, answers)
+    under = {index: at for at, (part, _) in enumerate(parts) for index in part}
+    whole: dict[int, list[int]] = {}
+    for index in stack:
+        whole.setdefault(int(held[index]), []).append(index)
+    cut = [part for part in whole.values() if len({under[index] for index in part}) > 1]
+    if not cut:
+        return parts
+    rest = [index for index in stack if index not in set().union(*cut)]
+    return [(part, [shown[index] for index in part]) for part in cut] + (
+        keeping(rest, held, shown, found, answers) if rest else [])
+
+
 def assign(
     photos: list[tuple],
     lost: dict[str, list[tuple[frozenset[str], float]]] | None = None,
     parts: dict[str, bytes] | None = None,
     said: dict[tuple[str, str], tuple[bool, bool]] | None = None,
     made: dict[str, str | None] | None = None,
+    matched: matches.Found | None = None,
 ) -> dict[str, list[tuple[str, str, float]]]:
     """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned.
 
     `lost` is `verdicts.beaten`: a photograph goes down by the most it lost by to any that is
     in its stack and shows as many of its people. So does a copy of it, which nobody was shown.
-    `parts` is `details.read`, `said` is `together.pairs` and `made` is `edits.read`.
+    `parts` is `details.read`, `said` is `together.pairs`, `made` is `edits.read` and `matched`
+    is what `matches` found.
     """
     if not photos:
         return {level: [] for level in LEVELS}
@@ -528,16 +566,18 @@ def assign(
     behind[list(made)] = EVERYBODY / 2
     behind[list(under)] = MADE
     looks_alike = look_alike(
-        names, np.where(alone, -1, days), times, vectors, colours, layouts, detail, said or {})
+        names, np.where(alone, -1, days), times, vectors, colours, layouts, detail, said or {}, matched)
 
     result = {}
+    held, shown_before = np.arange(len(photos)), np.zeros(len(photos))
     for level, labels in looks_alike.items():
         labels = labels[first]
         order = whole[np.argsort(labels[whole], kind="stable")]
         crowd = np.zeros(len(photos))
         for stack in np.split(order, np.flatnonzero(np.diff(labels[order])) + 1):
-            for part, shown in by_people(stack.tolist(), found, answers):
+            for part, shown in keeping(stack.tolist(), held, shown_before, found, answers):
                 labels[part], crowd[part] = part[0], shown
+        held, shown_before = labels.copy(), crowd
         for one, original in under.items():
             labels[one] = labels[original]
         down = np.zeros(len(photos))
@@ -571,7 +611,7 @@ def store(conn: sqlite3.Connection, assigned: dict[str, list[tuple[str, str, flo
 
 def run(
     config: Config | None = None, *, finder=people.load_finder, taster=taste.load_taster,
-    reader=details.load_encoder, seer=best.load_seer, **fill
+    reader=details.load_encoder, seer=best.load_seer, matcher=matches.load_matcher, **fill
 ) -> int:
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db)
@@ -584,6 +624,7 @@ def run(
         count_people(conn)
         taste.fill(conn, config.substrate_root, taster=taster)
         details.fill(conn, config.substrate_root, encoder=reader)
+        matches.fill(conn, config.substrate_root, matcher=matcher)
         edits.fill(conn, config.substrate_root, encoder=fill.get("encoder", looks.load_encoder))
         seer = functools.cache(seer)  # both look through one network, loaded only if there is something new
         best.fill(conn, config.substrate_root, seer=seer)
@@ -595,7 +636,7 @@ def run(
         labels = verdicts.path(config)
         assigned = assign(
             photos, verdicts.beaten(conn, verdicts.read(labels)), details.read(conn),
-            together.pairs(conn, together.read(labels)), edits.read(conn))
+            together.pairs(conn, together.read(labels)), edits.read(conn), matches.Found(conn))
         store(conn, assigned)
         for level, rows in assigned.items():
             print(f"{level:9} {len(rows):,} photographs in {len({r[1] for r in rows}):,} tiles")

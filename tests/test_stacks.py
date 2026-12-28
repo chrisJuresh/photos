@@ -126,6 +126,32 @@ def test_two_things_that_look_alike_are_one_subject_only_where_their_parts_match
     assert stack["castle"] == stack["nearer"] != stack["another"]
 
 
+def test_the_larger_network_knows_a_thing_again_where_the_smaller_does_not():
+    class Matched:
+        def __init__(self, score):
+            self.score = score
+
+        def among(self, names):
+            return np.full((2, 2), self.score, np.float32), np.full((2, 2), 6 * self.score, np.float32)
+
+    seed, shared = np.random.default_rng(5), np.eye(384)
+    photos = [photo(name, i * 20, unit(shared[0] * 0.6 ** 0.5 + shared[i + 1] * 0.4 ** 0.5))
+              for i, name in enumerate(["front", "side"])]
+    parts = {name: details.pack(seed.normal(size=(100, 384)).astype(np.float32)).tobytes() for name in ("front", "side")}
+    for score, tiles in ((0.95, 1), (0.1, 2)):
+        rows = stacks.assign(photos, parts=parts, matched=Matched(score))["subject"]
+        assert len({stack for _, stack, _ in rows}) == tiles
+
+
+def test_what_a_stricter_rule_holds_together_is_never_divided_by_who_is_in_it(monkeypatch):
+    """One of the four is said to be of somebody else, which the looser rule would divide by."""
+    held = np.array([0, 0, 2, 3])
+    monkeypatch.setattr(stacks, "by_people", lambda stack, found, answers: (
+        [([0], [1]), (stack[1:], [1] * (len(stack) - 1))] if 0 in stack else [(stack, [1] * len(stack))]))
+    kept = stacks.keeping([0, 1, 2, 3], held, np.array([7, 8, 9, 9]), [], [])
+    assert kept == [([0, 1], [7, 8]), ([2, 3], [1, 1])]
+
+
 def test_what_somebody_said_of_a_pair_beats_what_it_looks_like():
     a, b = scene(1), scene(2)
     photos = [photo("a1", 0, near(a, 0.1)), photo("a2", 5, near(a, 0.1)), photo("b", 9, b, palette=9)]
