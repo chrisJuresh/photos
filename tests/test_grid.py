@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -2168,3 +2170,17 @@ def test_a_refused_rebuild_never_reaches_the_job(grid):
     assert rebuild_post(grid, origin=False)[0] == 403
     assert get_json(grid.port, "/api/triage/rebuild")["state"] == "idle"
     assert calls == []
+
+
+def test_a_burst_of_connections_waits_to_be_accepted():
+    # Nothing accepts them here, as when the server is busy with something else for a moment.
+    server = ThreadingHTTPServer.__new__(GridServer)
+    ThreadingHTTPServer.__init__(server, ("127.0.0.1", 0), GridHandler)
+    waiting = []
+    try:
+        for _ in range(40):
+            waiting.append(socket.create_connection(server.server_address, timeout=2))
+    finally:
+        for one in waiting:
+            one.close()
+        server.server_close()
