@@ -40,6 +40,9 @@ screens. Timings are from the real catalog of about 24,500 tiles.
   page is a slice of it. Both numbers in the count pane come from that pass.
 - The cover is the owner's choice if it is in the view, and otherwise the member with the
   highest score. It is picked per view because which members are present depends on the filters.
+  While the Style sliders are moved it is the best match for them instead, but only of those that
+  are otherwise as fit to be on top (`browse.standing`): showing everybody, and not an edit. Best and
+  Worst photos show the same one.
 
 ## Triage
 

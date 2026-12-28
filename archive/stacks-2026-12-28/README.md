@@ -4,7 +4,7 @@ The three rules (`subject`, `row`, `day`) are the same. What changed is how two 
 scored: this version knew only `looks` and `details`, both from DINOv2 (ViT-S/14), and lost track
 of a thing when the camera went round it. `photolib/matches.py` added DINOv3 and ELViS to them.
 
-- `stacks.py` is `photolib/stacks.py` as it was at `b76e62f`, the last commit before the change.
+- `stacks.py` is `photolib/stacks.py` as it was at `d42c0bc`, the last commit before the change.
 - `test_stacks.py.txt` is its tests, renamed so that pytest does not collect them.
 - The stacks it had made are in `E:\photolib\archive\stacks-2026-12-28.sqlite3`, a table with the same
   columns as the catalog's `stack`. They are not in git.

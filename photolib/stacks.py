@@ -29,7 +29,9 @@ never through what a stricter rule holds together.
 Only the people a photograph is of count: a passer-by is too small in it to be one.
 
 Among those that show everybody, the one on top is the one that beat the others when somebody
-compared them (`verdicts`), and then the one `taste` scores highest.
+compared them (`verdicts`: Opus's word, then Sonnet's, and the owner's old picks only where neither
+looked), and then the one `taste` scores highest. On the 100 stacks both looked at, that is the one
+Opus would have for 75 of the 85 it had a favourite in going by Sonnet and `taste` alone.
 
 Re-running is cheap and safe. It rewrites `stack` in one transaction and never touches
 the owner's own corrections in `state.stack_fix` and `state.stack_cover`. The stackings
@@ -92,6 +94,8 @@ CLEAR_FACE = 0.1  # one this tall has its full say, a smaller one half, a larger
 TWICE = 0.8  # of a body inside another: the detector found one person twice
 EVERYBODY = 100.0  # what each person adds to a cover's score: more than taste and verdicts ever can
 MADE = 1e6  # what an edit is behind its original by: more than people, taste and verdicts together
+BEATEN = 0.5  # how far above a photograph the ones that beat it go
+RAISED, PASSES = 20.0, 8  # as high as that can take one: less than half of what being an edit costs
 UNSCORED = -20.0  # a photograph `taste` has not seen goes under every one it has
 
 _PHOTOS = """
@@ -505,9 +509,26 @@ def keeping(
         keeping(rest, held, shown, found, answers) if rest else [])
 
 
+def raised(scores: np.ndarray, contests: list[tuple[int, list[int]]]) -> np.ndarray:
+    """The scores with the winners of each `(loser, winners)` above the loser and in the order they
+    were in. One raised may have beaten another, so it is gone over again; a few that beat each
+    other in a ring would go on rising, so not for ever, and never past `RAISED`."""
+    scores = scores.copy()
+    for _ in range(PASSES):
+        settled = True
+        for loser, winners in contests:
+            short = scores[loser] + BEATEN - scores[winners].min()
+            if short > 1e-9:
+                scores[winners] += short
+                settled = False
+        if settled:
+            break
+    return np.minimum(scores, RAISED)
+
+
 def assign(
     photos: list[tuple],
-    lost: dict[str, list[tuple[frozenset[str], float]]] | None = None,
+    lost: dict[str, list[frozenset[str]]] | None = None,
     parts: dict[str, bytes] | None = None,
     said: dict[tuple[str, str], tuple[bool, bool]] | None = None,
     made: dict[str, str | None] | None = None,
@@ -515,8 +536,9 @@ def assign(
 ) -> dict[str, list[tuple[str, str, float]]]:
     """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned.
 
-    `lost` is `verdicts.beaten`: a photograph goes down by the most it lost by to any that is
-    in its stack and shows as many of its people. So does a copy of it, which nobody was shown.
+    `lost` is `verdicts.beaten`: the photographs one lost to, if they are in its stack and show as
+    many of its people, go up until they are above it. So they do above a copy of it, which nobody
+    was shown. Going up and not down keeps them above everything `taste` put below it, too.
     `parts` is `details.read`, `said` is `together.pairs`, `made` is `edits.read` and `matched`
     is what `matches` found.
     """
@@ -547,10 +569,13 @@ def assign(
     under = {one: other for one, other in made.items() if other is not None}
     losses = []
     for name, defeats in (lost or {}).items():
-        for best, by in defeats if name in place else ():
+        for best in defeats if name in place else ():
             winners = {place[one] for one in best if one in place} - set(made)
             copied = {i for i in twins.get(place[name], ()) if not winners & {i, *twins[i]}}
-            losses += [(loser, winners, by) for loser in {place[name], *copied}]
+            # A copy of one that won goes up with it, unless it is a copy of the one that lost too.
+            theirs = {place[name], *twins.get(place[name], ())}
+            winners |= {i for one in winners for i in twins.get(one, ())} - theirs - set(made)
+            losses += [(loser, winners) for loser in sorted({place[name], *copied})]
 
     days = np.where(np.isnan(times), -1, np.nan_to_num(times) // 86400).astype(int)
     # Two moments of one day are two photographs, however alike: a burst is not copies.
@@ -580,15 +605,17 @@ def assign(
         held, shown_before = labels.copy(), crowd
         for one, original in under.items():
             labels[one] = labels[original]
-        down = np.zeros(len(photos))
-        for loser, winners, by in losses:
-            if any(labels[one] == labels[loser] and crowd[one] >= crowd[loser] for one in winners):
-                down[loser] = max(down[loser], by)
+        contests = []
+        for loser, winners in losses:
+            here = [one for one in sorted(winners) if labels[one] == labels[loser] and crowd[one] >= crowd[loser]]
+            if here:
+                contests.append((loser, here))
+        liked = raised(scores, contests)
         earliest: dict[int, str] = {}
         for index in whole:  # photos are in capture order
             earliest.setdefault(int(labels[index]), names[index])
         result[level] = [
-            (names[index], earliest[int(label)], float(scores[index] - down[index] + EVERYBODY * crowd[index] - behind[index]))
+            (names[index], earliest[int(label)], float(liked[index] + EVERYBODY * crowd[index] - behind[index]))
             for index, label in enumerate(labels)
         ]
     return result
