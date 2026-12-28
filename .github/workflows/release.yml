@@ -59,14 +59,13 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - run: npm ci
-        working-directory: ui
-      - run: npm run check
-        working-directory: ui
-      - run: npm run build
-        working-directory: ui
+      # The build refuses a main checkout (ui/vite.config.js), which is what this one is.
+      - run: git worktree add --detach "$RUNNER_TEMP/client"
+      - run: npm ci && npm run check && npm run build
+        working-directory: ${{ runner.temp }}/client/ui
       - name: The committed bundle is what the source builds to
         run: git diff --exit-code --stat -- photolib/static
+        working-directory: ${{ runner.temp }}/client
 
   image:
     name: Image
