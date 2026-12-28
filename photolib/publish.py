@@ -34,7 +34,7 @@ import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
-from photolib import db, sealed, webpics
+from photolib import db, mix, sealed, webpics
 from photolib.backup import Progress, _retry, _stamp
 from photolib.backup_target import Item, SshTarget, TargetError, batches, open_target
 from photolib.config import Config, hosted_root, load, substrate_path
@@ -90,6 +90,11 @@ _TABLES = (
     (
         "best (sha256 TEXT PRIMARY KEY, score REAL) WITHOUT ROWID",
         f"SELECT substr(sha256, 1, {SHORT}), score FROM best WHERE sha256 IN (SELECT rep_sha256 FROM photo)",
+    ),
+    (
+        f"style (sha256 TEXT PRIMARY KEY, {' REAL, '.join(mix.COLUMNS)} REAL) WITHOUT ROWID",
+        f"SELECT substr(sha256, 1, {SHORT}), {', '.join(mix.COLUMNS)} FROM style"
+        " WHERE sha256 IN (SELECT rep_sha256 FROM photo)",
     ),
     (
         "people (sha256 TEXT PRIMARY KEY, subjects INTEGER) WITHOUT ROWID",

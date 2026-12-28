@@ -169,6 +169,7 @@ class Site:
             "checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth",
             "checkpoints/photolib_taste_1.pth",
             "checkpoints/photolib_best_1.pth",
+            "checkpoints/photolib_style_1.pth",
             "checkpoints/unrelated.pth",
             "facebookresearch_dinov2_main/hubconf.py",
             "facebookresearch_dinov2_main/dinov2/hub/__init__.py",
@@ -363,6 +364,7 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
     people = pytest.importorskip("photolib.people")
     taste = pytest.importorskip("photolib.taste")
     best = pytest.importorskip("photolib.best")
+    style = pytest.importorskip("photolib.style")
     assert set(backup.MODEL_FILES) == {
         f"checkpoints/{looks.MODEL}_pretrain.pth",
         f"checkpoints/{looks.FACE_FILE}",
@@ -370,6 +372,7 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
         f"checkpoints/{people.BODY_FILE}",
         f"checkpoints/{taste.MODEL_FILE}",
         f"checkpoints/{best.MODEL_FILE}",
+        f"checkpoints/{style.MODEL_FILE}",
     }
 
 

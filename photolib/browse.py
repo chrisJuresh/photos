@@ -38,6 +38,8 @@ import re
 from dataclasses import dataclass, replace
 from datetime import date
 
+from photolib import mix
+
 # The two scalars that live inside `file.quality` as JSON rather than in a
 # column of their own. json1 is compiled into the stdlib's SQLite (3.50.4 here),
 # and extracting one costs ~50 ms over the tile set on top of the row read --
@@ -132,6 +134,7 @@ SORTS: dict[str, Sort] = {
 }
 
 DEFAULT_SORT = "newest"
+MIXED = ("best", "worst")  # the sorts the sliders move
 
 # A cursor key, per sort. The time pattern is the original one: an ISO timestamp
 # and the '-' sentinel undated photos sort on, and nothing else.
@@ -307,14 +310,20 @@ class Query:
     stack: bool = False
     level: str = DEFAULT_LEVEL
     day: str | None = None  # YYYY-MM-DD, one calendar day
+    mix: tuple[tuple[str, int], ...] = ()  # the sliders moved, on the sorts `best` scores
 
     @property
     def ordering(self) -> Sort:
-        return SORTS[self.sort]
+        sort = SORTS[self.sort]
+        if not self.mix:
+            return sort
+        last = NULL_NUMBER if sort.descending else -NULL_NUMBER
+        return replace(sort, key=f"coalesce({mix.score(self.mix)}, {last})")
 
     def unstacked(self) -> Query:
-        """The same view ungrouped. `total` counts photographs, which no grouping changes."""
-        return replace(self, stack=False, level=DEFAULT_LEVEL)
+        """The same view ungrouped. `total` counts photographs, which no grouping changes, nor
+        any mix."""
+        return replace(self, stack=False, level=DEFAULT_LEVEL, mix=())
 
 
 def _tokens(field: str, values: list[str], *, split: bool) -> tuple[str, ...]:
@@ -358,6 +367,11 @@ def parse(params: dict[str, list[str]], *, kinds: tuple[str, ...]) -> Query:
     if any(not value.isdigit() or not 1 <= int(value) <= 12 for value in raw_months):
         raise BadFilter("month")
 
+    sort = parse_sort(params.get("sort", []))
+    moved = mix.parse(params.get("mix", []))
+    if moved is None or (moved and sort not in MIXED):
+        raise BadFilter("mix")
+
     return Query(
         kinds=kinds,
         enums=tuple(enums),
@@ -365,10 +379,11 @@ def parse(params: dict[str, list[str]], *, kinds: tuple[str, ...]) -> Query:
         years=tuple(sorted(years)),
         months=tuple(sorted({int(value) for value in raw_months})),
         roots=_tokens("root", params.get("root", []), split=False),
-        sort=parse_sort(params.get("sort", [])),
+        sort=sort,
         stack=parse_stack(params.get("stack", [])),
         level=parse_level(params.get("level", [])),
         day=parse_day(params.get("day", [])),
+        mix=moved,
     )
 
 
@@ -699,6 +714,13 @@ def _taste(score: float | None) -> list[str]:
         ("bottom25", score < BOTTOM_QUARTER)) if inside]
 
 
+def _styled(conn) -> bool:
+    """Whether there is anything for the sliders to move. A site published before they were has
+    no table for them."""
+    table = conn.execute("SELECT 1 FROM main.sqlite_master WHERE name = 'style'").fetchone()
+    return bool(table and conn.execute("SELECT 1 FROM style LIMIT 1").fetchone())
+
+
 def facets(conn) -> dict:
     """Every dimension, its values, and how many tiles each holds.
 
@@ -772,6 +794,7 @@ def facets(conn) -> dict:
         "sorts": [
             {"value": name, "label": sort.label} for name, sort in SORTS.items()
         ],
+        "mix": {"sorts": MIXED, "groups": mix.offered()} if _styled(conn) else None,
         "dimensions": [
             {
                 "name": name,

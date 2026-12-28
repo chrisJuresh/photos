@@ -334,3 +334,31 @@ def test_zoom_goes_a_step_at_a_time_and_stops_at_the_ends():
     assert call(zoom, "beyond", 220, -1) == 165
     assert call(zoom, "beyond", 380, 1) is None
     assert call(zoom, "beyond", 95, -1) is None
+
+
+@pytest.mark.parametrize("beside", [False, True])
+@pytest.mark.parametrize("order", [None, "newest"])
+@pytest.mark.parametrize("avail", [347, 844])
+def test_a_phone_has_no_empty_space(avail, order, beside):
+    """Upright or on its side, whatever the days hold, to the last row."""
+    shapes = [(3, 2), (2, 3), (4, 3), (3, 4)]
+    pick = random.Random(4)
+    counts = [1, 1, 20, 1, 5, 1, 2, 31, 1]
+    items = [
+        item for at, count in enumerate(counts) for _ in range(count)
+        for item in day(f"2026-03-{20 - at}", 1, *pick.choice(shapes))
+    ]
+    for end in range(len(items) - 12, len(items) + 1):
+        for row in pack(items[:end], avail=avail, look="deck", order=order, beside=beside):
+            assert row["boxes"][-1]["x"] + row["boxes"][-1]["w"] == avail
+            assert not row["loose"]
+
+
+def test_very_wide_photographs_do_not_make_a_row_tall():
+    """It stops a little short of the edge, though its day goes on."""
+    wide = [(3, 4), (4, 1), (1, 1), (1, 1), (1, 1), (27, 10), (5, 1), (27, 20), (27, 10), (5, 1)]
+    items = [item for w, h in wide for item in day("2022-01-08", 1, w, h)] + day("2022-01-08", 40, 1, 1)
+    first = pack(items, avail=1972, tall=165)[0]
+    assert first["loose"]
+    assert first["height"] == 160
+    assert first["boxes"][-1]["x"] + first["boxes"][-1]["w"] > 1972 * 0.8

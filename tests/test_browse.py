@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 import synthetic
 
-from photolib import browse, db, migrate
+from photolib import browse, db, migrate, mix
 from photolib.grid import parse_kinds
 
 # id, kind, ext, sort_key, w, h, size, camera, lens, taken_src, gps, quality
@@ -58,6 +58,10 @@ RESOLUTION = {1: "huge", 2: "large", 4: "icon", 5: "medium", 6: "small", 7: "hug
 TASTE = {1: -0.16907051205635071, 2: 1.6441607131958008,  # just inside the top tenth
          4: 0.5, 5: -3.2237024307250977,
          6: 0.5, 7: 0.9213242530822754, 8: 4.349644660949707}
+
+# Three of the sliders' scores for the same tiles; the rest are all 0.
+STYLE = {1: {"moody": 2.0}, 2: {"moody": -1.0}, 4: {"moody": 1.0}, 5: {"moody": 3.0, "warm": 1.0},
+         6: {"moody": 1.0}, 7: {"warm": 2.0}, 8: {"warm": -2.0}}
 
 # How many people each is of. Tile 4 is not looked at yet, 8 is and has not been counted.
 PEOPLE = {1: 0, 2: 1, 5: 2, 6: 3, 7: 5, 8: None}
@@ -110,6 +114,9 @@ def catalog(tmp_path_factory) -> sqlite3.Connection:
         conn.execute("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)", (sha, photo_id))
         if photo_id in TASTE:
             conn.execute("INSERT INTO best VALUES (?, 1, ?)", (sha, TASTE[photo_id]))
+            conn.execute(f"INSERT INTO style (sha256, version, {', '.join(mix.COLUMNS)})"
+                         f" VALUES (?, 1{', ?' * len(mix.COLUMNS)})",
+                         (sha, *(STYLE[photo_id].get(name, 0.0) for name in mix.COLUMNS)))
         if photo_id in PEOPLE:
             conn.execute("INSERT INTO people (sha256, version, found, subjects) VALUES (?, 1, x'', ?)",
                          (sha, PEOPLE[photo_id]))
@@ -283,15 +290,16 @@ def test_each_sort_orders_exactly(catalog, name, expected):
     assert ids(catalog, view(sort=name)) == expected
 
 
-@pytest.mark.parametrize("name", sorted(browse.SORTS))
-def test_each_sort_pages_to_exhaustion_without_gap_or_repeat(catalog, name):
+@pytest.mark.parametrize("name, moved", [*((name, []) for name in sorted(browse.SORTS)),
+                                         ("best", "moody:35,warm:-70"), ("worst", "insta:0,moody:33")])
+def test_each_sort_pages_to_exhaustion_without_gap_or_repeat(catalog, name, moved):
     """One tile per page, eight pages, off the sort's own keyset cursor.
 
     A page size of one puts a boundary between every pair of rows, including
     every tie, which is where a cursor that cannot distinguish two equal keys
     either repeats a row for ever or skips the rest of the tie.
     """
-    query = view(sort=name)
+    query = view(sort=name, mix=moved)
     sort = query.ordering
     seen: list[int] = []
     cursor = None
@@ -309,6 +317,63 @@ def test_each_sort_pages_to_exhaustion_without_gap_or_repeat(catalog, name):
         cursor = browse.parse_cursor(sort, [str(key)], [str(photo_id)])
     assert seen == ids(catalog, query)
     assert len(seen) == len(TILES)
+
+
+@pytest.mark.parametrize("moved, best, worst", [
+    # Moody alone: 4 and 6 tie on 1, and 7 and 8 on 0.
+    ("insta:0,moody:50", [5, 1, 6, 4, 8, 7, 2, 3], [2, 7, 8, 4, 6, 1, 5, 3]),
+    # The other way is the other way up, apart from the video, which has no score.
+    ("insta:0,moody:-50", [2, 8, 7, 6, 4, 1, 5, 3], [5, 1, 4, 6, 7, 8, 2, 3]),
+    ("insta:0,moody:100,warm:-100", [8, 5, 1, 6, 4, 2, 7, 3], [7, 2, 4, 6, 1, 5, 8, 3]),
+    # Nothing counts at all, which is a tie and still an order.
+    ("insta:0", [8, 7, 6, 5, 4, 2, 1, 3], [1, 2, 4, 5, 6, 7, 8, 3]),
+])
+def test_the_sliders_reorder_best_and_worst(catalog, moved, best, worst):
+    assert ids(catalog, view(sort="best", mix=moved)) == best
+    assert ids(catalog, view(sort="worst", mix=moved)) == worst
+
+
+def test_a_poor_photograph_loses_by_it_in_any_mix_that_does_not_ask_for_poor_ones(catalog):
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("CREATE TABLE f (sha256); CREATE TABLE best (sha256, score);"
+                       "CREATE TABLE style (sha256, moody, quality);"
+                       "INSERT INTO f VALUES ('black'), ('good'), ('fair');"
+                       "INSERT INTO best VALUES ('black', 0), ('good', 0), ('fair', 0);"
+                       "INSERT INTO style VALUES ('black', 3, -3), ('good', 2, 2), ('fair', 1, 0);")
+
+    def order(moved):
+        key = mix.score(mix.parse([moved]))
+        return [row[0] for row in conn.execute(f"SELECT sha256 FROM f ORDER BY {key} DESC")]
+
+    assert order("insta:0,moody:100") == ["good", "fair", "black"]
+    assert order("insta:0,moody:100,quality:-100") == ["black", "fair", "good"]
+
+
+def test_sliders_left_where_they_start_are_best_photos_as_it_was(catalog):
+    untouched = view(sort="best", mix="insta:100,moody:0")
+    assert untouched == view(sort="best")
+    assert ids(catalog, untouched) == ids(catalog, view(sort="best"))
+
+
+def test_a_mix_adds_to_the_instagram_score_unless_that_is_turned_down(catalog):
+    order = ids(catalog, view(sort="best", mix="moody:1"))
+    assert [i for i in order if i not in (4, 6)] == [i for i in ids(catalog, view(sort="best")) if i not in (4, 6)]
+
+
+@pytest.mark.parametrize("sort, mix_", [
+    ("best", "nosuch:10"), ("best", "moody:101"), ("best", "moody:-101"), ("best", "moody:1.5"), ("best", "moody"),
+    ("best", "moody:10,moody:20"), ("best", "moody:1) or (1=1"), ("best", "moody:10\n"), ("newest", "moody:10")])
+def test_a_mix_that_is_not_one_is_refused(sort, mix_):
+    with pytest.raises(browse.BadFilter):
+        view(sort=sort, mix=mix_)
+
+
+def test_the_table_has_a_column_for_every_slider(catalog):
+    columns = {row[1] for row in catalog.execute("PRAGMA table_info(style)")}
+    assert columns == {"sha256", "version", *mix.COLUMNS}
+    offered = [slider for group in browse.facets(catalog)["mix"]["groups"] for slider in group["sliders"]]
+    assert [slider["name"] for slider in offered] == ["insta", *mix.COLUMNS]
+    assert all(slider["label"] and slider["about"] for slider in offered)
 
 
 # -- the menu and the filter agree ---------------------------------------

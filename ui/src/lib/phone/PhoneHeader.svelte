@@ -9,6 +9,7 @@
   import FilterPanel from "../FilterPanel.svelte";
   import { chosen, offered } from "../filters.js";
   import { refract } from "../glass.js";
+  import MixPanel from "../MixPanel.svelte";
   import StackPanel from "../StackPanel.svelte";
   import { current, set } from "../theme.js";
   import Icon from "./Icon.svelte";
@@ -31,6 +32,9 @@
     selectedTally = { stacks: 0, photos: 0 },
     onfilter = () => {},
     onsort = () => {},
+    mixes = null,
+    mix = {},
+    onmix = () => {},
     ondates = () => {},
     onstack = () => {},
     onzoom = () => {},
@@ -44,7 +48,7 @@
     onsignout = null, // only on the hosted site
   } = $props();
 
-  let menu = $state(""); // "" | "filters" | "sort" | "stacks" | "zoom"
+  let menu = $state(""); // "" | "filters" | "sort" | "mix" | "stacks" | "zoom"
   let from = $state(0);
   let opener = null;
   let title = $state(null);
@@ -59,7 +63,7 @@
 
   // Each order is followed by its opposite, so they are five things to sort by and two ways
   // round for each.
-  const KINDS = { newest: "Date", largest: "File size", biggest: "Resolution", best: "Quality", sharpest: "Sharpness" };
+  const KINDS = { newest: "Date", largest: "File size", biggest: "Resolution", best: "Best photos", sharpest: "Sharpness" };
   const sorts = $derived(facets?.sorts ?? []);
   const kinds = $derived(
     sorts.flatMap((entry, at) =>
@@ -200,6 +204,7 @@
   {:else}
     {@render opens("filters", "filter", "Filters", chips.length)}
     {@render opens("sort", "sort", "Sort")}
+    {#if mixes}{@render opens("mix", "mix", "Style")}{/if}
     {@render views()}
     {@render does("select", "Select", () => onselecting(true))}
   {/if}
@@ -262,6 +267,10 @@
         </section>
       {/if}
     </div>
+  </PhonePanel>
+{:else if menu === "mix" && mixes}
+  <PhonePanel label="Style" {from}>
+    <div class="styles"><MixPanel groups={mixes} {mix} {onmix} /></div>
   </PhonePanel>
 {:else if menu === "stacks"}
   <PhonePanel label="Stacks" {from}>
@@ -521,6 +530,36 @@
 
   .sorts section + section {
     padding-top: 16px;
+  }
+
+  /* Low enough to see the photographs change above it. */
+  .styles {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: min(46dvh, 400px);
+  }
+
+  .styles :global(header) {
+    padding: 16px 24px 4px;
+  }
+
+  .styles :global(h2) {
+    font-size: 18px;
+    font-weight: 650;
+  }
+
+  .styles :global(.scroll) {
+    padding: 8px 24px 16px;
+  }
+
+  .styles :global(.legend) {
+    padding-inline: 0;
+  }
+
+  .styles :global(label),
+  .styles :global(.track) {
+    min-height: 40px;
   }
 
   /* The switch's row is this one's heading. */

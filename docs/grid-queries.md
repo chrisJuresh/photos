@@ -17,6 +17,10 @@ screens. Timings are from the real catalog of about 24,500 tiles.
   stack by the cover it shows. Other sorts place it by its first member. The Best photos filter
   cuts the same score at fixed percentiles, measured for that version of the model. `taste` only
   picks covers: fitted to Instagram it picked them worse, so the two are separate.
+- `mix=moody:40,insta:0` on those two sorts is the Style sliders: a weighted sum of `best` and the
+  columns of `style`, written out as the sort key (`mix.py`). Only sliders moved from where they
+  start are in it, so no `mix` is Best photos as it is. Any other also takes points off what
+  `quality` puts below the middle, or a style brings up black frames. Filters and counts ignore it.
 - The People filter reads `people.subjects`, which `photolib.stacks` counts. Until it has run, a
   photograph is in none of its options.
 - **`total` costs 230-400 ms whatever the filter**, so it is memoised per filter set

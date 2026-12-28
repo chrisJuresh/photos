@@ -66,7 +66,7 @@ def test_each_photograph_is_scored_once_from_both_views_of_it(conn, tmp_path, mo
         add(conn, tmp_path, name, shade, preview=name != names[2])
     file = tmp_path / best.MODEL_FILE
     monkeypatch.setattr(best, "model_file", lambda: file)
-    monkeypatch.setattr(best, "load_weights", lambda: {
+    monkeypatch.setattr(best, "load_weights", lambda _: {
         "seen": np.array([1.0, 0.0]), "vector": np.full(384, 1 / 384), "bias": np.float32(0.5)})
     looked = []
 

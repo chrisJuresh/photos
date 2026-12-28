@@ -98,7 +98,7 @@ def fill(conn: sqlite3.Connection, substrate_root: Path, *, seer: Callable[[], C
     if see is None:
         print(f"Best photos stays as it was: {MODEL_FILE} or {taste.MODEL_FILE} is not in torch hub's cache", flush=True)
         return 0
-    weights = load_weights()
+    weights = load_weights(model_file())
     scored = 0
     for names, seen in features(vectors, substrate_root, see):
         scores = score(seen, np.stack([np.frombuffer(vectors[name], "<f4") for name in names]), weights)
@@ -111,10 +111,10 @@ def fill(conn: sqlite3.Connection, substrate_root: Path, *, seer: Callable[[], C
     return scored
 
 
-def load_weights() -> dict[str, np.ndarray]:
+def load_weights(file: Path) -> dict[str, np.ndarray]:
     import torch
 
-    return {name: value.numpy() for name, value in torch.load(model_file(), map_location="cpu", weights_only=True).items()}
+    return {name: value.numpy() for name, value in torch.load(file, map_location="cpu", weights_only=True).items()}
 
 
 def score(seen: np.ndarray, vectors: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray:
