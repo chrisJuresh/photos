@@ -7,6 +7,7 @@
   // The filters: what there is to filter by on one side, its values on the other. What they
   // are called and what they hold comes from `/api/facets`.
   import { count } from "./api.js";
+  import { isOn, pick } from "./filters.js";
 
   let {
     dimensions = [],
@@ -35,7 +36,7 @@
   const open = $derived(
     dimensions.find((dimension) => dimension.name === at) ??
       dimensions.find((dimension) => chosen(dimension.name).length > 0) ??
-      dimensions.find((dimension) => dimension.options.length > 3) ?? // a list worth a look
+      dimensions.find(({ one, options }) => !one && options.length > 3) ?? // a list worth a look
       dimensions[0],
   );
   const words = $derived(search.trim().toLowerCase().split(/\s+/));
@@ -56,14 +57,6 @@
     event.preventDefault();
     event.stopPropagation();
     search = "";
-  }
-
-  function toggle(value) {
-    const current = chosen(open.name);
-    onfilter(
-      open.name,
-      current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
-    );
   }
 </script>
 
@@ -109,19 +102,19 @@
         />
       {/if}
 
-      <div class="list">
+      <div class="list" role={open.one ? "radiogroup" : null} aria-label={open.one ? open.title : null}>
         {#each options as option (option.value)}
-          {@const on = chosen(open.name).includes(option.value)}
+          {@const on = isOn(open, filters, option.value)}
           <button
             class="item"
             class:on
-            role="checkbox"
+            role={open.one ? "radio" : "checkbox"}
             aria-checked={on}
             data-item
             title={option.label}
-            onclick={() => toggle(option.value)}
+            onclick={() => onfilter(open.name, pick(open, filters, option.value))}
           >
-            <span class="box" aria-hidden="true"></span>
+            <span class={open.one ? "tickmark" : "box"} aria-hidden="true"></span>
             <span class="name">{option.label}</span>
             {#if option.count !== null}<span class="n">{count(option.count)}</span>{/if}
           </button>
