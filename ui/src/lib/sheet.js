@@ -33,6 +33,7 @@ import {
   cards,
   dayOf,
   headings,
+  outgrows,
   rowBoxes,
   stackRows,
   STRAY,
@@ -114,6 +115,9 @@ const STILL_MS = 120;
 // The tiles come back after this long: placing them is work, and a hand that only paused
 // would see it as a catch in the next movement.
 const REST_MS = 450;
+
+// How many large pictures are read and decoded at once, for tiles that outgrow a thumbnail.
+const SHARPENERS = 4;
 
 // A tile's inner elements, by the tile element that owns them.
 const parts = new WeakMap();
@@ -262,7 +266,7 @@ export function createSheet(canvas, sentinel, options) {
     img.addEventListener("error", () => el.classList.add("missing"));
     photo.appendChild(img);
     el.appendChild(photo);
-    parts.set(el, { img, photo, cards: [], frames: [], kept: false, w: 0, h: 0, tally: null, asked: false });
+    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
     if (options.extend) options.extend(el);
     return el;
   }
@@ -277,6 +281,7 @@ export function createSheet(canvas, sentinel, options) {
       // the browser builds an element of its own inside an image that loses it.
       if (!img.complete) img.removeAttribute("src");
     }
+    blunt(bits);
     bits.asked = false;
     el.classList.remove("loaded", "missing", "error", "found");
     bits.photo.style.backgroundImage = "";
@@ -364,6 +369,56 @@ export function createSheet(canvas, sentinel, options) {
     });
   }
 
+  // The 1536px picture over the thumbnail, on the tiles near the window that are too large
+  // for theirs. Only while the sheet is slow enough to be looked at, and the nearest to the
+  // middle first. The thumbnail stays under it, so the tile is never without a picture.
+  const dull = new Set(); // hashes that have no such picture
+  let sharpening = 0;
+
+  function sharpen(top = origin()) {
+    if (!options.sharp || !active || zoom || speed >= PEEK_SPEED) return;
+    const vh = window.innerHeight;
+    const near = [];
+    for (const [index, el] of mounted) {
+      const bits = parts.get(el);
+      const item = items[index];
+      if (!bits.sharp && (dull.has(item.s) || !outgrows(item, bits.w, bits.h, devicePixelRatio))) continue;
+      const away = Math.abs(bits.y + bits.h / 2 - top - vh / 2) - bits.h / 2;
+      // They are 6 MB each once decoded.
+      if (bits.sharp && away > vh * 1.5) blunt(bits);
+      else if (!bits.sharp && away < vh) near.push({ el, item, away });
+    }
+    near.sort((a, b) => a.away - b.away);
+    for (const { el, item } of near.slice(0, SHARPENERS - sharpening)) focus(parts.get(el), item.s);
+  }
+
+  async function focus(bits, s) {
+    const img = new Image();
+    bits.sharp = img;
+    img.alt = "";
+    img.draggable = false;
+    img.src = "/d/" + s + ".webp";
+    sharpening++;
+    try {
+      await img.decode();
+      if (bits.sharp === img) bits.img.after(img);
+    } catch {
+      if (bits.sharp === img) {
+        bits.sharp = null;
+        dull.add(s);
+      }
+    }
+    sharpening--;
+    sharpen();
+  }
+
+  function blunt(bits) {
+    if (!bits.sharp) return;
+    bits.sharp.remove();
+    if (!bits.sharp.complete) bits.sharp.removeAttribute("src"); // calls off the request
+    bits.sharp = null;
+  }
+
   const place = ({ y, s }) => `translateY(${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
 
   // Ask for the pictures behind the covers near the window.
@@ -390,12 +445,15 @@ export function createSheet(canvas, sentinel, options) {
   let lastAt = 0;
   let speed = 0; // px per ms
   function pacePeeks(top) {
-    if (speed < PEEK_SPEED) askPeeks(top);
-    else {
+    if (speed < PEEK_SPEED) {
+      askPeeks(top);
+      sharpen(top);
+    } else {
       clearTimeout(peekTimer);
       peekTimer = setTimeout(() => {
         speed = 0;
         askPeeks();
+        sharpen();
       }, PEEK_REST_MS);
     }
   }
@@ -429,6 +487,7 @@ export function createSheet(canvas, sentinel, options) {
       if (!el.isConnected) canvas.appendChild(el);
       mounted.set(index, el);
     }
+    parts.get(el).y = y;
     el.style.width = w + "px";
     el.style.height = h + "px";
     el.style.transform = "translate(" + x + "px," + y + "px)";

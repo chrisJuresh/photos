@@ -315,6 +315,7 @@
       thumbHash: thumbHashToDataURL,
       average: averageColour,
       readAhead: !triage,
+      sharp: !triage, // most of what triage lists has no large picture
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,
       look: untrack(() => look),
