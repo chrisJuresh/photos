@@ -681,15 +681,20 @@ export function refract(node) {
     node.style.setProperty("--glass-post", live.blurEdge ? url : "");
   }
 
-  // The settings with this pane's own corner in them. `shapeRadius` is the bar's,
-  // and a pane the stylesheet rounds differently — the panels hanging off the bar
-  // — says so in `--glass-radius`; the map and the glare have to bend and light
-  // the corner that is painted, not the bar's. Only a length is taken: the
-  // overlay's round arrows say `50%`, which the clamp to half the pane already
-  // draws from the tuned radius.
+  // The settings with this pane's own corner in them, radius and curve. Those in `live` are
+  // the bar's, and the stylesheet rounds the panels differently; the map and the glare have
+  // to bend and light the corner that is painted. Only a length is taken: the overlay's
+  // round arrows say `50%`, which the clamp to half the pane already draws from the tuned
+  // radius.
   function shaped() {
-    const own = getComputedStyle(node).getPropertyValue("--glass-radius").trim();
-    return own.endsWith("px") ? { ...live, shapeRadius: Number.parseFloat(own) } : live;
+    const style = getComputedStyle(node);
+    const own = style.borderTopLeftRadius;
+    const curve = Number.parseFloat(style.getPropertyValue("--glass-roundness"));
+    return {
+      ...live,
+      shapeRadius: own.endsWith("px") ? Number.parseFloat(own) : live.shapeRadius,
+      shapeRoundness: curve ? 2 ** curve : live.shapeRoundness,
+    };
   }
 
   function paint() {
