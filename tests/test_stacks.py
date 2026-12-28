@@ -343,6 +343,18 @@ def test_only_new_photographs_are_described_and_a_missing_preview_is_named(conn,
     assert conn.execute("SELECT count(DISTINCT stack) FROM stack WHERE level = 'balanced'").fetchone() == (1,)
 
 
+def test_a_photograph_is_of_the_people_a_reviewer_saw_or_else_the_ones_found(conn):
+    names = [f"{i:064x}" for i in range(1, 5)]
+    found = crowd(person("A"), person("B"), person("C", tall=0.2))  # the last is a passer-by
+    rows = [(found, None), (b"", None), (found, "s1:Abc"), (found, "s1:")]
+    for name, (blob, who) in zip(names, rows):
+        add(conn, name)
+        conn.execute("INSERT INTO people (sha256, version, found, who) VALUES (?, 1, ?, ?)", (name, blob, who))
+    assert stacks.count_people(conn) == 4
+    assert [n for n, in conn.execute("SELECT subjects FROM people ORDER BY sha256")] == [2, 0, 1, 0]
+    assert stacks.count_people(conn) == 0
+
+
 # -- the owner's corrections ----------------------------------------------
 
 

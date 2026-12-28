@@ -194,6 +194,30 @@ def once(found: np.ndarray) -> np.ndarray:
     return found[sorted(kept)]
 
 
+def is_subject(found: np.ndarray) -> np.ndarray:
+    """Which of these the photograph is of, and not passers-by."""
+    return (found["h"] >= SUBJECT_TALL) & (found["score"] >= SUBJECT_SCORE)
+
+
+def subjects(found: bytes, who: str | None) -> int:
+    """How many people one photograph is of, by whoever reviewed it if anybody has."""
+    if who is not None:
+        return sum(map(str.isupper, who.split(":")[1]))
+    return int(is_subject(once(people.unpack(found))).sum())
+
+
+def count_people(conn: sqlite3.Connection) -> int:
+    """Store `subjects` for every photograph looked at since the last time."""
+    rows = [
+        (subjects(found, who), sha256) for sha256, found, who in
+        conn.execute("SELECT sha256, found, who FROM people WHERE subjects IS NULL")
+    ]
+    conn.execute("BEGIN IMMEDIATE")
+    conn.executemany("UPDATE people SET subjects = ? WHERE sha256 = ?", rows)
+    conn.execute("COMMIT")
+    return len(rows)
+
+
 def same_person(found: np.ndarray) -> np.ndarray:
     """Log-odds that each two of these are one person, minutes apart at most."""
     body, face, clothes = (
@@ -232,7 +256,7 @@ def recognise(photos: list[np.ndarray]) -> list[Cast]:
             score[j] = score[:, j] = -np.inf
             size[i] += size[j]
             who[who == who[j]] = who[i]
-    sure = (everyone["h"] >= SUBJECT_TALL) & (everyone["score"] >= SUBJECT_SCORE)
+    sure = is_subject(everyone)
     return [
         Cast(frozenset(who[(photo == index) & sure].tolist()), frozenset(who[photo == index].tolist()))
         for index in range(len(photos))
@@ -396,6 +420,7 @@ def run(
         for sha256 in report["unreadable"]:
             print(f"  no readable preview: {sha256}")
         people.fill(conn, config.substrate_root, finder=finder)
+        count_people(conn)
         taste.fill(conn, config.substrate_root, taster=taster)
         started = time.perf_counter()
         photos = conn.execute(
