@@ -303,9 +303,29 @@ def test_no_row_stands_out_from_the_others(order, beside):
             items += day(f"2026-03-{number:02}", 1, w, h)
     for tall in (125, 165, 220):
         rows = pack(items, avail=1973, look="deck", order=order, beside=beside, tall=tall)
-        heights = [row["height"] for row in rows]
-        assert max(heights) <= min(heights) * 1.2
-        assert not any(row["loose"] for row in rows[:-1])
+        heights = sorted(row["height"] for row in rows)
+        assert heights == pytest.approx([heights[len(heights) // 2]] * len(heights), rel=0.12)
+        # Only the end of a day leaves room beside it.
+        starts = {head["at"] for row in rows for head in row["heads"]}
+        assert all(row["to"] in starts for row in rows[:-1] if row["loose"])
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_day_of_several_rows_has_them_to_itself(beside):
+    counts = [3, 40, 2, 1, 4, 17, 1, 1, 30, 2]
+    items = [item for at, count in enumerate(counts) for item in day(f"2026-03-{28 - at}", count)]
+    rows = pack(items, avail=1973, tall=165, beside=beside)
+    begin = 0
+    several = 0
+    for count in counts:
+        end = begin + count
+        over = [row for row in rows if row["from"] < end and row["to"] > begin]
+        if len(over) > 1:
+            several += 1
+            assert (over[0]["from"], over[-1]["to"]) == (begin, end)
+        assert len(over) == 1 or count >= 7  # one that fits on a row is not cut
+        begin = end
+    assert several == 3
 
 
 def test_zoom_goes_a_step_at_a_time_and_stops_at_the_ends():
