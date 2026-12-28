@@ -38,6 +38,7 @@ _STATUS = 'if mountpoint -q "$1"; then echo open; else echo closed; fi'
 
 _UNLOCK = r"""
 if ! mountpoint -q "$1"; then
+  [ -z "$(ls -A "$1")" ] || { echo "$1 has files in it, which this would hide" >&2; exit 1; }
   [ -e "/dev/mapper/$3" ] || cryptsetup open --key-file - "$2" "$3"
   mount -o noatime,nosuid,nodev "/dev/mapper/$3" "$1"
 fi

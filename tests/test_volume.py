@@ -86,6 +86,15 @@ def test_the_key_is_never_on_a_command_line(server, encrypted):
     assert KEY.decode() not in " ".join(server.argv) + (server.state / "log").read_text("utf-8")
 
 
+def test_nothing_is_mounted_over_files(server, encrypted, tmp_path):
+    (tmp_path / "backup").mkdir()
+    (tmp_path / "backup" / "photo").write_bytes(b"x")
+    encrypted.target.root = posix(tmp_path / "backup")
+    with pytest.raises(TargetError, match="has files in it"):
+        encrypted.unlock()
+    assert server.log() == []
+
+
 def test_a_wrong_key_mounts_nothing(server, encrypted):
     (server.bin / "cryptsetup").write_text('#!/bin/sh\necho "No key available" >&2; exit 2\n', "utf-8", newline="\n")
     with pytest.raises(TargetError, match="No key available"):
