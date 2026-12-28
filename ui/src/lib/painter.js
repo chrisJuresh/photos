@@ -3,16 +3,19 @@
 // A page element per photograph costs style, layout and paint on one thread, and a fast
 // scroll passes thousands a second. So a compressed copy of every one the view shows is kept
 // in graphics memory (`photolib.pack` makes them, 32 KB each, near thumbnail sharpness),
-// and one canvas lying under the tiles draws whatever is near the window from those.
+// and one canvas lying under the tiles draws whatever is near the window from those. What is
+// drawn larger than they are good for has a larger one while it is near: `closeups.js`.
 //
 // The canvas is part of the page and five windows tall, not fixed to the window: the
 // browser scrolls it with everything else, so it cannot slide against the tiles, and it is
 // only redrawn when the reader nears its edge.
 
+import { createCloseups } from "./closeups.js";
 import { behind, cards, rowBoxes } from "./layout.js";
 
 const SIDE = 256;
 const BYTES = (SIDE * SIDE) / 2;
+const GOOD = 0.9; // the share of its side one can be drawn at and look sharp
 const LAYERS = 256; // photographs per texture: 8 MB
 const MAX_TEXTURES = 128; // 1 GB. Photographs past it are drawn by their tiles alone
 
@@ -93,7 +96,6 @@ void main() {
 }`;
 
 const FRAGMENT = `#version 300 es
-#define SIDE ${SIDE}.0
 precision mediump float;
 precision mediump sampler2DArray;
 uniform sampler2DArray sheet;
@@ -106,6 +108,7 @@ flat in float deep;
 flat in float seen;
 uniform highp float spread;
 uniform highp float px; // a CSS pixel
+uniform highp float side; // of the pictures
 uniform highp vec3 drops[2];
 uniform vec3 shadow;
 uniform vec4 rim;
@@ -118,7 +121,7 @@ out vec4 ink;
 vec3 picture() {
   highp vec2 across = dFdx(at.xy);
   highp vec2 down = dFdy(at.xy);
-  highp float most = max(length(across), length(down)) * SIDE;
+  highp float most = max(length(across), length(down)) * side;
   highp float reach = clamp(most - 1.0, 0.0, 1.0);
   if (reach == 0.0) return texture(sheet, at).rgb;
   highp vec2 a = (across * 0.375 + down * 0.125) * reach;
@@ -174,6 +177,10 @@ function deck(look, count, { x, y, w, h }) {
     };
   });
 }
+
+/** Whether a photograph drawn with a long side of `long` device px wants the larger picture.
+ * @param {number} long */
+export const large = (long) => long > SIDE * GOOD;
 
 /** Where a canvas `tall` high goes for a window at `top`: most of it ahead of the reader,
  * and never past either end of the sheet, which would lengthen the page. */
@@ -237,6 +244,7 @@ export function createPainter(host, options) {
   const toAt = uniform("to");
   const turnAt = uniform("turn");
   const spreadAt = uniform("spread");
+  const sideAt = uniform("side");
   const standing = gl.createBuffer(); // what `paint` last drew
   gl.bindBuffer(gl.ARRAY_BUFFER, standing);
   for (const at of ATTRIBUTES.keys()) {
@@ -244,6 +252,11 @@ export function createPainter(host, options) {
     gl.vertexAttribDivisor(at, 1);
   }
   gl.enable(gl.BLEND);
+
+  const closeups = createCloseups(gl, FORMAT, (hashes) => {
+    for (const hash of hashes) if (blurred.has(hash)) wanted = true;
+    if (wanted) options.arrived();
+  });
 
   // ------------------------------------------------------------- fetching
 
@@ -370,6 +383,8 @@ export function createPainter(host, options) {
   let sharp = 0;
   let stale = true; // what is drawn is out of date, wherever the window is
   const missing = new Set(); // hashes drawn without their pictures
+  const blurred = new Set(); // and without the larger ones they want
+  let clear = new Set(); // and with them
   let wanted = false; // one of those has come since
   let theme = "";
 
@@ -428,8 +443,6 @@ export function createPainter(host, options) {
     at = spot;
     surface.style.transform = "translateY(" + at + "px)";
 
-    missing.clear();
-    wanted = false;
     const near = [];
     const span = between(at, at + tall);
     for (let r = span ? span[0] : 0; span && r <= span[1]; r++) {
@@ -451,6 +464,10 @@ export function createPainter(host, options) {
   // and `downB`.
   function gather(near, items, look, downA, downB) {
     const dpr = sharp;
+    missing.clear();
+    blurred.clear();
+    clear = new Set();
+    wanted = false;
     // By how deep in a stack each lies, because the nearer is drawn over the further, and
     // in those by texture, because a draw reads from one. Those that are not staying are
     // all under those that are.
@@ -464,7 +481,15 @@ export function createPainter(host, options) {
         slot = slots.get(stand.s);
         item = stand;
       }
-      const texture = slot === undefined ? 0 : Math.floor(slot / LAYERS);
+      let texture = slot === undefined ? null : textures[Math.floor(slot / LAYERS)];
+      let layer = slot === undefined ? -1 : slot % LAYERS;
+      // Of a card there is only an edge to see.
+      const enlarged = large(Math.max(a.w, a.h, b.w, b.h) * dpr);
+      if (deep <= 0 && (enlarged || slot === undefined)) {
+        const own = closeups.find(item.s);
+        if (own) ({ texture, layer } = own);
+        if (enlarged) (own ? clear : blurred).add(item.s);
+      }
       const [ua, va] = crop(item, a.w, a.h);
       const [ub, vb] = a === b ? [ua, va] : crop(item, b.w, b.h);
       const groups = (depths[fade ? 0 : 1][Math.max(0, deep)] ??= new Map());
@@ -474,7 +499,7 @@ export function createPainter(host, options) {
         a.x * dpr, (a.y - downA) * dpr, a.w * dpr, a.h * dpr,
         b.x * dpr, (b.y - downB) * dpr, b.w * dpr, b.h * dpr,
         ua, va, ub, vb,
-        slot === undefined ? -1 : slot % LAYERS, (deep < 0 ? 3 : 5) * dpr, deep, fade,
+        layer, (deep < 0 ? 3 : 5) * dpr, deep, fade,
         tint[0], tint[1], tint[2],
         Math.min(a.shown ?? a.h, a.h) * dpr, Math.min(b.shown ?? b.h, b.h) * dpr,
       );
@@ -526,7 +551,8 @@ export function createPainter(host, options) {
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.uniform1f(spreadAt, 0);
         for (const { texture, floats } of pass) {
-          gl.bindTexture(TARGET, textures[texture] ?? null);
+          gl.bindTexture(TARGET, texture);
+          gl.uniform1f(sideAt, textures.includes(texture) ? SIDE : closeups.SIDE);
           draw(start, floats);
           start += floats;
         }
@@ -576,10 +602,9 @@ export function createPainter(host, options) {
     stale = true; // `paint` has all of it to draw again
     gl.bindBuffer(gl.ARRAY_BUFFER, moving);
     if (flow?.near !== sheet.near || wanted) {
-      missing.clear();
-      wanted = false;
       flow = { near: sheet.near, set: gather(sheet.near, sheet.items, sheet.look, ...sheet.down) };
       gl.bufferData(gl.ARRAY_BUFFER, flow.set.data, gl.STATIC_DRAW);
+      closeups.pin(clear);
     }
     gl.uniform1f(fromAt, (pans[0] + top - at) * dpr);
     gl.uniform1f(toAt, (pans[1] + top - at) * dpr);
@@ -593,6 +618,7 @@ export function createPainter(host, options) {
 
   function rest() {
     flow = null;
+    closeups.pin(new Set());
     gl.uniform1f(fromAt, 0);
     gl.uniform1f(turnAt, 0);
     stale = true;
@@ -604,6 +630,7 @@ export function createPainter(host, options) {
     cancelAnimationFrame(frame);
     queue.length = 0;
     slots.clear();
+    closeups.stop();
     surface.remove();
   }
 
@@ -622,6 +649,11 @@ export function createPainter(host, options) {
     rest,
     /** Whether a photograph's picture is here to draw. */
     has: (hash) => slots.has(hash),
+    /** The photographs near the window that are drawn `large`, or may soon be, by hash and the
+     * most wanted first. */
+    want: closeups.want,
+    /** Whether what is drawn now has a photograph's larger picture. */
+    clear: (hash) => clear.has(hash),
     /** Whether it has been fetched, is on its way, or is not to be had. */
     asked: (hash) => asked.has(hash),
     /** Fetch what is missing. Safe to call at any time. */

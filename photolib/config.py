@@ -87,6 +87,11 @@ def pack_root(thumb_root: Path) -> Path:
     return thumb_root.parent / "pack"
 
 
+def mid_path(thumb_root: Path, sha256: str) -> Path:
+    r"""`mid\<aa>\<sha256>.webp`, beside the thumbnails: the 768px tier, also `photolib.pack`'s."""
+    return thumb_root.parent / "mid" / sha256[:2] / f"{sha256}.webp"
+
+
 def hosted_root(catalog_db: Path) -> Path:
     """What `photolib.publish` has made for the server, encrypted, and the key to it."""
     return catalog_db.parent / "hosted"

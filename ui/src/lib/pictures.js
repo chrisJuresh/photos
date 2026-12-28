@@ -1,6 +1,6 @@
 // Where a photograph's pictures are, by how large it is about to be drawn.
 //
-// At home there are two sizes. On the owner's server (`photolib.hosted`) there are four, a
+// At home there are three sizes. On the owner's server (`photolib.hosted`) there are four, a
 // phone is probably paying for them, and only what is looked at is fetched.
 
 const EDGES = [768, 1536];
@@ -19,11 +19,10 @@ export const sliver = (s, online = hosted) => (online ? `/p/160/${s}` : `/t/${s}
 
 /** How large a picture one drawn `px` device pixels along its longer side needs.
  * @param {number} px */
-export const edgeFor = (px, online = hosted) =>
-  (online && EDGES.find((edge) => px * SOFT <= edge)) || EDGES[EDGES.length - 1];
+export const edgeFor = (px) => EDGES.find((edge) => px * SOFT <= edge) ?? EDGES[EDGES.length - 1];
 
 /** The picture that goes over the small one.
  * @param {string} s
  * @param {number} px */
 export const large = (s, px = Infinity, online = hosted) =>
-  online ? `/p/${edgeFor(px, online)}/${s}` : `/d/${s}.webp`;
+  online ? `/p/${edgeFor(px)}/${s}` : `/${edgeFor(px) === EDGES[0] ? "m" : "d"}/${s}.webp`;

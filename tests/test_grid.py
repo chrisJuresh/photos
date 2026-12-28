@@ -22,7 +22,7 @@ from photolib import browse, db, migrate, pack
 from photolib import grid as grid_module
 from photolib import rebuild as rebuild_module
 from photolib.browse import SORTS, BadFilter, assignment_sql, page_sql, parse_cursor
-from photolib.config import pack_root
+from photolib.config import mid_path, pack_root
 from photolib.grid import (
     DEFAULT_KINDS,
     MAX_LIMIT,
@@ -1484,6 +1484,27 @@ def test_textures_come_in_the_order_asked_with_a_flag_each(packed, monkeypatch):
     assert body == b"\1\0\1" + b"\2" * 32768 + b"\1" * 32768
 
 
+def test_the_large_textures_have_a_pack_of_their_own(packed):
+    first, second = (row[1] for row in packed.rows[:2])
+    texture = b"\7" * pack.LARGE.slot
+    pack.append(pack_root(packed.roots.thumb_root), [(bytes.fromhex(second), texture)], pack.LARGE)
+    status, _, body = http_request(packed.port, "GET", f"/g?l={first}.{second}")
+    assert (status, body) == (200, b"\0\1" + texture)
+    assert http_request(packed.port, "GET", "/g?l=" + ".".join([first] * 16))[0] == 200
+    assert http_request(packed.port, "GET", "/g?l=" + ".".join([first] * 17))[0] == 400
+
+
+def test_the_middle_size_is_served_like_a_thumbnail(grid):
+    there, not_there = (row[1] for row in grid.rows[:2])
+    path = mid_path(grid.roots.thumb_root, there)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(synthetic.TINY_WEBP)
+    status, headers, body = http_request(grid.port, "GET", f"/m/{there}.webp")
+    assert (status, body) == (200, synthetic.TINY_WEBP)
+    assert headers["Cache-Control"] == "private, max-age=31536000, immutable"
+    assert http_request(grid.port, "GET", f"/m/{not_there}.webp")[0] == 404
+
+
 def test_textures_are_absent_before_there_is_a_pack(grid):
     shas = [row[1] for row in grid.rows[:2]]
     status, _, body = http_request(grid.port, "GET", "/g?s=" + ".".join(shas))
@@ -1513,6 +1534,8 @@ def test_up_to_64_textures_may_be_asked_for(packed):
         "?s=" + "a" * 64 + "," + "a" * 64,
         "?s=" + "a" * 64 + "&s=" + "a" * 64,
         "?t=" + "a" * 64,
+        "?l=",
+        "?l=" + "a" * 64 + "&s=" + "a" * 64,
     ],
 )
 def test_a_malformed_texture_request_is_refused(grid, query):

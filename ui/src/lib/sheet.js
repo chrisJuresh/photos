@@ -41,8 +41,8 @@ import {
   visibleRows,
 } from "./layout.js";
 import { between, follow, join, meanHeight, onward, pan, shown } from "./glide.js";
-import { createPainter } from "./painter.js";
-import { edgeFor, large, sliver, thumb } from "./pictures.js";
+import { createPainter, large as outsized } from "./painter.js";
+import { edgeFor, hosted, large, sliver, thumb } from "./pictures.js";
 import { settled } from "./zoom.js";
 
 // How much laid-out runway to keep ahead of the reader before asking for another
@@ -118,8 +118,21 @@ const STILL_MS = 120;
 // would see it as a catch in the next movement.
 const REST_MS = 450;
 
-// How many large pictures are read and decoded at once, for tiles that outgrow a thumbnail.
+// How many larger pictures are read and decoded at once, for tiles that outgrow a thumbnail,
+// and how many are kept for tiles that come back: a zoom puts all of them up again.
 const SHARPENERS = 4;
+const KEEPSAKES = 80;
+
+// How far ahead of a moving reader the first picture to ask for is, because the ones before it
+// would come too late.
+const LEAD_MS = 150;
+
+// The painter's larger pictures are asked for this many windows ahead and behind. Once the
+// sheet is still so are those nearest the middle, however small they are drawn: they are what
+// a zoom would enlarge.
+const CLOSE_AHEAD = 4;
+const CLOSE_BEHIND = 1;
+const CLOSE_NEAREST = 200;
 
 // A tile's inner elements, by the tile element that owns them.
 const parts = new WeakMap();
@@ -264,11 +277,14 @@ export function createSheet(canvas, sentinel, options) {
     img.draggable = false;
     // No loading="lazy": it layers the browser's own viewport heuristic on top
     // of our windowing, and the two disagree at the edges.
-    img.addEventListener("load", () => el.classList.add("loaded"));
+    img.addEventListener("load", () => {
+      parts.get(el).thumbed = true;
+      reveal(el);
+    });
     img.addEventListener("error", () => el.classList.add("missing"));
     photo.appendChild(img);
     el.appendChild(photo);
-    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, edge: 0, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
+    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, coming: null, edge: 0, thumbed: false, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
     if (options.extend) options.extend(el);
     return el;
   }
@@ -284,7 +300,7 @@ export function createSheet(canvas, sentinel, options) {
       if (!img.complete) img.removeAttribute("src");
     }
     blunt(bits);
-    bits.asked = false;
+    bits.asked = bits.thumbed = false;
     el.classList.remove("loaded", "missing", "error", "found");
     bits.photo.style.backgroundImage = "";
     mounted.delete(index);
@@ -371,59 +387,138 @@ export function createSheet(canvas, sentinel, options) {
     });
   }
 
-  // The 1536px picture over the thumbnail, on the tiles near the window that are too large
-  // for theirs. Only while the sheet is slow enough to be looked at, and the nearest to the
-  // middle first. The thumbnail stays under it, so the tile is never without a picture.
+  // A larger picture over the thumbnail, on the tiles near the window that are too large for
+  // theirs. The thumbnail stays under it, so the tile is never without a picture. With a
+  // painter this waits until the sheet is slow enough to be looked at. Without one, as on a
+  // phone, these are all there is to see while it moves, and the ones ahead are fetched then too.
   const dull = new Set(); // hashes that have no such picture
+  const keepsakes = new Map(); // hash -> one that is ready, the longest unused first
   let sharpening = 0;
 
+  const outgrown = (item, bits) => options.sharp && !dull.has(item.s)
+    && outgrows(item, bits.w, bits.h, devicePixelRatio);
+
   function sharpen(top = origin()) {
-    if (!options.sharp || !active || zoom || speed >= PEEK_SPEED) return;
+    if (!options.sharp || !active || zoom || (painter && speed >= PEEK_SPEED)) return;
     const vh = window.innerHeight;
+    const lead = painter ? 0 : Math.min(vh, speed * LEAD_MS) * (upward ? -1 : 1);
     const near = [];
     for (const [index, el] of mounted) {
       const bits = parts.get(el);
       const item = items[index];
-      if (!bits.sharp && (dull.has(item.s) || !outgrows(item, bits.w, bits.h, devicePixelRatio))) continue;
+      if (!bits.edge && !outgrown(item, bits)) continue;
+      const off = bits.y + bits.h / 2 - top - vh / 2;
+      const away = Math.abs(off - lead) - bits.h / 2;
       const long = Math.max(bits.w, bits.h) * devicePixelRatio;
-      if (bits.sharp && edgeFor(long) > bits.edge) blunt(bits); // zoomed in since
-      const away = Math.abs(bits.y + bits.h / 2 - top - vh / 2) - bits.h / 2;
-      // They are 6 MB each once decoded.
-      if (bits.sharp && away > vh * 1.5) blunt(bits);
-      else if (!bits.sharp && away < vh) near.push({ el, item, away, long });
+      if (bits.edge && away > vh * 2) {
+        blunt(bits); // decoded, they are megabytes each
+        reveal(el);
+      } else if (edgeFor(long) > bits.edge && away < vh) near.push({ el, item, away, long });
     }
     near.sort((a, b) => a.away - b.away);
-    for (const { el, item, long } of near.slice(0, SHARPENERS - sharpening)) {
-      focus(parts.get(el), item.s, long);
-    }
+    for (const { el, item, long } of near.slice(0, SHARPENERS - sharpening)) focus(el, item.s, long);
   }
 
-  async function focus(bits, s, long) {
+  // One that is there already, from before the sheet was zoomed in, stays until this is in.
+  async function focus(el, s, long) {
+    const bits = parts.get(el);
     const img = new Image();
-    bits.sharp = img;
+    bits.coming?.removeAttribute("src"); // calls off the request
+    bits.coming = img;
     bits.edge = edgeFor(long);
     img.alt = "";
     img.draggable = false;
     img.src = large(s, long);
     sharpening++;
     try {
-      await img.decode();
-      if (bits.sharp === img) bits.img.after(img);
+      await img.decode().catch((err) => {
+        if (bits.coming !== img || hosted || bits.edge === edgeFor(Infinity)) throw err;
+        bits.edge = edgeFor(Infinity); // the one between is not made yet
+        img.src = large(s);
+        return img.decode();
+      });
+      if (bits.coming === img) clarify(bits, s, img);
     } catch {
-      if (bits.sharp === img) {
-        bits.sharp = null;
-        dull.add(s);
+      if (bits.coming === img) {
+        bits.coming = null;
+        if (!bits.sharp) {
+          bits.edge = 0;
+          dull.add(s);
+        }
       }
     }
+    reveal(el);
     sharpening--;
     sharpen();
   }
 
+  // `img`, which is decoded, over the tile's thumbnail.
+  function clarify(bits, s, img) {
+    bits.sharp?.remove();
+    bits.sharp = img;
+    bits.coming = null;
+    bits.img.after(img);
+    keepsakes.delete(s);
+    keepsakes.set(s, { img, edge: bits.edge });
+    if (keepsakes.size > KEEPSAKES) keepsakes.delete(keepsakes.keys().next().value);
+  }
+
   function blunt(bits) {
-    if (!bits.sharp) return;
-    bits.sharp.remove();
-    if (!bits.sharp.complete) bits.sharp.removeAttribute("src"); // calls off the request
-    bits.sharp = null;
+    bits.sharp?.remove();
+    bits.coming?.removeAttribute("src"); // calls off the request
+    bits.sharp = bits.coming = null;
+    bits.edge = 0;
+  }
+
+  // Whether the tile is seen, or the painter's picture under it still. That one is the better
+  // of the two while the tile has only a thumbnail that is too small for it.
+  function reveal(el) {
+    const bits = parts.get(el);
+    const item = items[Number(el.dataset.index)];
+    if (!item || !bits.thumbed) return;
+    const waits = !bits.sharp && el.classList.contains("backed") && painter?.clear(item.s)
+      && outgrown(item, bits);
+    el.classList.toggle("loaded", !waits);
+  }
+
+  // Tell the painter which photographs are, or may soon be, too large for its small pictures.
+  let toldAt = null; // {top, tall, still, count} when it last was
+  let resting = 0;
+  function closeUp(top, vh) {
+    if (!painter) return;
+    const still = speed === 0;
+    clearTimeout(resting);
+    if (!still) {
+      resting = setTimeout(() => {
+        if (!active || zoom) return;
+        speed = 0;
+        closeUp(origin(), window.innerHeight);
+      }, PEEK_REST_MS);
+    }
+    const same = toldAt && toldAt.tall === tall && toldAt.still === still && toldAt.count === rows.length;
+    if (same && Math.abs(toldAt.top - top) < vh / 4) return;
+    toldAt = { top, tall, still, count: rows.length };
+    const way = upward ? -1 : 1;
+    const middle = top + vh / 2 + speed * LEAD_MS * way;
+    const [above, below] = upward ? [CLOSE_AHEAD, CLOSE_BEHIND] : [CLOSE_BEHIND, CLOSE_AHEAD];
+    const span = visibleRows(rows, middle - vh * (0.5 + above), middle + vh * (0.5 + below));
+    if (!span) return painter.want([]);
+    const near = [];
+    for (let r = span[0]; r <= span[1]; r++) {
+      const row = rows[r];
+      const off = (row.top + row.height / 2 - middle) * way;
+      // What is behind matters less than what is as far ahead.
+      near.push({ row, away: off < 0 ? -off * 2 : off });
+    }
+    near.sort((a, b) => a.away - b.away);
+    const out = [];
+    for (const { row } of near) {
+      for (const { index, w } of rowBoxes(row, items, width, look)) {
+        const wanted = outsized(Math.max(w, row.height) * devicePixelRatio);
+        if (wanted || (still && out.length < CLOSE_NEAREST)) out.push(items[index].s);
+      }
+    }
+    painter.want(out);
   }
 
   const place = ({ y, s }) => `translateY(${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
@@ -456,6 +551,7 @@ export function createSheet(canvas, sentinel, options) {
       askPeeks(top);
       sharpen(top);
     } else {
+      if (!painter) sharpen(top);
       clearTimeout(peekTimer);
       peekTimer = setTimeout(() => {
         speed = 0;
@@ -489,6 +585,11 @@ export function createSheet(canvas, sentinel, options) {
       // placeholder, deliberately not decoded here. See drainPlaceholders.
       const backed = painter?.has(item.s) ?? false;
       el.classList.toggle("backed", backed);
+      const kept = outgrown(item, parts.get(el)) ? keepsakes.get(item.s) : null;
+      if (kept && !kept.img.isConnected && kept.edge >= edgeFor(Math.max(w, h) * devicePixelRatio)) {
+        parts.get(el).edge = kept.edge;
+        clarify(parts.get(el), item.s, kept.img);
+      }
       if (!backed) pending.push(index);
       if (options.fill) options.fill(el, item);
       if (!el.isConnected) canvas.appendChild(el);
@@ -676,6 +777,7 @@ export function createSheet(canvas, sentinel, options) {
       rows, items, width, look, top, upward, vh, whole: nextTop,
       between: (a, b) => visibleRows(rows, a, b),
     });
+    closeUp(top, vh);
     renderHeads(top, vh);
     const seen = painted(top, vh);
     const above = seen ? BACKED_MARGIN : upward ? AHEAD : BEHIND;
@@ -906,7 +1008,7 @@ export function createSheet(canvas, sentinel, options) {
 
   function repack(relist, keep = null) {
     endZoom();
-    poised = null;
+    poised = toldAt = null;
     const seen = keep ?? tilesShown();
     for (const [index, el] of Array.from(mounted)) release(index, el);
     rows.length = 0;
@@ -1077,6 +1179,7 @@ export function createSheet(canvas, sentinel, options) {
     if (!fits(zoom.near)) {
       zoom.near = fits(zoom.ahead) ? zoom.ahead : lookAround(a, b, vh);
       zoom.ahead = null;
+      closeUpOn(zoom.near, vh);
       putSigns();
     } else if (zoom.b) lookAhead(vh);
     const { near } = zoom;
@@ -1096,6 +1199,18 @@ export function createSheet(canvas, sentinel, options) {
     const signs = signsOf(b, 1, near);
     if (a !== b) signs.push(...signsOf(a, 0, near));
     return { a, b, near, items, look, down: spans.map(([from]) => from), spans, signs };
+  }
+
+  // Every photograph that is `outsized` in either arrangement, from the middle of the window out.
+  function closeUpOn(near, vh) {
+    const [{ down }, middle] = [near, vh / 2 + vh * 0.4];
+    const out = [];
+    for (const { index, a, b } of near.near) {
+      if (!outsized(Math.max(a.w, a.h, b.w, b.h) * devicePixelRatio)) continue;
+      out.push({ s: items[index].s, away: Math.abs(b.y + b.h / 2 - down[1] - middle) });
+    }
+    toldAt = null;
+    painter.want(out.sort((a, b) => a.away - b.away).map(({ s }) => s));
   }
 
   // The same for the two arrangements after these, if it goes on as it is going.
@@ -1471,6 +1586,7 @@ export function createSheet(canvas, sentinel, options) {
   let revival = 0;
   function hirePainter() {
     if (!options.readAhead || options.sparing || goes-- <= 0) return;
+    toldAt = null;
     painter = createPainter(canvas, {
       next: (most) => (active ? nextPictures(most) : []),
       colour: tint,
