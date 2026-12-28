@@ -10,6 +10,7 @@
   import { TARGET_H } from "./layout.js";
   import { createSheet } from "./sheet.js";
   import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
+  import { hosted } from "./pictures.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
   import { nameOf } from "./select.js";
   import { settled } from "./zoom.js";
@@ -315,6 +316,7 @@
       thumbHash: thumbHashToDataURL,
       average: averageColour,
       readAhead: !triage,
+      sparing: hosted,
       sharp: !triage, // most of what triage lists has no large picture
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,

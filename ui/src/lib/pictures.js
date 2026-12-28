@@ -1,0 +1,29 @@
+// Where a photograph's pictures are, by how large it is about to be drawn.
+//
+// At home there are two sizes. On the owner's server (`photolib.hosted`) there are four, a
+// phone is probably paying for them, and only what is looked at is fetched.
+
+const EDGES = [768, 1536];
+const SOFT = 0.9; // as in layout.js: drawn at less than 1 / this of its size, one is not seen to be soft
+
+/** Whether this is the site on the server, which only shows photographs. */
+export const hosted = globalThis.document?.documentElement.dataset.hosted !== undefined;
+
+/** The small picture a tile has first.
+ * @param {string} s */
+export const thumb = (s, online = hosted) => (online ? `/p/384/${s}` : `/t/${s}.webp`);
+
+/** One behind a stack's cover, of which a few pixels show.
+ * @param {string} s */
+export const sliver = (s, online = hosted) => (online ? `/p/160/${s}` : `/t/${s}.webp`);
+
+/** How large a picture one drawn `px` device pixels along its longer side needs.
+ * @param {number} px */
+export const edgeFor = (px, online = hosted) =>
+  (online && EDGES.find((edge) => px * SOFT <= edge)) || EDGES[EDGES.length - 1];
+
+/** The picture that goes over the small one.
+ * @param {string} s
+ * @param {number} px */
+export const large = (s, px = Infinity, online = hosted) =>
+  online ? `/p/${edgeFor(px, online)}/${s}` : `/d/${s}.webp`;

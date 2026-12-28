@@ -7,6 +7,7 @@ const WHAT = [
   ["/api/facets", "The filters did not load."],
   ["/api/day", "That day did not load."],
   ["/api/stack", "The stack was not changed."],
+  ["/logout", "You are still signed in."],
   ["/api/reveal", "That photo could not be shown in its folder."],
   ["/api/triage/rules", "The rules were not changed."],
   ["/api/triage/override", "That decision was not saved."],

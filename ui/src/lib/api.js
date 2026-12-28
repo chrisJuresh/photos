@@ -28,6 +28,7 @@ function query(params) {
 
 async function get(path, params = {}) {
   const response = await fetch(path + query(params));
+  if (response.status === 401) location.replace("/login"); // the hosted site's, once its session is over
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(`${path} ${response.status}${body.error ? " (" + body.error + ")" : ""}`);
@@ -105,6 +106,20 @@ export const api = {
 
   /** Correct a stack; the bodies are built in `fixes.js`. */
   fixStack: (fix) => post("/api/stack", fix),
+
+  // The hosted site's. Its answer has the browser drop every picture it kept.
+  signOut: async () => {
+    const page = document.documentElement;
+    page.classList.add("leaving"); // at once: a browser can take seconds to clear its cache before it answers
+    try {
+      const response = await fetch("/logout", { method: "POST" });
+      if (!response.ok) throw new Error(`/logout ${response.status}`);
+      location.replace("/login");
+    } catch (error) {
+      page.classList.remove("leaving");
+      throw error;
+    }
+  },
 
   // --- the two surfaces that leave the process
   revealPhoto: (id) => post("/api/reveal", { id }),

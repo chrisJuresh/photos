@@ -42,6 +42,7 @@ import {
 } from "./layout.js";
 import { between, follow, join, meanHeight, onward, pan, shown } from "./glide.js";
 import { createPainter } from "./painter.js";
+import { edgeFor, large, sliver, thumb } from "./pictures.js";
 import { settled } from "./zoom.js";
 
 // How much laid-out runway to keep ahead of the reader before asking for another
@@ -53,7 +54,8 @@ const PREFETCH_PX = 2500;
 // With `options.readAhead` the rest of the view is then read in the background, one page
 // at a time, so that no fling or scrollbar drag can reach rows that have not arrived. A
 // page is 15-80 ms and the whole library about a second. Bounded because triage's screens
-// reach a million rows.
+// reach a million rows. `options.sparing` leaves the pictures of what is not near the window
+// where they are, and the painter out, which would fetch every one.
 const READ_AHEAD_ROWS = 60_000;
 
 // How many thumbnails are fetched into the browser's cache at once, ahead of being needed.
@@ -266,7 +268,7 @@ export function createSheet(canvas, sentinel, options) {
     img.addEventListener("error", () => el.classList.add("missing"));
     photo.appendChild(img);
     el.appendChild(photo);
-    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
+    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, edge: 0, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
     if (options.extend) options.extend(el);
     return el;
   }
@@ -365,7 +367,7 @@ export function createSheet(canvas, sentinel, options) {
       card.style.setProperty("--rest", place(spec[i].rest));
       card.style.setProperty("--open", place(spec[i].open));
       card.hidden = false;
-      card.firstChild.src = "/t/" + frame.s + ".webp";
+      card.firstChild.src = sliver(frame.s);
     });
   }
 
@@ -383,21 +385,26 @@ export function createSheet(canvas, sentinel, options) {
       const bits = parts.get(el);
       const item = items[index];
       if (!bits.sharp && (dull.has(item.s) || !outgrows(item, bits.w, bits.h, devicePixelRatio))) continue;
+      const long = Math.max(bits.w, bits.h) * devicePixelRatio;
+      if (bits.sharp && edgeFor(long) > bits.edge) blunt(bits); // zoomed in since
       const away = Math.abs(bits.y + bits.h / 2 - top - vh / 2) - bits.h / 2;
       // They are 6 MB each once decoded.
       if (bits.sharp && away > vh * 1.5) blunt(bits);
-      else if (!bits.sharp && away < vh) near.push({ el, item, away });
+      else if (!bits.sharp && away < vh) near.push({ el, item, away, long });
     }
     near.sort((a, b) => a.away - b.away);
-    for (const { el, item } of near.slice(0, SHARPENERS - sharpening)) focus(parts.get(el), item.s);
+    for (const { el, item, long } of near.slice(0, SHARPENERS - sharpening)) {
+      focus(parts.get(el), item.s, long);
+    }
   }
 
-  async function focus(bits, s) {
+  async function focus(bits, s, long) {
     const img = new Image();
     bits.sharp = img;
+    bits.edge = edgeFor(long);
     img.alt = "";
     img.draggable = false;
-    img.src = "/d/" + s + ".webp";
+    img.src = large(s, long);
     sharpening++;
     try {
       await img.decode();
@@ -477,7 +484,7 @@ export function createSheet(canvas, sentinel, options) {
       img.fetchPriority = urgent ? "high" : "low";
       // The last picture's `load` may have come after the tile was released.
       el.classList.remove("loaded", "missing");
-      img.src = "/t/" + item.s + ".webp";
+      img.src = thumb(item.s);
       // The painter's picture shows through until the photograph is in. Without one, a
       // placeholder, deliberately not decoded here. See drainPlaceholders.
       const backed = painter?.has(item.s) ?? false;
@@ -827,13 +834,13 @@ export function createSheet(canvas, sentinel, options) {
   }
 
   async function warmOn() {
-    if (!options.readAhead || warmers >= WARMERS) return;
+    if (!options.readAhead || options.sparing || warmers >= WARMERS) return;
     warmers++;
     let failures = 0;
     for (let s; active && !inflight && failures < 3 && (s = nextCold()) !== null; ) {
       warm.add(s);
       try {
-        const answer = await fetch("/t/" + s + ".webp", { priority: "low" });
+        const answer = await fetch(thumb(s), { priority: "low" });
         await answer.arrayBuffer(); // unread, it is not cached
         failures = 0;
       } catch {
@@ -1463,7 +1470,7 @@ export function createSheet(canvas, sentinel, options) {
   let goes = 3;
   let revival = 0;
   function hirePainter() {
-    if (!options.readAhead || goes-- <= 0) return;
+    if (!options.readAhead || options.sparing || goes-- <= 0) return;
     painter = createPainter(canvas, {
       next: (most) => (active ? nextPictures(most) : []),
       colour: tint,

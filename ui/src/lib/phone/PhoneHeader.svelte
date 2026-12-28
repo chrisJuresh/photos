@@ -41,6 +41,7 @@
     oncopy = () => {},
     onstackthese = null,
     fixing = false,
+    onsignout = null, // only on the hosted site
   } = $props();
 
   let menu = $state(""); // "" | "filters" | "sort" | "stacks" | "zoom"
@@ -157,6 +158,9 @@
       .filter(Boolean)
       .join(" · ")}
   </p>
+  {#if onsignout && !day}
+    <button class="out" onclick={() => onsignout()}>Sign out</button>
+  {/if}
   {#if chips.length && !day}
     <div class="chips">
       {#each chips as chip (chip.dimension + " " + chip.value)}
@@ -306,6 +310,18 @@
     letter-spacing: -0.005em;
     line-height: 20px;
     color: var(--text-2);
+  }
+
+  .out {
+    position: absolute;
+    top: calc(25px + env(safe-area-inset-top, 0px));
+    right: -10px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    font-size: 15px;
+    color: var(--text-2);
+    background: none;
   }
 
   .chips {
