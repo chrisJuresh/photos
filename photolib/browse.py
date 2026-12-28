@@ -34,25 +34,25 @@ each one would yield.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, replace
 from datetime import date
 
-# The three scalars that live inside `file.quality` as JSON rather than in a
+# The two scalars that live inside `file.quality` as JSON rather than in a
 # column of their own. json1 is compiled into the stdlib's SQLite (3.50.4 here),
 # and extracting one costs ~50 ms over the tile set on top of the row read --
-# acceptable for a filter, which is why `grade` and `res` exist at all.
-QUALITY = "json_extract(f.quality, '$.composite_quality')"
+# acceptable for a filter, which is why `res` exists at all.
 SHARPNESS = "json_extract(f.quality, '$.sharpness')"
 RESOLUTION = "json_extract(f.quality, '$.resolution_class')"
 # How good a cover `photolib.taste` thinks it would make. Rounded so that a cursor holding it
 # is short enough for `_CURSOR_REAL`.
 TASTE = "(SELECT round(score, 6) FROM taste WHERE sha256 = f.sha256)"
+# The index by name: SQLite prefers the primary key, which reads past every `found`.
+PEOPLE = "(SELECT subjects FROM people INDEXED BY people_count WHERE sha256 = f.sha256)"
 
 # What a NULL sorts as, so that a sort key is never NULL and a keyset cursor can
-# always compare against it. Below every real value in both cases: quality runs
-# -1.0..0.60 and sharpness 0.0..1.24, and a pixel count is never negative.
+# always compare against it. Below every real value in both cases: taste runs
+# -3.2..4.3 and sharpness 0.0..1.24, and a pixel count is never negative.
 NULL_NUMBER = -1e9
 
 # Bounds on a request rather than on the data. A dimension nobody could select 64
@@ -119,8 +119,8 @@ SORTS: dict[str, Sort] = {
     "biggest": Sort(f"coalesce(f.width * f.height, {NULL_NUMBER})", True, "real", "Most pixels"),
     "tiniest": Sort(f"coalesce(f.width * f.height, {NULL_NUMBER})", False, "real", "Fewest pixels"),
     # The model that picks covers. It scores no videos, and they go last either way.
-    "best": Sort(f"coalesce({TASTE}, {NULL_NUMBER})", True, "real", "Best quality", by_cover=True),
-    "worst": Sort(f"coalesce({TASTE}, {-NULL_NUMBER})", False, "real", "Worst quality", by_cover=True),
+    "best": Sort(f"coalesce({TASTE}, {NULL_NUMBER})", True, "real", "Best photos", by_cover=True),
+    "worst": Sort(f"coalesce({TASTE}, {-NULL_NUMBER})", False, "real", "Worst photos", by_cover=True),
     # Phase 2b's.
     "sharpest": Sort(f"coalesce({SHARPNESS}, {NULL_NUMBER})", True, "real", "Sharpest"),
     "softest": Sort(f"coalesce({SHARPNESS}, {NULL_NUMBER})", False, "real", "Softest"),
@@ -182,10 +182,10 @@ def parse_cursor(sort: Sort, before: list[str], before_id: list[str]):
 # is a 400 naming the dimension: these are enumerations, so an unknown token is a
 # malformed request rather than a view that happens to match nothing.
 #
-# Byte and quality bands are ranges over a continuum, cut where the measured
-# distribution actually has structure -- the quality bands are the p25/p50/p90 of
-# `composite_quality` over this corpus (0.061 / 0.151 / 0.301), so each says
-# something about the library rather than about a number somebody liked.
+# Byte and taste bands are ranges over a continuum. The taste ones are the p90, p75 and
+# p25 of `taste` version 1 over this library (2.605 / 1.364 / -1.492), to be measured again
+# if the model changes. The top tenth is also in the top quarter.
+TOP_TENTH, TOP_QUARTER, BOTTOM_QUARTER = 2.605, 1.364, -1.492
 ENUMS: dict[str, dict[str, str]] = {
     "orient": {
         "landscape": "f.width > f.height",
@@ -205,14 +205,16 @@ ENUMS: dict[str, dict[str, str]] = {
         "20to100mb": "f.size >= 20971520 AND f.size < 104857600",
         "over100mb": "f.size >= 104857600",
     },
-    "grade": {
-        "best": f"{QUALITY} >= 0.30",
-        "good": f"{QUALITY} >= 0.15 AND {QUALITY} < 0.30",
-        "fair": f"{QUALITY} >= 0.06 AND {QUALITY} < 0.15",
-        "poor": f"{QUALITY} < 0.06",
-        # Phase 2b persists a failure as {"error": ...}, so these have a quality
-        # row and no scalar in it. 23 tiles.
-        "unscored": f"{QUALITY} IS NULL",
+    "taste": {
+        "top10": f"{TASTE} >= {TOP_TENTH}",
+        "top25": f"{TASTE} >= {TOP_QUARTER}",
+        "bottom25": f"{TASTE} < {BOTTOM_QUARTER}",
+    },
+    "people": {
+        "nobody": f"{PEOPLE} = 0",
+        "one": f"{PEOPLE} = 1",
+        "two": f"{PEOPLE} = 2",
+        "more": f"{PEOPLE} >= 3",
     },
     "gps": {
         "yes": "f.gps_lat IS NOT NULL AND f.gps_lon IS NOT NULL",
@@ -561,11 +563,12 @@ def assignment_sql(query: Query) -> tuple[str, list]:
 
 
 # Which dimensions are ordered by count and which keep a meaningful order of
-# their own. A resolution class or a quality band read wrong sorted by size.
+# their own. A resolution class or a taste band read wrong sorted by size.
 _ORDERED = {
     "res": ("huge", "large", "medium", "small", "icon"),
     "size": ("over100mb", "20to100mb", "5to20mb", "1to5mb", "under1mb"),
-    "grade": ("best", "good", "fair", "poor", "unscored"),
+    "taste": ("top10", "top25", "bottom25"),
+    "people": ("nobody", "one", "two", "more"),
     "gps": ("yes", "no"),
     "pair": ("pair", "single"),
     "dup": ("dup", "unique"),
@@ -595,13 +598,8 @@ LABELS: dict[str, dict[str, str]] = {
         "20to100mb": "20 – 100 MB",
         "over100mb": "over 100 MB",
     },
-    "grade": {
-        "best": "Best",
-        "good": "Good",
-        "fair": "Fair",
-        "poor": "Poor",
-        "unscored": "Unscored",
-    },
+    "taste": {"top10": "Top 10%", "top25": "Top 25%", "bottom25": "Bottom 25%"},
+    "people": {"nobody": "Nobody", "one": "One person", "two": "Two people", "more": "Three or more"},
     "gps": {"yes": "Has location", "no": "No location"},
     "pair": {"pair": "RAW + JPEG", "single": "Single file"},
     "dup": {"dup": "Has an identical frame", "unique": "Unique"},
@@ -624,7 +622,8 @@ TITLES: dict[str, str] = {
     "orient": "Shape",
     "res": "Resolution",
     "size": "File size",
-    "grade": "Quality",
+    "taste": "Best photos",
+    "people": "People",
     "gps": "Location",
     "pair": "Grouping",
     "dup": "Identical frames",
@@ -639,10 +638,11 @@ HINTS: dict[str, str] = {
              "capture time rather than counted per value.",
     "root": "The drive or card a photograph was found on, from the paths that "
             "carry its bytes.",
-    "res": "Phase 2b's resolution class. The 23 tiles whose quality pass failed "
-           "have none — Quality: Unscored finds those.",
-    "grade": "Phase 2b's composite quality scalar, banded at this corpus's own "
-             "quartiles.",
+    "res": "Phase 2b's resolution class. The few tiles whose quality pass "
+           "failed have none.",
+    "taste": "Scored by the model that picks which photograph goes on top of a "
+             "stack. Videos have no score.",
+    "people": "Who a photograph is of. Passers-by do not count.",
     "pair": "Phase 5 collapsed 13,840 RAW+JPEG pairs into one tile each.",
     "dup": "Frames that hash the same at the shipped threshold of 2, which is "
            "copies rather than resemblances — similar frames from one moment are "
@@ -659,7 +659,7 @@ HINTS: dict[str, str] = {
 # one 350 ms read and some arithmetic.
 _FACET_SQL = f"""
 SELECT p.id, p.sort_key, f.kind, f.ext, f.size, f.camera, f.lens, f.taken_src,
-       f.gps_lat, f.gps_lon, f.width, f.height, f.quality, {RESOLUTION}
+       f.gps_lat, f.gps_lon, f.width, f.height, {RESOLUTION}, {TASTE}, {PEOPLE}
 FROM photo AS p
 JOIN file AS f ON f.sha256 = p.rep_sha256
 """
@@ -677,28 +677,13 @@ def _band(size: int) -> str:
     return "over100mb"
 
 
-def _grade(quality: str | None) -> str:
-    """The band `ENUMS['grade']` puts this tile in. One place, two consumers.
-
-    Reading the JSON in Python rather than asking SQLite for a fourteenth
-    `json_extract` keeps the pass to one column read; the thresholds are the
-    ones above, and a test asserts the two agree over the whole corpus.
-    """
-    score = None
-    if quality:
-        try:
-            score = json.loads(quality).get("composite_quality")
-        except ValueError:
-            score = None
-    if not isinstance(score, (int, float)):
-        return "unscored"
-    if score >= 0.30:
-        return "best"
-    if score >= 0.15:
-        return "good"
-    if score >= 0.06:
-        return "fair"
-    return "poor"
+def _taste(score: float | None) -> list[str]:
+    """Every band `ENUMS['taste']` puts this score in."""
+    if score is None:
+        return []
+    return [name for name, inside in (
+        ("top10", score >= TOP_TENTH), ("top25", score >= TOP_QUARTER),
+        ("bottom25", score < BOTTOM_QUARTER)) if inside]
 
 
 def facets(conn) -> dict:
@@ -726,7 +711,7 @@ def facets(conn) -> dict:
     total = 0
     for row in conn.execute(_FACET_SQL):
         (_, sort_key, kind, ext, size, camera, lens, taken_src,
-         lat, lon, width, height, quality, resolution) = row
+         lat, lon, width, height, resolution, score, subjects) = row
         total += 1
         bump("kind", kind)
         bump("ext", ext)
@@ -735,7 +720,10 @@ def facets(conn) -> dict:
         bump("year", (sort_key or "")[:4])
         bump("res", resolution)
         bump("size", _band(size))
-        bump("grade", _grade(quality))
+        for band in _taste(score):
+            bump("taste", band)
+        if subjects is not None:
+            bump("people", ("nobody", "one", "two", "more")[min(subjects, 3)])
         bump("gps", "yes" if lat is not None and lon is not None else "no")
         bump(
             "dated",
@@ -781,8 +769,8 @@ def facets(conn) -> dict:
                 "options": _options(name, tally.get(name, {})),
             }
             for name in (
-                "kind", "year", "month", "camera", "lens", "ext", "root",
-                "orient", "res", "size", "grade", "gps", "pair", "dup", "dated",
+                "kind", "year", "month", "taste", "people", "camera", "lens", "ext", "root",
+                "orient", "res", "size", "gps", "pair", "dup", "dated",
             )
         ],
         # Kept as its own key because `main`'s banner and the page total both want

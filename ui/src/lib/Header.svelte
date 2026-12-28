@@ -22,7 +22,7 @@
     sort = "newest",
     // Where the days' dates go, one of `DATES`; null where the order is not by date.
     dates = null,
-    stacking = { on: false, look: "deck", level: null },
+    stacking = { on: false, level: null },
     // How large the photographs are drawn, one of zoom.js's `SIZES`.
     size,
     // The rows the answer holds and, while stacking is on, the photographs behind them;
@@ -424,6 +424,8 @@
      would cut across the controls. */
   .chipped {
     --glass-radius: 28px;
+    --glass-reach: var(--corner-reach, 1);
+    --glass-roundness: var(--corner-round, 1);
   }
 
   /* What acts on the page rather than on what is in it, at the other end of the bar. The
@@ -599,6 +601,8 @@
   @media (max-width: 780px) {
     .bar {
       --glass-radius: 24px;
+      --glass-reach: var(--corner-reach, 1);
+      --glass-roundness: var(--corner-round, 1);
       justify-content: center;
       align-content: center;
       padding: var(--s-2);

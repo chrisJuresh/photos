@@ -143,28 +143,25 @@
   const showPicker = $derived(showTable || screen.tree === true);
   const showSheet = $derived(screen.sheet !== false && (candidate !== null || !showPicker));
   // What the grid asks the server for, and what a filter change comes to. Built
-  // once so the sheet key and the request cannot disagree about the view: the
-  // key IS the request, so a filter that changes the answer always resets the
-  // sheet and one that does not never does.
-  const gridQuery = $derived({
+  // once so the sheet key and the request cannot disagree about the view: a filter
+  // that changes the answer always resets the sheet and one that does not never does.
+  // The stacks are apart from it because they are the same photographs whichever way
+  // they are stacked, and the sheet keeps the reader's place among them.
+  const gridView = $derived({
     sort,
-    ...stackParams(stacking),
     ...Object.fromEntries(
       Object.entries(filters).filter(([, values]) => values.length > 0),
     ),
   });
+  const gridQuery = $derived({ ...gridView, ...stackParams(stacking) });
 
   // A day is the whole day whatever the grid is filtered to, except that a view of video
   // stays one: the server's default is stills.
   const dayKinds = $derived(filters.kind?.length ? { kind: filters.kind } : {});
-  const dayQuery = $derived({
-    sort: "oldest",
-    day: day?.day,
-    ...stackParams(stacking),
-    ...dayKinds,
-  });
+  const dayView = $derived({ sort: "oldest", day: day?.day, ...dayKinds });
+  const dayQuery = $derived({ ...dayView, ...stackParams(stacking) });
 
-  const look = $derived(stacking.on ? stacking.look : "plain");
+  const look = $derived(stacking.on ? "deck" : "plain");
 
   // What the sheet needs to draw the tickboxes, and what the header's pane
   // reads. Derived rather than tracked alongside `selected`, so there is one
@@ -195,14 +192,15 @@
     });
   });
 
-  // Changing this is what tells the sheet to start over. The screen is in it
+  // Changing `placeKey` is what tells the sheet to start over. The screen is in it
   // because two screens can produce the same predicate and still be different
-  // places to be.
-  const sheetKey = $derived(
+  // places to be. `sheetKey` is what was asked for, the stacks too.
+  const keyOf = (view) =>
     mode === "grid"
-      ? `grid:${JSON.stringify(gridQuery)}`
-      : `triage:${index}:${JSON.stringify(candidate)}`,
-  );
+      ? `grid:${JSON.stringify(view)}`
+      : `triage:${index}:${JSON.stringify(candidate)}`;
+  const placeKey = $derived(keyOf(gridView));
+  const sheetKey = $derived(keyOf(gridQuery));
 
   // What a bulk exclude would actually write. Not simply the checked rows: one
   // the saved set already excludes is dropped here, because a second identical
@@ -1234,7 +1232,8 @@
       {#key mode}
         <Sheet
           bind:this={sheetView}
-          key={sheetKey}
+          key={placeKey}
+          grouped={mode === "grid" ? grouped : ""}
           {fetchPage}
           total={mode === "grid" ? null : (counts?.page_paths ?? null)}
           triage={mode === "triage"}
@@ -1277,7 +1276,8 @@
     {#if day}
       <Sheet
         bind:this={daySheet}
-        key={JSON.stringify(dayQuery)}
+        key={JSON.stringify(dayView)}
+        {grouped}
         fetchPage={fetchDay}
         {look}
         tall={size}

@@ -50,7 +50,6 @@ const LIGHTING = {
     drops: [1, 1, 0.28, 6, 8, 0.2], shine: 0, dim: 0.07,
   },
 };
-const FRAME = 3; // the "framed" look's white border
 const SPREAD = 12; // how far round a card its shadow is drawn
 
 const VERTEX = `#version 300 es
@@ -112,7 +111,6 @@ uniform vec3 shadow;
 uniform vec4 rim;
 uniform float shine;
 uniform float dim;
-uniform float frame;
 out vec4 ink;
 // The pictures have no smaller copies of themselves, so where one is drawn well under its own
 // size a pixel is the mean of four looks at it. One look would leave gaps, and they shimmer
@@ -148,7 +146,6 @@ void main() {
   float cover = clamp(0.5 - edge, 0.0, 1.0);
   vec3 c = at.z < 0.0 ? colour : picture();
   if (deep >= 0.0) {
-    if (frame > 0.0) c = mix(c, vec3(0.965, 0.957, 0.937), clamp(0.5 + edge + frame, 0.0, 1.0));
     c = mix(c, vec3(1.0), shine * clamp(0.5 + outside(spot - vec2(0.0, px)), 0.0, 1.0));
     c *= 1.0 - dim * deep;
   }
@@ -375,14 +372,12 @@ export function createPainter(host, options) {
   const missing = new Set(); // hashes drawn without their pictures
   let wanted = false; // one of those has come since
   let theme = "";
-  let framed = null;
 
   // What every card on the sheet has in common. False if none of it has changed.
-  function light(look) {
+  function light() {
     const now = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-    if (now === theme && framed === (look === "framed") && !stale) return false;
+    if (now === theme && !stale) return false;
     theme = now;
-    framed = look === "framed";
     const { rim, ink, drops, shine, dim } = LIGHTING[theme];
     gl.uniform1f(uniform("px"), sharp);
     gl.uniform4fv(uniform("rim"), rim);
@@ -390,7 +385,6 @@ export function createPainter(host, options) {
     gl.uniform3fv(uniform("drops"), drops);
     gl.uniform1f(uniform("shine"), shine);
     gl.uniform1f(uniform("dim"), dim);
-    gl.uniform1f(uniform("frame"), framed ? FRAME * sharp : 0);
     return true;
   }
 
@@ -423,7 +417,7 @@ export function createPainter(host, options) {
     surface.hidden = height <= 0;
     if (surface.hidden) return;
     fit(width, height, dpr);
-    if (light(look)) stale = true;
+    if (light()) stale = true;
     const spot = berth(top, vh, tall, whole, upward);
     // Two windows left ahead, or next to nothing behind.
     const close =
@@ -578,7 +572,7 @@ export function createPainter(host, options) {
       at = top < at ? top : top + vh - tall; // never past the window's foot at the page's end
       surface.style.transform = "translateY(" + at + "px)";
     }
-    light(sheet.look);
+    light();
     stale = true; // `paint` has all of it to draw again
     gl.bindBuffer(gl.ARRAY_BUFFER, moving);
     if (flow?.near !== sheet.near || wanted) {

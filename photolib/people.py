@@ -173,7 +173,7 @@ def fill(
             conn.execute("BEGIN")
             conn.executemany(
                 "INSERT INTO people (sha256, version, found) VALUES (?, ?, ?) ON CONFLICT(sha256) "
-                "DO UPDATE SET version = excluded.version, found = excluded.found", rows)
+                "DO UPDATE SET version = excluded.version, found = excluded.found, subjects = NULL", rows)
             conn.execute("COMMIT")
             rows = []
         now = time.perf_counter()

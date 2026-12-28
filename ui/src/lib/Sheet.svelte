@@ -16,6 +16,9 @@
 
   let {
     key = "",
+    // How the stacks are made. Another one is the same photographs in other stacks, so the
+    // sheet reads itself again where it is and does not start over.
+    grouped = "",
     fetchPage,
     total = null,
     triage = false,
@@ -64,6 +67,7 @@
   let entry = $state(null);
   let instance = null;
   let started = "";
+  let stacked = "";
 
   // Selectedness is looked up once per bind, so the set is built once per change
   // rather than scanned per tile — ~150 mounted tiles against a selected set that
@@ -356,6 +360,7 @@
       },
     });
     started = key;
+    stacked = grouped;
     instance.setSweeping(selecting);
     instance.setActive(active);
     if (!triage) steer();
@@ -381,6 +386,7 @@
   // there is none to apply: the page envelope carries it.
   $effect(() => {
     const next = key;
+    const stacks = grouped;
     const size = total;
     const awake = active;
     const drawn = look;
@@ -398,7 +404,9 @@
       instance.reset(sorted, aside);
     } else {
       instance.setLook(drawn, high, sorted, aside);
+      if (stacks !== stacked) instance.regroup();
     }
+    stacked = stacks;
     if (size !== null) instance.setTotal(size);
   });
 
@@ -497,7 +505,7 @@
 
 <div class="entry" hidden={!active} bind:this={entry}></div>
 
-<main class="canvas" class:selecting class:framed={look === "framed"} hidden={!active} bind:this={canvas}>
+<main class="canvas" class:selecting hidden={!active} bind:this={canvas}>
   <div class="sentinel" bind:this={sentinel}></div>
 </main>
 
