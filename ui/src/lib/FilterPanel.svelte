@@ -8,6 +8,7 @@
   // are called and what they hold comes from `/api/facets`.
   import { count } from "./api.js";
   import { isOn, pick } from "./filters.js";
+  import { hosted } from "./pictures.js";
 
   let {
     dimensions = [],
@@ -21,7 +22,7 @@
   // Which filters are about the same thing: when, what is in it, what with, the file, the
   // library's own bookkeeping. One that is not here goes on with the group before it.
   const GROUPS = {
-    kind: 0, year: 1, month: 1, taste: 2, people: 2, camera: 3, lens: 3, ext: 3, root: 3,
+    kind: 0, year: 1, month: 1, taste: 2, person: 2, people: 2, camera: 3, lens: 3, ext: 3, root: 3,
     orient: 4, res: 4, size: 4, gps: 5, pair: 5, dup: 5, dated: 5,
   };
   const starts = (at) => {
@@ -84,6 +85,9 @@
     <div class="values" data-col role="tabpanel" aria-label={open.title}>
       <header>
         <h2>{open.title}</h2>
+        {#if open.name === "person" && !hosted}
+          <button class="link" onclick={() => location.assign("/people")}>Name people</button>
+        {/if}
         {#if chosen(open.name).length}
           <button class="link" onclick={() => onfilter(open.name, [])}>Clear</button>
         {/if}

@@ -1,0 +1,207 @@
+"""The owner's names for faces, and finding photographs by them."""
+
+from __future__ import annotations
+
+import json
+import threading
+
+import pytest
+from client_js import call, needs_node
+from test_faces import add, like, somebody
+from test_grid import get_json, http_request, make_grid  # noqa: F401 -- a fixture
+
+from photolib import browse, db, faces, names
+
+PEOPLE = "ui/src/people/people.js"
+
+
+@pytest.fixture
+def library(conn):
+    """Ann in three photographs, once beside Bob, who is in two."""
+    ann, bob = somebody(), somebody()
+    found = [add(conn, 1, like(ann)), add(conn, 2, like(ann), like(bob)), add(conn, 3, like(ann)), add(conn, 4, like(bob))]
+    faces.regroup(conn)
+    faces.match(conn)
+    conn.ann = [found[0][0], found[1][0], found[2][0]]
+    conn.bob = [found[1][1], found[3][0]]
+    return conn
+
+
+@pytest.fixture
+def conn(migrated):
+    class Pair(db.sqlite3.Connection):
+        pass
+
+    catalog, state = migrated
+    made = db.sqlite3.connect(catalog, isolation_level=None, factory=Pair)
+    made.execute("ATTACH ? AS state", (str(state),))
+    made.writer = db.sqlite3.connect(state, isolation_level=None)
+    yield made
+    made.writer.close()
+    made.close()
+
+
+def answer(conn, **payload):
+    person = names.apply(conn.writer, conn, payload)
+    faces.match(conn)
+    return person
+
+
+def whose(conn) -> dict[str, list[int]]:
+    return {one["name"]: sorted(face["id"] for face in names.of(conn, person=one["id"])) for one in names.everybody(conn)}
+
+
+def asked(conn, *who) -> list[int]:
+    sql, params = browse.page_sql(browse.parse({"person": [str(one) for one in who]}, kinds=("image",)), None)
+    return sorted(row[0] for row in conn.execute(sql, [*params, 100]))
+
+
+def test_a_name_for_a_group_finds_every_photograph_of_them(library):
+    group = names.groups(library)[0]
+    assert (group["photos"], sorted(group["faces"])) == (3, library.ann)
+    ann = answer(library, action="name", name="  Ann ", grp=group["grp"])
+    assert whose(library) == {"Ann": library.ann}
+    assert asked(library, ann) == [1, 2, 3]
+    assert [one["photos"] for one in names.groups(library)] == [2]
+    bob = answer(library, action="name", name="Bob", faces=[library.bob[1]])  # one face, and the other is matched
+    assert whose(library)["Bob"] == library.bob
+    assert asked(library, ann, bob) == [1, 2, 3, 4]
+    assert names.groups(library) == []
+
+
+def test_a_wrong_face_is_taken_away_and_stays_away(library):
+    ann = answer(library, action="name", name="Ann", faces=library.ann[:1])
+    answer(library, action="not", person=ann, faces=library.ann[1:2])
+    assert whose(library) == {"Ann": [library.ann[0], library.ann[2]]}
+    # Also of one the whole group was named with, and before anything is matched again.
+    answer(library, action="name", name="Ann", faces=library.ann)
+    names.apply(library.writer, library, {"action": "not", "person": ann, "faces": library.ann[2:]})
+    assert whose(library) == {"Ann": library.ann[:2]}
+
+
+def test_nobody_is_offered_again_and_does_not_count_as_known(library):
+    grp = names.groups(library)[1]["grp"]
+    library.execute("UPDATE face SET friend = 1")
+    assert asked(library, browse.FRIENDS) == [1, 2, 3, 4]
+    names.apply(library.writer, library, {"action": "nobody", "grp": grp})
+    assert [one["photos"] for one in names.groups(library)] == [3]
+    assert asked(library, browse.FRIENDS) == [1, 2, 3]
+
+
+def test_what_was_said_of_one_face_outlives_an_answer_for_its_group(library):
+    ann = answer(library, action="name", name="Ann", faces=library.ann[:1])
+    library.writer.execute("UPDATE face_said SET one = 1")
+    library.execute("UPDATE face SET person = NULL")
+    grp = names.groups(library)[0]["grp"]
+    answer(library, action="name", name="Anna", grp=grp)
+    assert library.ann[0] in whose(library)["Ann"]
+    assert ann in {one["id"] for one in names.everybody(library)}
+
+
+def test_a_name_already_used_joins_the_two(library):
+    ann = answer(library, action="name", name="Ann", faces=library.ann[:1])
+    bob = answer(library, action="name", name="Bob", faces=library.bob[:1])
+    assert answer(library, action="rename", person=ann, name="Annie") == ann
+    assert answer(library, action="rename", person=bob, name="annie") == ann
+    assert list(whose(library)) == ["Annie"]
+    answer(library, action="forget", person=ann)
+    assert whose(library) == {} and len(names.groups(library)) == 2
+
+
+@pytest.mark.parametrize("payload, field", [
+    ({"action": "delete"}, "action"),
+    ({"action": "name", "name": " ", "faces": [1]}, "name"),
+    ({"action": "name", "name": "x" * 61, "faces": [1]}, "name"),
+    ({"action": "name", "name": "Ann", "faces": []}, "faces"),
+    ({"action": "name", "name": "Ann", "faces": [10**6]}, "faces"),
+    ({"action": "name", "name": "Ann", "faces": [True]}, "faces"),
+    ({"action": "nobody", "grp": 10**6}, "grp"),
+    ({"action": "yes", "person": 99, "faces": [1]}, "person"),
+    ({"action": "forget"}, "person"),
+])
+def test_an_answer_that_makes_no_sense_changes_nothing(library, payload, field):
+    with pytest.raises(names.BadName) as refused:
+        names.apply(library.writer, library, payload)
+    assert refused.value.field == field
+    assert library.execute("SELECT count(*) FROM state.person").fetchone() == (0,)
+
+
+def test_the_least_certain_come_first(library):
+    ann = answer(library, action="name", name="Ann", faces=library.ann[:1])
+    library.execute("UPDATE face SET sure = 0.31 WHERE id = ?", (library.ann[2],))
+    library.execute("UPDATE face SET sure = 0.7 WHERE id = ?", (library.ann[1],))
+    listed = names.of(library, person=ann)
+    assert [(face["id"], face["level"]) for face in listed] == [
+        (library.ann[2], "unsure"), (library.ann[1], "certain"), (library.ann[0], "said")]
+    assert [names.level(sure) for sure in (faces.BY_CLOTHES, faces.LIKELY, 0.4)] == ["clothes", "unsure", "likely"]
+    assert names.everybody(library)[0]["unsure"] == 1
+
+
+def test_matching_runs_once_more_for_an_answer_that_came_meanwhile():
+    first, go, runs = threading.Event(), threading.Event(), []
+
+    def run(root, args, emit):
+        runs.append(args)
+        first.set()
+        go.wait(10)
+        return 0
+
+    done = threading.Event()
+    matcher = names.Matcher(permitted=lambda: True, after=lambda: len(runs) == 2 and done.set(), run=run)
+    matcher.soon()
+    assert first.wait(10) and matcher.busy
+    matcher.soon()
+    matcher.soon()
+    go.set()
+    assert done.wait(10)
+    assert runs == [("-m", "photolib.faces", "match")] * 2
+    names.Matcher(permitted=lambda: False, run=run).soon()
+    assert len(runs) == 2
+
+
+def post(grid, payload):
+    body = json.dumps(payload).encode()
+    headers = (("Origin", f"http://127.0.0.1:{grid.port}"), ("Content-Type", "application/json"))
+    status, _, answered = http_request(grid.port, "POST", "/api/people", headers=headers, body=body)
+    return status, json.loads(answered)
+
+
+def test_the_website_names_and_then_filters(make_grid):  # noqa: F811
+    grid = make_grid(count=4)
+    empty = get_json(grid.port, "/api/people")
+    assert (empty["ready"], empty["people"], empty["groups"]) == (False, [], [])
+    assert http_request(grid.port, "GET", "/api/photos?person=1")[0] == 400
+
+    conn = db.connect(grid.roots.catalog_db, grid.roots.state_db)
+    ann, shas = somebody(), [row[1] for row in grid.rows[:2]]
+    for sha in shas:
+        conn.execute("INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop) "
+                     "VALUES (?, 5, 0, 0, .1, .1, 1, 20, ?, x'0102')", (sha, like(ann).astype("<f2").tobytes()))
+    faces.regroup(conn)
+    conn.close()
+
+    group, = get_json(grid.port, "/api/people")["groups"]
+    status, answered = post(grid, {"action": "name", "name": "Ann", "grp": group["grp"]})
+    assert status == 200
+    photos = get_json(grid.port, f"/api/photos?person={answered['person']}")["photos"]
+    assert {photo["s"] for photo in photos} == set(shas)
+    who = next(d for d in get_json(grid.port, "/api/facets")["dimensions"] if d["name"] == "person")
+    assert [(option["label"], option["count"]) for option in who["options"]] == [("Anyone you know", 2), ("Ann", 2)]
+    listed = get_json(grid.port, f"/api/people/faces?person={answered['person']}")["faces"]
+    status, headers, picture = http_request(grid.port, "GET", f"/f/{listed[0]['id']}")
+    assert (status, headers["Content-Type"], picture) == (200, "image/webp", b"\x01\x02")
+
+    assert http_request(grid.port, "GET", "/f/999")[0] == 404
+    assert http_request(grid.port, "GET", "/api/people/faces?person=x")[0] == 400
+    assert post(grid, {"action": "name", "name": "", "grp": 1}) == (400, {"error": "name"})
+    assert http_request(grid.port, "POST", "/api/people", body=b"{}")[0] == 403
+
+
+@needs_node
+def test_the_page_names_a_group_or_what_is_left_of_it():
+    kept = [{"grp": 7, "friend": True}, {"grp": 8, "friend": False}]
+    assert call(PEOPLE, "split", kept) == {"likely": kept[:1], "others": kept[1:]}
+    levels = call(PEOPLE, "review", [{"id": 1, "level": "clothes"}, {"id": 2, "level": "said"}, {"id": 3, "level": "unsure"}])
+    assert [(part["level"], [face["id"] for face in part["faces"]]) for part in levels] == [
+        ("unsure", [3]), ("clothes", [1]), ("said", [2])]
+    assert call(PEOPLE, "tidy", "  Ann   Lee ") == "Ann Lee"

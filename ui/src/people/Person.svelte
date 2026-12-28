@@ -1,0 +1,223 @@
+<script>
+  // One named person: the faces taken for them, by how sure each is, to put right.
+  import { api, count } from "../lib/api.js";
+  import Faces from "./Faces.svelte";
+  import { flip, review, tidy } from "./people.js";
+
+  // `version` changes when something was answered or matched, and then the faces are read again.
+  let { person, people, version, busy = false, onanswer, onfail } = $props();
+
+  let faces = $state.raw(null);
+  let wrong = $state(new Set());
+  let other = $state("");
+  let name = $state("");
+  let renaming = $state(false);
+
+  $effect(() => {
+    void version;
+    const id = person.id;
+    let live = true;
+    api.faces({ person: id }).then(
+      (found) => {
+        if (!live) return;
+        faces = found.faces;
+        const here = new Set(faces.map((face) => face.id));
+        wrong = new Set([...wrong].filter((face) => here.has(face)));
+      },
+      (err) => live && onfail(err),
+    );
+    return () => (live = false);
+  });
+
+  const parts = $derived(review(faces ?? []));
+  const press = (face) => (wrong = flip(wrong, face.id));
+
+  async function answer(payload) {
+    if (await onanswer(payload)) {
+      wrong = new Set();
+      other = "";
+    }
+  }
+
+  async function rename(event) {
+    event.preventDefault();
+    const next = tidy(name);
+    if (!next || next === person.name) return (renaming = false);
+    const known = people.find((one) => one.id !== person.id && one.name.toLowerCase() === next.toLowerCase());
+    if (known && !confirm(`${known.name} is already here. Make ${person.name} and ${known.name} one person?`)) return;
+    if (await onanswer({ action: "rename", person: person.id, name: next })) renaming = false;
+  }
+
+  function forget() {
+    if (confirm(`Remove the name ${person.name}? Their photos stay. The faces go back to being unnamed.`)) {
+      onanswer({ action: "forget", person: person.id });
+    }
+  }
+
+  // The marked ones stay marked, to be put right next.
+  const confirmed = (right) => onanswer({ action: "yes", person: person.id, faces: right });
+</script>
+
+<header>
+  {#if renaming}
+    <form onsubmit={rename}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input aria-label="Name" list="known" maxlength="60" autocomplete="off" autofocus bind:value={name} />
+      <button disabled={busy}>Save</button>
+      <button type="button" onclick={() => (renaming = false)}>Cancel</button>
+    </form>
+  {:else}
+    <h1>{person.name}</h1>
+    <button onclick={() => location.assign(`/?person=${person.id}`)}>
+      See {count(person.photos)} {person.photos === 1 ? "photo" : "photos"}
+    </button>
+    <button onclick={() => ((name = person.name), (renaming = true))}>Rename</button>
+    <button disabled={busy} onclick={forget}>Remove name</button>
+  {/if}
+</header>
+
+{#if faces === null}
+  <p>Loading…</p>
+{:else if !parts.length}
+  <p>No faces are {person.name}’s any more.</p>
+{:else}
+  <nav aria-label="How sure">
+    {#each parts as part (part.level)}
+      <button onclick={() => document.getElementById(part.level)?.scrollIntoView({ behavior: "smooth" })}>
+        {part.title} <span>{count(part.faces.length)}</span>
+      </button>
+    {/each}
+  </nav>
+  <p>Press the ones that are not {person.name}.</p>
+{/if}
+
+{#each parts as part (part.level)}
+  {@const right = part.faces.filter((face) => !wrong.has(face.id)).map((face) => face.id)}
+  <section id={part.level}>
+    <div class="head">
+      <h2>{part.title}</h2>
+      {#if part.level !== "said"}
+        <button disabled={busy || !right.length} onclick={() => confirmed(right)}>
+          {right.length < part.faces.length ? "The unmarked ones are right" : "These are all right"}
+        </button>
+      {/if}
+    </div>
+    <p>{part.about}</p>
+    <Faces faces={part.faces} marked={wrong} word="not them" onpress={press} />
+  </section>
+{/each}
+
+{#if wrong.size}
+  <form
+    class="foot"
+    onsubmit={(event) => {
+      event.preventDefault();
+      if (tidy(other)) answer({ action: "name", name: tidy(other), faces: [...wrong] });
+    }}
+  >
+    <strong>{count(wrong.size)}</strong>
+    <button type="button" class="go" disabled={busy} onclick={() => answer({ action: "not", person: person.id, faces: [...wrong] })}>
+      Not {person.name}
+    </button>
+    <input placeholder="Or who it is" aria-label="Who they are" list="known" maxlength="60" autocomplete="off" bind:value={other} />
+    <button disabled={busy || !tidy(other)}>Save</button>
+    <button type="button" onclick={() => (wrong = new Set())}>Clear</button>
+  </form>
+{/if}
+
+<style>
+  header,
+  .head,
+  form {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+  }
+
+  h1 {
+    margin: 0 var(--s-3) 0 0;
+    font-size: 26px;
+    letter-spacing: -0.02em;
+  }
+
+  h2 {
+    margin: 0 var(--s-2) 0 0;
+    font-size: var(--fs-500);
+  }
+
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin: var(--s-5) 0 var(--s-3);
+  }
+
+  nav button {
+    border-radius: var(--r-pill);
+  }
+
+  nav span {
+    margin-left: 5px;
+    color: var(--text-2);
+  }
+
+  section {
+    margin-top: var(--s-6);
+    scroll-margin-top: calc(var(--header-top) + var(--header-h) + var(--s-4));
+  }
+
+  p {
+    margin: var(--s-1) 0 var(--s-3);
+    color: var(--text-2);
+  }
+
+  .foot {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    translate: -50% 0;
+    z-index: 30;
+    max-width: calc(100% - 24px);
+    padding: 7px 7px 7px var(--s-4);
+    border: 1px solid var(--line-strong);
+    border-radius: 24px;
+    background: var(--panel);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+
+  .foot button,
+  .foot input {
+    border-radius: var(--r-pill);
+  }
+
+  .foot input {
+    width: 150px;
+    padding: 0 var(--s-3);
+  }
+
+  @media (max-width: 720px) {
+    .foot {
+      width: calc(100% - 24px);
+    }
+
+    .foot .go {
+      flex: 1;
+    }
+
+    .foot input {
+      flex: 1;
+      order: 1;
+    }
+
+    .foot button:nth-of-type(2) {
+      order: 1;
+    }
+  }
+
+  .go {
+    color: var(--accent-ink);
+    background: var(--accent);
+    border-color: transparent;
+  }
+</style>

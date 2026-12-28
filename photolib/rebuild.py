@@ -24,6 +24,7 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("snapshot", ("-m", "photolib.pipeline.backup_state")),
     ("tiles", ("-m", "photolib.pipeline.group")),
     ("stacks", ("-m", "photolib.stacks")),
+    ("faces", ("-m", "photolib.faces")),
     ("pack", ("-m", "photolib.pack")),
 )
 
