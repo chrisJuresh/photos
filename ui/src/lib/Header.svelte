@@ -5,12 +5,15 @@
   // It knows no filter names: titles, labels, counts and sorts come from /api/facets.
   import { onMount } from "svelte";
   import { count } from "./api.js";
-  import { dayLabel } from "./day.js";
+  import { DATES, dayLabel } from "./day.js";
   import FilterPanel from "./FilterPanel.svelte";
+  import { chosen, offered } from "./filters.js";
   import { refract } from "./glass.js";
+  import { rise } from "./menu.js";
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
   import ThemeButton from "./ThemeButton.svelte";
+  import ZoomSlider from "./ZoomSlider.svelte";
 
   let {
     facets = null,
@@ -18,7 +21,11 @@
     // proposes the next one and never mutates the one it was given.
     filters = {},
     sort = "newest",
-    stacking = { on: false, look: "deck", level: null },
+    // Where the days' dates go, one of `DATES`; null where the order is not by date.
+    dates = null,
+    stacking = { on: false, level: null },
+    // How large the photographs are drawn, one of zoom.js's `SIZES`.
+    size,
     // The rows the answer holds and, while stacking is on, the photographs behind them;
     // `tiles` is null when a row is already a photograph.
     total = null,
@@ -32,20 +39,24 @@
     selectedTally = { stacks: 0, photos: 0 },
     onfilter = () => {},
     onsort = () => {},
+    ondates = () => {},
     onstack = () => {},
+    onzoom = () => {},
     onclear = () => {},
     onday = () => {},
     onleaveday = () => {},
     onselecting = () => {},
-    onshare = () => {},
+    oncopy = () => {},
     ondeselect = () => {},
     // Puts everything selected in one stack; null when there is nothing to put together.
     onstackthese = null,
     fixing = false,
     ontriage = () => {},
+    // On the hosted site, which has nothing to add to or to triage.
+    onsignout = null,
   } = $props();
 
-  let panel = $state(""); // "" | "sort" | "filters" | "stacks"
+  let panel = $state(""); // "" | "sort" | "filters" | "stacks" | "more"
   let row = $state(null);
   let room = $state(0);
   // The control the open panel hangs from, which gets the keyboard back on Escape.
@@ -53,43 +64,33 @@
 
   const photos = $derived(tiles ?? total);
   const stacks = $derived(stacking.on ? (stacked ?? 0) : 0);
-  // One with nothing to choose from is left out, unless the view is filtered by it.
-  const dimensions = $derived(
-    (facets?.dimensions ?? []).filter(
-      (dimension) => dimension.options.length > 0 || filters[dimension.name]?.length,
-    ),
-  );
+  const dimensions = $derived(offered(facets, filters));
   const sorts = $derived(facets?.sorts ?? []);
   const sortLabel = $derived(sorts.find((entry) => entry.value === sort)?.label ?? sort);
   const active = $derived(
     Object.values(filters).reduce((sum, values) => sum + values.length, 0),
   );
 
-  // Every value the view filters on, so each can be dropped without opening the panel.
-  const chips = $derived(
-    dimensions.flatMap((dimension) =>
-      (filters[dimension.name] ?? []).map((value) => ({
-        dimension: dimension.name,
-        value,
-        title: dimension.title,
-        label:
-          dimension.options.find((option) => option.value === value)?.label ?? String(value),
-      })),
-    ),
-  );
+  const chips = $derived(chosen(dimensions, filters));
 
   function drop(chip) {
     onfilter(chip.dimension, filters[chip.dimension].filter((value) => value !== chip.value));
   }
 
-  const WIDTHS = { sort: 216, filters: 540, stacks: 304 };
+  // The chips have a row of their own on most windows. While the filters are open that row
+  // neither comes nor goes, or the panel would move under the pointer that is ticking it.
+  let held = $state(false);
+  const chipRow = $derived(panel === "filters" ? held : chips.length > 0);
+
+  const WIDTHS = { sort: 216, filters: 540, stacks: 304, more: 176 };
 
   // Under the control that opened it, as far right as still fits.
   const width = $derived(Math.min(WIDTHS[panel] ?? 0, room));
-  const left = $derived(Math.max(0, Math.min((trigger?.offsetLeft ?? 0) - 12, room - width)));
+  const left = $derived(Math.max(0, Math.min((trigger?.offsetLeft ?? 0) - 13, room - width)));
 
   function toggle(name, event) {
     trigger = event.currentTarget;
+    held = chips.length > 0;
     panel = panel === name ? "" : name;
   }
 
@@ -149,7 +150,7 @@
     {:else if name === "filters"}
       Filters{#if active}<span class="badge">{active}</span>{/if}
     {:else}
-      Stacks
+      {stacking.on ? "Stacks" : "Stacks off"}
     {/if}
     <svg class="caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
   </button>
@@ -159,21 +160,23 @@
   <!-- An answer rather than a control, on ground of its own beside the bar.
        It counts photographs whether or not they are stacked, and then the stacks. -->
   <div class="panes">
-    <div class="glass lifts tally" class:paired={stacks > 0} class:loading aria-busy={loading} use:refract>
-      <strong>{photos === null ? "…" : count(photos)}</strong>
-      <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
-      {#if stacks}
-        <span class="muted">·</span>
-        <strong>{count(stacks)}</strong>
-        <span class="muted">{stacks === 1 ? "stack" : "stacks"}</span>
-      {/if}
+    <div class="glass lifts tally" class:paired={stacking.on} class:loading aria-busy={loading} use:refract>
+      <span class="nums">
+        <strong>{photos === null ? "…" : count(photos)}</strong>
+        <span class="muted">{photos === 1 ? "photo" : "photos"}</span>
+        {#if stacks}
+          <span class="muted">·</span>
+          <strong>{count(stacks)}</strong>
+          <span class="muted">{stacks === 1 ? "stack" : "stacks"}</span>
+        {/if}
+      </span>
     </div>
   </div>
 
   <!-- The panels hang off this and not off the bar: a backdrop-filter is a backdrop root,
        so a panel inside the bar would blur the bar instead of the photographs. -->
   <div class="stack" bind:clientWidth={room}>
-    <div class="glass lifts bar" class:chipped={chips.length > 0} role="toolbar" aria-label="Grid controls" tabindex="-1" use:refract>
+    <div class="glass lifts bar" class:chipped={chipRow} role="toolbar" aria-label="Grid controls" tabindex="-1" use:refract>
       {#if day}
         <div class="end">
           <button class="menu" onclick={() => onleaveday()}>
@@ -181,7 +184,7 @@
             Back
           </button>
         </div>
-        <div class="day">
+        <div class="stepper">
           <button
             class="menu round"
             aria-label="Previous day"
@@ -203,14 +206,15 @@
           </button>
         </div>
         <div class="end last">
-          {@render opener("stacks", stacking.on)}
+          {@render opener("stacks", !stacking.on)}
+          <ZoomSlider {size} {onzoom} />
           <ThemeButton />
         </div>
       {:else}
         <div class="controls">
           {@render opener("sort")}
           {@render opener("filters", active > 0)}
-          {@render opener("stacks", stacking.on)}
+          {@render opener("stacks", !stacking.on)}
 
           <button
             class="menu"
@@ -223,8 +227,8 @@
             Select
           </button>
 
-          {#if chips.length}
-            <div class="chips">
+          {#if chips.length || chipRow}
+            <div class="chips" class:waiting={!chipRow}>
               {#each chips as chip (chip.dimension + " " + chip.value)}
                 <button
                   class="fchip"
@@ -235,14 +239,27 @@
                   <span class="what">{chip.label}</span><svg class="x" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1 1 7" /></svg>
                 </button>
               {/each}
-              <button class="link" onclick={() => onclear()}>Clear all</button>
+              {#if chips.length > 1}
+                <button class="link" onclick={() => onclear()}>Clear all</button>
+              {/if}
             </div>
           {/if}
         </div>
         <div class="app">
+          <ZoomSlider {size} {onzoom} />
           <ThemeButton />
-          <button class="menu" onclick={() => location.assign("/add")}>Add photos</button>
-          <button class="menu" onclick={() => ontriage()}>Triage</button>
+          <!-- Two jobs done now and then, kept out of the row used every day. -->
+          <button
+            class="menu round"
+            class:open={panel === "more"}
+            title="More"
+            aria-label="More"
+            aria-haspopup="dialog"
+            aria-expanded={panel === "more"}
+            onclick={(event) => toggle("more", event)}
+          >
+            <svg class="dots" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.35" /><circle cx="8" cy="8" r="1.35" /><circle cx="13" cy="8" r="1.35" /></svg>
+          </button>
         </div>
       {/if}
     </div>
@@ -250,9 +267,11 @@
     {#if panel === "sort"}
       <Popover label="Sort" {left} {width}>
         <div class="sorts" data-col role="radiogroup" aria-label="Sort">
-          {#each sorts as entry (entry.value)}
+          <!-- Each order is followed by its opposite, so they are ruled off in pairs. -->
+          {#each sorts as entry, at (entry.value)}
             <button
               class="item"
+              class:pair={at > 0 && at % 2 === 0}
               class:on={entry.value === sort}
               role="radio"
               aria-checked={entry.value === sort}
@@ -268,10 +287,29 @@
             </button>
           {/each}
         </div>
+        {#if dates !== null}
+          <div class="under" data-col>
+            <h2 class="legend">Dates</h2>
+            <div class="segments" role="radiogroup" aria-label="Dates" data-row>
+              {#each DATES as entry (entry.value)}
+                <button
+                  class="segment"
+                  class:on={entry.value === dates}
+                  role="radio"
+                  aria-checked={entry.value === dates}
+                  data-item
+                  onclick={() => ondates(entry.value)}
+                >
+                  {entry.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
       </Popover>
     {:else if panel === "filters"}
       <Popover label="Filters" {left} {width}>
-        <FilterPanel {dimensions} {filters} {photos} {onfilter} {onclear} />
+        <FilterPanel {dimensions} {filters} {onfilter} />
       </Popover>
     {:else if panel === "stacks"}
       <Popover label="Stacks" {left} {width}>
@@ -283,31 +321,53 @@
           {onstack}
         />
       </Popover>
+    {:else if panel === "more"}
+      <Popover label="More" {left} {width}>
+        <div class="sorts" data-col>
+          {#if onsignout}
+            <button class="item" data-item onclick={() => onsignout()}>
+              <span class="name">Sign out</span>
+            </button>
+          {:else}
+            <button class="item" data-item onclick={() => location.assign("/add")}>
+              <span class="name">Add photos</span>
+            </button>
+            <button class="item" data-item onclick={() => ontriage()}>
+              <span class="name">Triage</span>
+            </button>
+          {/if}
+        </div>
+      </Popover>
     {/if}
   </div>
 </div>
 
 <!-- What can be done with the selection, where an open photograph keeps its actions. -->
-{#if selectedTally.photos && !day}
-  <div class="glass lifts selected" use:refract>
-    <span class="nums">
-      {#if selectedTally.stacks}
-        <strong>{count(selectedTally.stacks)}</strong>
-        <span class="muted">{selectedTally.stacks === 1 ? "stack" : "stacks"}</span>
-        <span class="muted dot">·</span>
+{#if selecting && !day}
+  <div class="glass foot lifts selected" use:refract in:rise={{ duration: 180 }} out:rise={{ duration: 120 }}>
+    {#if selectedTally.photos}
+      <span class="nums">
+        <strong>{count(selectedTally.photos)}</strong>
+        <span class="muted">{selectedTally.photos === 1 ? "photo" : "photos"}</span>
+        {#if selectedTally.stacks}
+          <span class="muted dot">·</span>
+          <strong>{count(selectedTally.stacks)}</strong>
+          <span class="muted">{selectedTally.stacks === 1 ? "stack" : "stacks"}</span>
+        {/if}
+      </span>
+      {#if onstackthese}
+        <button class="menu go" disabled={fixing} onclick={() => onstackthese()}>
+          Stack these
+        </button>
       {/if}
-      <strong>{count(selectedTally.photos)}</strong>
-      <span class="muted">{selectedTally.photos === 1 ? "photo" : "photos"}</span>
-    </span>
-    {#if onstackthese}
-      <button class="menu go" disabled={fixing} onclick={() => onstackthese()}>
-        Stack these
+      <button class="menu" onclick={() => oncopy()} title="Copy the ids of these photos, stack by stack">
+        Copy ids
       </button>
+      <button class="menu" onclick={() => ondeselect()}>Clear</button>
+    {:else}
+      <span class="nums muted">Click photos, or drag across them</span>
+      <button class="menu" onclick={() => onselecting(false)}>Done</button>
     {/if}
-    <button class="menu" onclick={() => onshare()} title="Copy the selected ids">
-      Share
-    </button>
-    <button class="menu" onclick={() => ondeselect()}>Clear</button>
   </div>
 {/if}
 
@@ -344,7 +404,9 @@
     display: flex;
     align-items: flex-start;
     gap: var(--s-2);
-    padding: var(--s-3);
+    /* Half of what a 30px pill leaves of the 56, so its round end keeps the same distance
+       from the bar's all the way round. */
+    padding: 13px;
     min-height: 56px;
   }
 
@@ -352,6 +414,8 @@
      would cut across the controls. */
   .chipped {
     --glass-radius: 28px;
+    --glass-reach: var(--corner-reach, 1);
+    --glass-roundness: var(--corner-round, 1);
   }
 
   /* What acts on the page rather than on what is in it, at the other end of the bar. The
@@ -364,13 +428,15 @@
 
   /* Level with the middle of the bar's first row, which is 56px tall. */
   .panes {
+    position: relative;
+    z-index: 2; /* or the bar's shadow falls on it */
     flex: none;
-    height: var(--glass-tally-h, 42px);
-    margin-top: calc((56px - var(--glass-tally-h, 42px)) / 2);
+    height: var(--glass-tally-h, 44px);
+    margin-top: calc((56px - var(--glass-tally-h, 44px)) / 2);
   }
 
   /* No room beside the bar: it goes under, and the photographs start lower. */
-  @media (max-width: 940px) {
+  @media (max-width: 1010px) {
     .topbar {
       flex-direction: column;
       align-items: center;
@@ -383,6 +449,7 @@
 
     .panes {
       order: 2;
+      z-index: auto; /* an open panel hangs over it */
       height: 34px;
       margin: 0;
     }
@@ -403,7 +470,6 @@
      filters change the count. */
   .tally {
     justify-content: center;
-    gap: 6px;
     min-width: 126px;
     padding: 0 var(--s-4);
   }
@@ -426,6 +492,10 @@
 
   .selected .nums {
     margin-right: var(--s-2);
+  }
+
+  /* Two sizes of type, on one line. */
+  .nums {
     display: flex;
     align-items: baseline;
     gap: 5px;
@@ -472,7 +542,7 @@
   }
 
   /* The day is read over whatever photograph is behind it, so it takes the count's ground. */
-  .day {
+  .stepper {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -481,15 +551,15 @@
     border-radius: var(--r-pill);
   }
 
-  .bar .day button:not(:hover) {
+  .bar .stepper button:not(:hover) {
     background: none;
     border-color: transparent;
   }
 
   /* As wide as the longest, so the arrows hold still from day to day. */
-  .day h1 {
+  .stepper h1 {
     margin: 0;
-    min-width: 214px;
+    min-width: 220px;
     font-size: var(--fs-400);
     font-weight: 600;
     text-align: center;
@@ -509,14 +579,22 @@
     .chips {
       order: 1;
       width: 100%;
+      min-height: var(--ctl-sm);
+    }
+
+    .chips.waiting {
+      display: none;
     }
   }
 
   /* One run of pills rather than a column at either end. */
-  @media (max-width: 700px) {
+  @media (max-width: 780px) {
     .bar {
       --glass-radius: 24px;
+      --glass-reach: var(--corner-reach, 1);
+      --glass-roundness: var(--corner-round, 1);
       justify-content: center;
+      align-content: center;
       padding: var(--s-2);
     }
 
@@ -528,7 +606,7 @@
       justify-content: center;
     }
 
-    .day {
+    .stepper {
       order: 1;
       width: 100%;
     }
@@ -538,12 +616,40 @@
     color: var(--glass-text);
   }
 
+  .dots {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+  }
+
+  .item.pair {
+    position: relative;
+    margin-top: 9px;
+  }
+
+  .item.pair::before {
+    content: "";
+    position: absolute;
+    inset: -5px 10px auto;
+    border-top: 1px solid var(--glass-line);
+  }
+
   .sorts {
     display: flex;
     flex-direction: column;
     gap: 1px;
     padding: var(--s-2);
     overflow-y: auto;
+  }
+
+  .under {
+    padding: var(--s-3);
+    border-top: 1px solid var(--glass-line);
+  }
+
+  /* In line with the words of the menu above. */
+  .under .legend {
+    padding-left: 6px;
   }
 
   /* ---------------------------------------------------------------- buttons */
@@ -557,7 +663,7 @@
     width: 9px;
     height: 6px;
     stroke-width: 1.5;
-    opacity: 0.65;
+    opacity: 0.9;
     transition: transform 180ms var(--ease);
   }
 
@@ -573,7 +679,7 @@
     border-radius: var(--r-pill);
     font-size: var(--fs-200);
     font-weight: 400;
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    background: color-mix(in srgb, var(--accent) 22%, var(--glass-ctl));
     border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   }
 
@@ -586,7 +692,7 @@
   }
 
   .fchip:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    background: color-mix(in srgb, var(--accent) 30%, var(--glass-ctl));
     border-color: color-mix(in srgb, var(--accent) 58%, transparent);
   }
 
@@ -597,7 +703,7 @@
     stroke: currentColor;
     stroke-width: 1.5;
     stroke-linecap: round;
-    opacity: 0.68;
+    opacity: 0.9;
   }
 
   .fchip:hover .x {
@@ -622,7 +728,16 @@
     }
   }
 
+  .chips .link {
+    background: var(--glass-ctl);
+  }
+
   .muted {
-    color: color-mix(in srgb, var(--glass-text) 58%, transparent);
+    color: color-mix(in srgb, var(--glass-text) 76%, transparent);
+  }
+
+  /* On clear glass and not on frosted: size and weight already set the words apart. */
+  .tally .muted {
+    color: color-mix(in srgb, var(--glass-text) 92%, transparent);
   }
 </style>

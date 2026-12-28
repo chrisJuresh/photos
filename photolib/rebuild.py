@@ -24,6 +24,7 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("snapshot", ("-m", "photolib.pipeline.backup_state")),
     ("tiles", ("-m", "photolib.pipeline.group")),
     ("stacks", ("-m", "photolib.stacks")),
+    ("pack", ("-m", "photolib.pack")),
 )
 
 # Far more than either step prints; it only bounds this process's memory.

@@ -8,9 +8,17 @@ screens. Timings are from the real catalog of about 24,500 tiles.
 - The vocabulary lives in `browse.py` alone. `/api/facets` serves every dimension, label and
   count, built once at startup, and the client hardcodes none of it. Adding a filter is a
   change to `browse.py`.
+- A dimension marked `one` holds one choice, not ticks, and its first option is what the view
+  does unasked. `kind` is the only one: videos are hidden, shown with the photographs, or alone.
 - Facet counts are unconditional: what the library holds, not the current view.
 - **Every filter has to leave the default sort on the `photo_sort` index.** A page is then
   9-15 ms. Other sorts cannot use it and cost about 250 ms. A test checks the query plan.
+- Best and Worst photos order by `best`, which learned from the owner's Instagram, and place a
+  stack by the cover it shows. Other sorts place it by its first member. The Best photos filter
+  cuts the same score at fixed percentiles, measured for that version of the model. `taste` only
+  picks covers: fitted to Instagram it picked them worse, so the two are separate.
+- The People filter reads `people.subjects`, which `photolib.stacks` counts. Until it has run, a
+  photograph is in none of its options.
 - **`total` costs 230-400 ms whatever the filter**, so it is memoised per filter set
   (`GridServer.total`) and never recomputed per page.
 - `day=YYYY-MM-DD` is one calendar day, a range on `photo_sort`. `/api/day` gives a day's count
@@ -19,7 +27,7 @@ screens. Timings are from the real catalog of about 24,500 tiles.
 ## Stacks
 
 - Membership is read from `stack`, never computed per query. A filter can shrink a stack and
-  cannot split it. The table holds one grouping per level (`tight`, `balanced`, `loose`), and
+  cannot split it. The table holds one grouping per level (`subject`, `row`, `day`), and
   `level=` picks one.
 - `state.stack_fix` and `state.stack_cover` are the owner's corrections. They are applied when
   the assignment is read, so they beat every re-run of `photolib.stacks`.

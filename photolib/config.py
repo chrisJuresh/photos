@@ -31,6 +31,7 @@ class Config:
     substrate_root: Path
     days_root: Path
     backup_target: str
+    hosted_target: str
     catalog_db: Path
     state_db: Path
     backup_root: Path
@@ -79,6 +80,16 @@ def load(config_path: Path = CONFIG_PATH) -> Config:
 def thumb_path(thumb_root: Path, sha256: str) -> Path:
     r"""`<thumb_root>\<aa>\<sha256>.webp`: the 384px grid tile, one shard level."""
     return thumb_root / sha256[:2] / f"{sha256}.webp"
+
+
+def pack_root(thumb_root: Path) -> Path:
+    """The thumbnails again as GPU textures, beside them. See `photolib.pack`."""
+    return thumb_root.parent / "pack"
+
+
+def hosted_root(catalog_db: Path) -> Path:
+    """What `photolib.publish` has made for the server, encrypted, and the key to it."""
+    return catalog_db.parent / "hosted"
 
 
 def substrate_path(substrate_root: Path, sha256: str) -> Path:

@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from photolib import days, db, looks, migrate, stacks
+from photolib import days, db, looks, migrate, pack, people, stacks
 from photolib.config import Config, import_root, load, thumb_path
 from photolib.pipeline import derive, exif, group, origins
 from photolib.pipeline.store import ChecksumMismatch, copy_verified, object_path, place, sha256_of
@@ -341,14 +341,14 @@ _NEW_SHOTS = (
 
 def _describe(
     conn: sqlite3.Connection, config: Config, batch: int,
-    encoder: Callable, detector: Callable,
+    encoder: Callable, detector: Callable, finder: Callable,
 ) -> None:
     """The vector and measurements `stacks` compares photographs by."""
-    todo = [r[0] for r in conn.execute(f"SELECT f.sha256 {_NEW_SHOTS} AND vector IS NULL", (batch,))]
+    todo = [r[0] for r in conn.execute(f"SELECT f.sha256 {_NEW_SHOTS} AND people IS NULL", (batch,))]
     if not todo:
         return
     progress = Progress(conn, batch, "comparing", len(todo))
-    encode, detect = encoder(), detector()
+    encode, detect, find = encoder(), detector(), finder()
     for start in range(0, len(todo), looks.BATCH):
         names = todo[start:start + looks.BATCH]
         frames = [looks._read(staged(config, "p", sha256)) for sha256 in names]
@@ -358,10 +358,10 @@ def _describe(
         for sha256, frame, vector in zip(names, frames, vectors):
             look = looks.describe(frame, detect(frame))
             conn.execute(
-                "UPDATE import_file SET vector = ?, colour = ?, layout = ?, measures = ? "
-                "WHERE sha256 = ?",
+                "UPDATE import_file SET vector = ?, colour = ?, layout = ?, measures = ?, "
+                "people = ? WHERE sha256 = ?",
                 (np.asarray(vector, "<f4").tobytes(), look.pop("colour"), look.pop("layout"),
-                 json.dumps(look), sha256),
+                 json.dumps(look), find(frame).tobytes(), sha256),
             )
             progress.add()
 
@@ -369,14 +369,14 @@ def _describe(
 def _rows(conn: sqlite3.Connection, batch: int) -> list[tuple]:
     """The new photographs in the shape `stacks` reads the library's."""
     rows = []
-    for sha256, taken_at, taken_src, result, vector, colour, layout, measures in conn.execute(
+    for sha256, taken_at, taken_src, result, vector, colour, layout, measures, found in conn.execute(
         "SELECT f.sha256, f.taken_at, f.taken_src, f.result, f.vector, f.colour, f.layout, "
-        f"f.measures {_NEW_SHOTS} ORDER BY coalesce(f.taken_at, '-'), f.sha256", (batch,)
+        f"f.measures, f.people {_NEW_SHOTS} ORDER BY coalesce(f.taken_at, '-'), f.sha256", (batch,)
     ):
         measured = json.loads(measures)
         rows.append((
             sha256, taken_at or group.SORT_KEY_UNDATED, taken_src, json.loads(result)["phash"],
-            vector, colour, layout, *(measured[c] for c in looks.LOOK_COLUMNS[4:]),
+            vector, colour, layout, *(measured[c] for c in looks.LOOK_COLUMNS[4:]), found, None, None,
         ))
     return rows
 
@@ -411,13 +411,14 @@ def twins(new: list[tuple], library: list[tuple]) -> dict[str, str]:
         best = int(np.argmax(np.where(near, alike, -1)))
         if not copy[best]:
             pair = sorted((row, library[best]), key=lambda r: r[1])
-            score = stacks.likeness(
-                np.array([stacks.taken(r[1], r[2]) for r in pair]),
+            measures = stacks.measure(
                 np.stack([np.frombuffer(r[4], "<f4") for r in pair]),
                 np.stack([np.frombuffer(r[5], "<f2") for r in pair]).astype(np.float32),
                 np.stack([np.frombuffer(r[6], "<f2") for r in pair]).astype(np.float32),
-            )[0, 1]
-            if score < stacks.LEVELS["tight"]:
+                [None, None],
+            )
+            times_of = np.array([stacks.taken(r[1], r[2]) for r in pair])
+            if stacks.same(measures, times_of)[0, 1] < stacks.LEVELS["subject"]:
                 continue
         found[row[0]] = library[best][0]
     return found
@@ -453,7 +454,7 @@ def _compare(conn: sqlite3.Connection, batch: int) -> None:
     with transaction(conn):
         conn.executemany(
             "UPDATE import_file SET stack = ?, score = ? WHERE sha256 = ?",
-            [(stack, score, sha256) for sha256, stack, score in stacks.assign(rows)["balanced"]],
+            [(stack, score, sha256) for sha256, stack, score in stacks.assign(rows)["row"]],
         )
         conn.executemany(
             "UPDATE import_file SET twin = ? WHERE sha256 = ?", [(t, s) for s, t in pairs.items()]
@@ -465,6 +466,7 @@ def _compare(conn: sqlite3.Connection, batch: int) -> None:
 def scan(
     conn: sqlite3.Connection, config: Config, source: str | None = None, *,
     encoder: Callable = looks.load_encoder, detector: Callable = looks.load_faces,
+    finder: Callable = people.load_finder,
     workers: int = WORKERS,
 ) -> None:
     """Start a batch on `source`, or carry on with the one in hand."""
@@ -503,7 +505,7 @@ def scan(
     _make_previews(conn, config, batch_id, source, wanted, workers)
     for status in ("new", "turned_down"):
         _pair(conn, batch_id, status)
-    _describe(conn, config, batch_id, encoder, detector)
+    _describe(conn, config, batch_id, encoder, detector, finder)
     _compare(conn, batch_id)
 
 
@@ -554,7 +556,7 @@ class Adder:
     def _record_file(self, sha256: str, state: str, relpath: str | None) -> tuple:
         row = self.conn.execute(
             "SELECT ext, kind, taken_at, taken_src, taken_offset, reading, result, thumbhash, "
-            "vector, colour, layout, measures FROM import_file WHERE sha256 = ?", (sha256,)
+            "vector, colour, layout, measures, people FROM import_file WHERE sha256 = ?", (sha256,)
         ).fetchone()
         ext, kind, taken_at, taken_src, offset, reading = row[:6]
         reading = json.loads(reading)
@@ -622,7 +624,7 @@ class Adder:
             "WHERE sha256 = ? AND decision = 'exclude'", (sha256,)
         )
         with transaction(self.conn):
-            found, result, thumbhash, vector, colour, layout, measures = self._record_file(
+            found, result, thumbhash, vector, colour, layout, measures, who = self._record_file(
                 sha256, "published", str(target.relative_to(self.config.vault_root))
             )
             derive.save(self.conn, self.config, sha256, {
@@ -641,6 +643,10 @@ class Adder:
                     f"VALUES ({', '.join('?' * len(looks.LOOK_COLUMNS))})",
                     (sha256, looks.VERSION, colour, layout,
                      *(look[c] for c in looks.LOOK_COLUMNS[4:])),
+                )
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO people (sha256, version, found) VALUES (?, ?, ?)",
+                    (sha256, people.VERSION, who),
                 )
             self._finish(sha256, "added")
 
@@ -748,13 +754,18 @@ def add(
 
 
 def after_adding(conn: sqlite3.Connection, config: Config, **fill) -> None:
-    """What follows once the new tiles exist: their stacks, and their day folders."""
+    """What follows once the new tiles exist: their stacks, day folders and textures."""
     stacks.run(config, **fill)
     try:
         days.run(conn, config.catalog_db.parent / days.LEDGER, config.vault_root, config.days_root)
     except (days.DaysRefused, OSError) as exc:
         # The photographs are safely in; `python -m photolib.days` makes these any time.
         print(f"The day folders were not updated: {exc}", flush=True)
+    try:
+        pack.run(config)
+    except (pack.PackRefused, OSError, sqlite3.Error) as exc:
+        # The grid draws the thumbnails without them, and the website packs as it starts.
+        print(f"The textures were not updated: {exc}", flush=True)
 
 
 # --- the last word ------------------------------------------------------------------

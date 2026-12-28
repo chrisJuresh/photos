@@ -147,7 +147,8 @@ export const STUDIO = {
  * is the one size in this material that is a number at all: upstream's
  * `shapeWidth`/`shapeHeight` size a demo blob, and the bar here is sized by its
  * contents, but the count pane holds one answer and nothing that has to fit
- * beside it. It ships at 42 against the bar's 56, so the count is the shorter of
+ * beside it. It ships at 44 against the bar's 56 -- a difference that halves to
+ * whole pixels at 150% scaling as well -- so the count is the shorter of
  * the two and is centred in the row rather than setting its height.
  *
  * The last three are where the panes sit rather than what they are made of, and
@@ -198,7 +199,7 @@ export const SHIPPED = {
   tallyLight: { r: 255, g: 255, b: 255, a: 0.82 },
   tallyInk: { r: 237, g: 238, b: 242, a: 1 },
   tallyInkLight: { r: 28, g: 28, b: 28, a: 1 },
-  tallyHeight: 42,
+  tallyHeight: 44,
   headerTop: 14,
   headerSide: 650,
   pageTop: 14,
@@ -496,6 +497,14 @@ function sdf(x, y, halfWidth, halfHeight, radius, k) {
 // The offset is `tan(θᵢ − θₜ)` times the thickness, which is a slope times a
 // depth and so is already in pixels: no gain constant, and `refThickness` sets
 // both how wide the band is and how hard it bends.
+//
+// The curve is vertical at the outline: the bend falls from 35px to 19 within the first
+// half pixel. Sampled there, whichever pixels happen to centre on the edge fetch the
+// backdrop from far inside and their neighbours do not, which reads as a dotted, stepped
+// outline. So it is entered at `RIM`, and carried on past the outline rather than cut off
+// at it, because the painted edge is antialiased across both sides.
+const RIM = 0.75;
+
 function sampler(width, height, s) {
   const halfWidth = width / 2;
   const halfHeight = height / 2;
@@ -517,8 +526,7 @@ function sampler(width, height, s) {
   }
 
   return (x, y) => {
-    const inside = -at(x, y);
-    if (inside < 0) return null;
+    const inside = Math.max(-at(x, y), RIM);
     if (inside >= reach) return null;
     const magnitude = table[Math.round((inside / reach) * N)];
     if (magnitude === 0) return null;
@@ -535,12 +543,17 @@ function sampler(width, height, s) {
 }
 
 // One RGBA map, normalised so the largest displacement lands on 255, plus the
-// `scale` that turns that back into the pixel count it stood for.
-function encode(width, height, sample) {
+// `scale` that turns that back into the pixel count it stood for. Drawn in the screen's
+// pixels and not the page's: stretched over a scaled display, its own pixels show as steps.
+function encode(paneWidth, paneHeight, density, sample) {
+  const width = Math.round(paneWidth * density);
+  const height = Math.round(paneHeight * density);
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const context = canvas.getContext("2d");
+  // Kept off the graphics card: `toDataURL` reads it straight back, which waits for whatever
+  // else the card is doing, and everything on the page waits with it.
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   const image = context.createImageData(width, height);
   const pixels = image.data;
   const count = width * height;
@@ -550,7 +563,7 @@ function encode(width, height, sample) {
   let maxima = 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const point = sample(x + 0.5, y + 0.5);
+      const point = sample((x + 0.5) / density, (y + 0.5) / density);
       if (!point) continue;
       const index = y * width + x;
       xs[index] = point.dx;
@@ -594,6 +607,9 @@ function pass(scale, keep, result) {
 
 // ------------------------------------------------------------------ the defs
 
+// How much black, by luminance, from a black backdrop to a white one.
+const SHADE = "0 0 0 0 0 0 .04 .16 .3 .37 .4";
+
 let defs = null;
 let seq = 0;
 
@@ -610,6 +626,14 @@ function container() {
   defs = document.createElementNS(SVG_NS, "defs");
   svg.appendChild(defs);
   document.body.appendChild(svg);
+  // Shade for the brightest part of the backdrop and nothing else: black laid over it by
+  // its own luminance. A saturated red or blue is not bright by that measure and keeps all
+  // its colour; a white sky is, and the words on the pane are white.
+  defs.innerHTML =
+    `<filter id="glass-shade" color-interpolation-filters="sRGB">` +
+    `<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .2126 .7152 .0722 0 0"/>` +
+    `<feComponentTransfer result="shade"><feFuncA type="table" tableValues="${SHADE}"/></feComponentTransfer>` +
+    `<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shade"/></feMerge></filter>`;
   return defs;
 }
 
@@ -636,6 +660,7 @@ export function refract(node) {
 
   let width = 0;
   let height = 0;
+  let density = 1;
   let version = 0;
   let frame = 0;
   // Only these change the map. A tint or a shadow is a custom property and
@@ -656,15 +681,20 @@ export function refract(node) {
     node.style.setProperty("--glass-post", live.blurEdge ? url : "");
   }
 
-  // The settings with this pane's own corner in them. `shapeRadius` is the bar's,
-  // and a pane the stylesheet rounds differently — the panels hanging off the bar
-  // — says so in `--glass-radius`; the map and the glare have to bend and light
-  // the corner that is painted, not the bar's. Only a length is taken: the
-  // overlay's round arrows say `50%`, which the clamp to half the pane already
-  // draws from the tuned radius.
+  // The settings with this pane's own corner in them, radius and curve. Those in `live` are
+  // the bar's, and the stylesheet rounds the panels differently; the map and the glare have
+  // to bend and light the corner that is painted. Only a length is taken: the overlay's
+  // round arrows say `50%`, which the clamp to half the pane already draws from the tuned
+  // radius.
   function shaped() {
-    const own = getComputedStyle(node).getPropertyValue("--glass-radius").trim();
-    return own.endsWith("px") ? { ...live, shapeRadius: Number.parseFloat(own) } : live;
+    const style = getComputedStyle(node);
+    const own = style.borderTopLeftRadius;
+    const curve = Number.parseFloat(style.getPropertyValue("--glass-roundness"));
+    return {
+      ...live,
+      shapeRadius: own.endsWith("px") ? Number.parseFloat(own) : live.shapeRadius,
+      shapeRoundness: curve ? 2 ** curve : live.shapeRoundness,
+    };
   }
 
   function paint() {
@@ -675,7 +705,7 @@ export function refract(node) {
   function draw() {
     if (width < 2 || height < 2) return;
     const s = shaped();
-    const map = encode(width, height, sampler(width, height, s));
+    const map = encode(width, height, density, sampler(width, height, s));
     // Their chromatic aberration, `offset * (1 - (N - 1) * factor)` with the
     // three indices 0.98, 1.0 and 1.02: red comes out wider than blue by twice
     // `refDispersion` percent, and at 0 the three passes coincide.
@@ -703,10 +733,12 @@ export function refract(node) {
     // backdrop filter drops the whole declaration, which would cost the blur too.
     url = `url(#${filter.id})`;
     place();
-    if (!getComputedStyle(node).backdropFilter.includes("url(")) {
+    const taken = getComputedStyle(node).backdropFilter.includes("url(");
+    if (!taken) {
       url = "";
       place();
     }
+    node.classList.toggle("bends", taken);
     drawn = OPTICAL.map((key) => live[key]).join(" ");
   }
 
@@ -733,6 +765,18 @@ export function refract(node) {
   });
   observer.observe(node);
 
+  // Zooming, or moving to another screen, can change the density and no box. The query only
+  // knows the density it was asked about, so each change asks again.
+  let query = null;
+  function rescale() {
+    query?.removeEventListener("change", rescale);
+    density = devicePixelRatio;
+    query = matchMedia(`(resolution: ${density}dppx)`);
+    query.addEventListener("change", rescale);
+    schedule();
+  }
+  rescale();
+
   const unwatch = watch(() => {
     paint();
     if (OPTICAL.map((key) => live[key]).join(" ") !== drawn) schedule();
@@ -744,7 +788,9 @@ export function refract(node) {
       if (frame) cancelAnimationFrame(frame);
       unwatch();
       observer.disconnect();
+      query.removeEventListener("change", rescale);
       filter.remove();
+      node.classList.remove("bends");
       node.style.removeProperty("--glass-pre");
       node.style.removeProperty("--glass-post");
       node.style.removeProperty("--glass-glare");

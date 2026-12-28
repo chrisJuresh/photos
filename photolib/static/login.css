@@ -1,0 +1,73 @@
+:root {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 24px;
+  font: 16px/1.4 system-ui, sans-serif;
+  color: #f2f2f3;
+  background: #000;
+}
+
+form {
+  width: 100%;
+  max-width: 320px;
+}
+
+h1 {
+  margin: 0 0 28px;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.028em;
+}
+
+label {
+  display: block;
+  margin-bottom: 8px;
+  color: #a9a9b0;
+}
+
+input,
+button {
+  width: 100%;
+  height: 48px;
+  border-radius: 24px;
+  font: inherit;
+}
+
+/* 16px or more, or an iPhone zooms the page in when it is tapped. */
+input {
+  padding: 0 20px;
+  border: 1px solid #55555e;
+  color: inherit;
+  background: #141416;
+}
+
+button {
+  border: 0;
+  font-weight: 600;
+  color: #0b1a33;
+  background: #91bcff;
+  cursor: pointer;
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid #91bcff;
+  outline-offset: 2px;
+}
+
+p {
+  min-height: 22px;
+  margin: 10px 0 14px;
+  color: #ff9d94;
+}

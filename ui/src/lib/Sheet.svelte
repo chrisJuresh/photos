@@ -4,20 +4,37 @@
   // imperative core, which is the code step 6 measured. `key` changing is the
   // signal to start over on a new predicate.
   import { onMount, untrack } from "svelte";
+  import { createBearings } from "./bearings.js";
+  import DatePane from "./DatePane.svelte";
+  import { dayLabel, dateParts, heading } from "./day.js";
+  import { TARGET_H } from "./layout.js";
   import { createSheet } from "./sheet.js";
-  import { thumbHashToDataURL } from "./thumbhash.js";
+  import { averageColour, thumbHashToDataURL } from "./thumbhash.js";
+  import { hosted } from "./pictures.js";
   import { PHOTOS_ROOT, folderOf, isUnder } from "./screens.js";
   import { nameOf } from "./select.js";
+  import { settled } from "./zoom.js";
 
   let {
     key = "",
+    // How the stacks are made. Another one is the same photographs in other stacks, so the
+    // sheet reads itself again where it is and does not start over.
+    grouped = "",
     fetchPage,
     total = null,
     triage = false,
     // How stacks are drawn, one of `DECKS`' names; "plain" draws none.
     look = "plain",
+    // How tall a row may be, which is how far in the grid is zoomed.
+    tall = TARGET_H,
     // Whether this sheet has the window. An inactive one is hidden and keeps its place.
     active = true,
+    // "newest" or "oldest" where the order is by capture time, so that a place in it is a
+    // date. Null otherwise.
+    dated = null,
+    // Where their dates then go: "above" the days, "beside" them, or "off", which is also
+    // without the years down the edge.
+    dates = "above",
     // The saved rule set's `dir_under` excludes, lowercased. The folder chip is
     // drawn from them and not from its own state, so a folder excluded from
     // screen 6's table reddens the tiles in it too.
@@ -32,6 +49,8 @@
     onActivate = () => {},
     // A right-click on a tile: `(item, tile, index, x, y)`.
     onMenu = null,
+    // A day's heading, or the tick on it, was pressed: `(day, first index, whole)`.
+    onDay = () => {},
     onOverride = async () => null,
     onExcludeFolder = () => {},
     onState = () => {},
@@ -46,8 +65,10 @@
 
   let canvas = $state(null);
   let sentinel = $state(null);
+  let entry = $state(null);
   let instance = null;
   let started = "";
+  let stacked = "";
 
   // Selectedness is looked up once per bind, so the set is built once per change
   // rather than scanned per tile — ~150 mounted tiles against a selected set that
@@ -82,7 +103,7 @@
     const dir = document.createElement("button");
     dir.className = "dirchip";
     dir.type = "button";
-    dir.textContent = "dir";
+    dir.textContent = "Exclude folder"; // read out; app.css draws the icon
     el.appendChild(dir);
   }
 
@@ -99,20 +120,122 @@
       dir.disabled = done;
       dir.dataset.state = done ? "exclude" : "none";
       dir.title = done
-        ? `already excluded: ${folder}`
-        : `exclude everything under ${folder}, subfolders included — one exclude rule at the end of the order`;
+        ? `Already excluded: ${folder}`
+        : `Exclude everything in ${folder}, subfolders too`;
     }
     const chip = el.querySelector(".chip");
     if (chip) {
       chip.dataset.state = item.o || "none";
-      chip.textContent = item.o === "exclude" ? "drop" : item.o === "include" ? "keep" : "·";
+      chip.textContent =
+        item.o === "exclude" ? "Excluded" : item.o === "include" ? "Kept" : "Exclude this file";
       chip.title =
         item.o === "exclude"
-          ? "overridden: excluded — click to keep"
+          ? "You excluded this file. Click to keep it"
           : item.o === "include"
-            ? "overridden: kept — click to clear"
-            : "no override; the rules decide this one — click to drop";
+            ? "You kept this file. Click to let the rules decide"
+            : "The rules decide this file. Click to exclude it";
     }
+  }
+
+  const order = $derived(dates === "off" ? null : dated);
+  const beside = $derived(dates === "beside");
+
+  // ------------------------------------------------- finding the way around
+
+  const bearings = createBearings();
+  let behind = true; // the sheet may have rows `bearings` has not
+  let ended = false;
+
+  function takeBearings() {
+    if (behind && canvas.clientWidth > 0) {
+      const high = settled(tall); // as the sheet has it
+      bearings.update(instance.itemsBetween(0, Infinity), canvas.clientWidth, look, ended, order, beside, high);
+      behind = false;
+    }
+    return bearings;
+  }
+
+  // The canvas starts as far down the page as the header reaches, so the page's own scroll
+  // position is the canvas's y just under the header.
+  const dayAt = (y) => (active ? takeBearings().dayAt(y) : undefined);
+
+  let months = $state.raw([]); // for the years down the edge; none until the whole view has been read
+
+  // Page by page between frames, rather than the whole library under the first scroll.
+  function survey() {
+    behind = true;
+    if (!order) return;
+    requestIdleCallback(() => {
+      if (canvas && order) months = takeBearings() && ended ? bearings.months() : [];
+    });
+  }
+
+  let goal = null; // the x that Up and Down keep to
+
+  // Keys while a tile has the focus. With none focused they are the browser's, and scroll.
+  function onkeydown(event) {
+    const tile = event.target.closest(".tile");
+    if (!tile || event.ctrlKey || event.altKey || event.metaKey) return;
+    const at = Number(tile.dataset.index);
+    if (event.key === "Tab" && event.shiftKey) {
+      // Out of the sheet, not back to the way in.
+      entry.tabIndex = -1;
+      setTimeout(() => (entry.tabIndex = 0));
+      return;
+    }
+    if (event.key === "Enter" || (event.key === " " && selecting)) {
+      event.preventDefault();
+      if (!event.repeat) onActivate(instance.at(at).item, tile, at, event.shiftKey);
+      return;
+    }
+    const next = takeBearings().step(at, event.key, window.innerHeight - canvas.offsetTop, goal);
+    if (!next) return;
+    event.preventDefault();
+    goal = next.goal;
+    if (next.at !== at) goTo(next.at);
+  }
+
+  async function goTo(at) {
+    reveal(at);
+    if (!instance.at(at).tile) await instance.walkTo(at);
+    instance.focus(at);
+  }
+
+  // Scroll a row into the window, clear of the header and of select mode's bar, and no
+  // further than that takes.
+  function reveal(at) {
+    const { top: photos, height: tall, lead } = bearings.rowOf(at);
+    const top = photos - lead; // with the day's name in sight
+    const height = tall + lead;
+    const foot = selecting ? 78 : 14;
+    const least = top + height + canvas.offsetTop + foot - window.innerHeight;
+    if (window.scrollY > top) window.scrollTo(0, top);
+    else if (window.scrollY < least) window.scrollTo(0, least);
+  }
+
+  // Tab reaches `entry`, which hands over to the first photograph in the window: one stop
+  // and not one per tile. Not the canvas itself, which the browser would scroll to.
+  function onentry() {
+    instance.finishZoom();
+    const at = takeBearings().firstBelow(window.scrollY);
+    if (at >= 0) goTo(at);
+  }
+
+  function onfocusin(event) {
+    const tile = event.target.closest(".tile");
+    const item = tile && instance.at(Number(tile.dataset.index)).item;
+    if (!item) return;
+    const day = item.d ? dayLabel(item.d) : "No date";
+    tile.setAttribute("role", "button");
+    tile.setAttribute("aria-label", item.n > 1 ? `${day}, stack of ${item.n}` : day);
+  }
+
+  function steer() {
+    entry.tabIndex = 0;
+    entry.addEventListener("focus", onentry);
+    canvas.addEventListener("keydown", onkeydown);
+    canvas.addEventListener("pointerdown", () => (goal = null));
+    canvas.addEventListener("focusin", onfocusin);
   }
 
   // The grid's tickbox. Added to every tile ever created rather than when select
@@ -131,20 +254,93 @@
     el.dataset.selected = lookup.has(nameOf(item)) ? "on" : "off";
   }
 
+  // --------------------------------------------------------------- headings
+
+  // The buttons are not in the tab order, for the reason the tiles are not: a photograph's
+  // own menu opens its day, and selects it while selecting.
+  function makeHead() {
+    const el = document.createElement("div");
+    el.className = "day";
+    el.setAttribute("role", "heading");
+    el.setAttribute("aria-level", "2");
+    const name = document.createElement("button");
+    name.type = "button";
+    name.className = "day-name";
+    name.tabIndex = -1;
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "day-all";
+    all.tabIndex = -1;
+    el.append(name, all);
+    return el;
+  }
+
+  function fillBeside(name, day, month, leads) {
+    const says = dateParts(day, month);
+    name.replaceChildren(
+      ...["date", "weekday", "month", "year"].map((kind) => {
+        const span = document.createElement("span");
+        span.className = kind;
+        span.textContent = says[kind];
+        return span;
+      }),
+    );
+    name.classList.toggle("first", month);
+    name.classList.toggle("leads", leads);
+  }
+
+  function fillHead(el, { day, month, w, beside, leads }, held) {
+    el.classList.toggle("beside", beside === true);
+    const [name, all] = el.children;
+    if (beside) fillBeside(name, day, month, leads);
+    else name.replaceChildren(
+      ...heading(day, month, w).flatMap(([word, after], at) => {
+        const strong = document.createElement("strong");
+        strong.textContent = word;
+        return [at ? " · " : "", strong, after && " " + after];
+      }),
+    );
+    const full = day ? dayLabel(day) : "No date";
+    name.title = selecting || !day ? "" : `See only ${full}`;
+    const taken = selecting ? held.filter((item) => lookup.has(nameOf(item))).length : 0;
+    const state = !taken ? "none" : taken === held.length ? "all" : "some";
+    all.dataset.state = state;
+    all.title = state === "all" ? "Deselect the whole day" : "Select the whole day";
+    all.setAttribute("aria-label", `Select the whole day, ${full}`);
+    all.setAttribute("aria-pressed", state === "some" ? "mixed" : String(state === "all"));
+  }
+
   onMount(() => {
     instance = createSheet(canvas, sentinel, {
       fetchPage: (cursor) => fetchPage(cursor),
       thumbHash: thumbHashToDataURL,
+      average: averageColour,
+      readAhead: !triage,
+      sparing: hosted,
+      sharp: !triage, // most of what triage lists has no large picture
       extend: triage ? extend : extendTick,
       fill: triage ? fill : fillTick,
       look: untrack(() => look),
+      tall: untrack(() => tall),
+      order: untrack(() => order),
+      beside: untrack(() => beside),
+      makeHead,
+      fillHead,
+      head: ({ day, at }, event) => {
+        if (event.target.closest(".day-all, .day-name")) onDay(day, at);
+      },
+      laid: survey,
       menu: onMenu
         ? (item, event, tile, at) => {
             event.preventDefault();
             onMenu(item, tile, at, event.clientX, event.clientY);
           }
         : null,
-      onState: (state) => onState(state),
+      onState: (state) => {
+        ended = state.exhausted ?? ended;
+        survey();
+        onState(state);
+      },
       sweepStart: (item, at) => onSweepStart(item, at),
       sweepMove: (swept) => onSweepMove(swept),
       sweepEnd: () => onSweepEnd(),
@@ -167,8 +363,10 @@
       },
     });
     started = key;
+    stacked = grouped;
     instance.setSweeping(selecting);
     instance.setActive(active);
+    if (!triage) steer();
     return () => instance?.destroy();
   });
 
@@ -191,21 +389,35 @@
   // there is none to apply: the page envelope carries it.
   $effect(() => {
     const next = key;
+    const stacks = grouped;
     const size = total;
     const awake = active;
     const drawn = look;
+    const high = tall;
+    const sorted = order;
+    const aside = beside;
     if (!instance) return;
     instance.setActive(awake);
     if (!awake) return;
-    instance.setLook(drawn);
+    behind = true;
     if (next !== started) {
       started = next;
-      instance.reset();
+      months = [];
+      instance.setLook(drawn, high);
+      instance.reset(sorted, aside);
+    } else {
+      instance.setLook(drawn, high, sorted, aside);
+      if (stacks !== stacked) instance.regroup();
     }
+    stacked = stacks;
     if (size !== null) instance.setTotal(size);
   });
 
   // What App asks of a sheet by index: all questions put at a moment, none of them state.
+
+  export function finishZoom() {
+    instance?.finishZoom();
+  }
 
   /** @param {number} at */
   export function walkTo(at) {
@@ -246,6 +458,12 @@
     return instance?.itemsBetween(a, b) ?? [];
   }
 
+  /** Everything from the day a tile is in, reading pages until it is whole.
+   * @param {number} at */
+  export async function dayAround(at) {
+    return (await instance?.dayAround(at)) ?? { from: at, day: null, items: [] };
+  }
+
   // Redraw the folder chips after a write. `fill` runs when a tile is bound, so
   // without this the tiles already on screen keep the state they were mounted
   // with. Compared as a value rather than by identity because the counts refresh
@@ -271,14 +489,34 @@
   // sweep can leave thousands of keys and joining them into a string to compare
   // is then real work on every frame of a drag.
   let keysBound = null;
+  let modeBound = false;
   $effect(() => {
     const keys = selectedKeys;
-    if (!instance || keys === keysBound) return;
+    const mode = selecting; // a heading says other things while selecting
+    if (!instance || (keys === keysBound && mode === modeBound)) return;
     keysBound = keys;
+    modeBound = mode;
     instance.refill();
   });
 </script>
 
-<main class="canvas" class:selecting class:framed={look === "framed"} hidden={!active} bind:this={canvas}>
+<svelte:window onresize={() => (behind = true)} />
+
+{#if order}
+  <DatePane {dayAt} {months} hidden={!active} />
+{/if}
+
+<div class="entry" hidden={!active} bind:this={entry}></div>
+
+<main class="canvas" class:selecting hidden={!active} bind:this={canvas}>
   <div class="sentinel" bind:this={sentinel}></div>
 </main>
+
+<style>
+  /* Fixed, so that focusing it scrolls nothing. */
+  .entry {
+    position: fixed;
+    top: 0;
+    outline: none;
+  }
+</style>

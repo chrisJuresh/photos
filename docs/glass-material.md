@@ -28,11 +28,18 @@ For changes to the grid's floating chrome: `ui/src/lib/glass.js`, the glass toke
 - **The rim is white, so on a white page it is nothing.** The light palette draws the edge of
   a pane as a hairline of ink, `--glass-edge`, which is transparent in the dark one. On black
   it is a hard outline instead, so the dark palette draws less than half of it, `--glass-rim`.
+- **White words on clear glass need the sky behind them shaded.** In the dark palette the bar's
+  backdrop runs through `#glass-shade`, which lays black over it by its own luminance, so only
+  near-white parts dim. `SHADE` is that curve; starting it lower takes the warmth out of tan
+  and skin. `--glass-halo` is the soft shade each word carries. Frosted panels take neither.
 - **`corner-shape: superellipse(x)` takes log2 of the exponent.** `apply()` writes the
   logarithm; the map's `sdf()` uses the exponent. Passing the exponent to CSS paints a square
   corner while the map refracts a round one.
-- **`refract()` reads `--glass-radius` back off the pane**, so the map bends the corner that
-  is painted. The glare is also laid out per pane, from the outline's normal rather than the
+- **Panels have Apple's corner, bars are pills.** `--corner-reach` and `--corner-round` are the
+  radius's multiplier and the curve that match Apple's continuous corner to a tenth of a
+  pixel, set only where the browser has `corner-shape`. On a pill they square off the ends.
+- **`refract()` reads the painted radius and curve back off the pane**, so the map bends the
+  corner that is painted. The glare is also laid out per pane, from the outline's normal rather than the
   angle from its centre, because those differ on a long thin bar.
 - **The bar has no fixed height**: it grows when the filter chips wrap, and `--header-h` is
   measured from it so the photographs start below it. It never gets narrower than

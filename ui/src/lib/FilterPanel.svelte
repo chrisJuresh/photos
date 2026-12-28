@@ -4,30 +4,39 @@
 </script>
 
 <script>
-  // The filters: what there is to filter by on one side, its values on the other. Every
-  // name in here comes from `/api/facets`; this knows no dimension of its own.
+  // The filters: what there is to filter by on one side, its values on the other. What they
+  // are called and what they hold comes from `/api/facets`.
   import { count } from "./api.js";
+  import { isOn, pick } from "./filters.js";
 
   let {
     dimensions = [],
     filters = {},
-    // Photographs the view holds, so a choice shows what it did before the menu shuts.
-    photos = null,
     onfilter = () => {},
-    onclear = () => {},
   } = $props();
 
   // A list longer than this is searched rather than read.
-  const LONG = 12;
+  const LONG = 20;
+
+  // Which filters are about the same thing: when, what is in it, what with, the file, the
+  // library's own bookkeeping. One that is not here goes on with the group before it.
+  const GROUPS = {
+    kind: 0, year: 1, month: 1, taste: 2, people: 2, camera: 3, lens: 3, ext: 3, root: 3,
+    orient: 4, res: 4, size: 4, gps: 5, pair: 5, dup: 5, dated: 5,
+  };
+  const starts = (at) => {
+    const [before, here] = [GROUPS[dimensions[at - 1]?.name], GROUPS[dimensions[at].name]];
+    return before !== undefined && here !== undefined && before !== here;
+  };
 
   let at = $state(last);
   let search = $state("");
 
   const chosen = (name) => filters[name] ?? [];
-  const active = $derived(dimensions.some((dimension) => chosen(dimension.name).length > 0));
   const open = $derived(
     dimensions.find((dimension) => dimension.name === at) ??
       dimensions.find((dimension) => chosen(dimension.name).length > 0) ??
+      dimensions.find(({ one, options }) => !one && options.length > 3) ?? // a list worth a look
       dimensions[0],
   );
   const words = $derived(search.trim().toLowerCase().split(/\s+/));
@@ -42,22 +51,23 @@
     search = "";
   }
 
-  function toggle(value) {
-    const current = chosen(open.name);
-    onfilter(
-      open.name,
-      current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
-    );
+  // The first Escape is the search's, the next the panel's.
+  function onkeydown(event) {
+    if (event.key !== "Escape" || !search) return;
+    event.preventDefault();
+    event.stopPropagation();
+    search = "";
   }
 </script>
 
 <div class="panel">
   <div class="kinds" data-col role="tablist" aria-label="Filter by">
-    {#each dimensions as dimension (dimension.name)}
+    {#each dimensions as dimension, at (dimension.name)}
       {@const picked = chosen(dimension.name).length}
       <button
         class="item kind"
         class:here={dimension === open}
+        class:starts={starts(at)}
         role="tab"
         aria-selected={dimension === open}
         data-item
@@ -84,6 +94,7 @@
           type="search"
           data-item
           placeholder="Search"
+          {onkeydown}
           aria-label="Search {open.title}"
           autocomplete="off"
           spellcheck="false"
@@ -91,41 +102,37 @@
         />
       {/if}
 
-      <div class="list">
+      <div class="list" role={open.one ? "radiogroup" : null} aria-label={open.one ? open.title : null}>
         {#each options as option (option.value)}
-          {@const on = chosen(open.name).includes(option.value)}
+          {@const on = isOn(open, filters, option.value)}
           <button
             class="item"
             class:on
-            role="checkbox"
+            role={open.one ? "radio" : "checkbox"}
             aria-checked={on}
             data-item
             title={option.label}
-            onclick={() => toggle(option.value)}
+            onclick={() => onfilter(open.name, pick(open, filters, option.value))}
           >
-            <span class="box" aria-hidden="true"></span>
+            <span class={open.one ? "tickmark" : "box"} aria-hidden="true"></span>
             <span class="name">{option.label}</span>
             {#if option.count !== null}<span class="n">{count(option.count)}</span>{/if}
           </button>
         {:else}
-          <p class="quiet">{search ? "No match" : "Nothing here"}</p>
+          <p class="quiet">{search ? `Nothing matches “${search.trim()}”` : "Nothing here"}</p>
         {/each}
       </div>
     </div>
   {/if}
 </div>
 
-<footer>
-  <span class="quiet">{photos === null ? "" : `${count(photos)} ${photos === 1 ? "photo" : "photos"}`}</span>
-  <button class="link" disabled={!active} onclick={() => onclear()}>Clear all</button>
-</footer>
-
 <style>
   .panel {
     display: grid;
     grid-template-columns: 172px minmax(0, 1fr);
-    /* A set height, so the pane does not jump as the lists behind it change. */
-    height: 468px;
+    /* As tall as the filters, which stay the same while it is open: the values take no
+       part in it, so the pane does not jump as one list replaces another. */
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
     flex: 0 1 auto;
   }
@@ -134,6 +141,7 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
+    min-height: 0;
     padding: var(--s-2) var(--s-2) var(--s-4);
     overflow-y: auto;
     scrollbar-width: none;
@@ -145,7 +153,11 @@
   .kind {
     flex: none;
     min-height: 28px;
-    color: color-mix(in srgb, var(--glass-text) 74%, transparent);
+    color: color-mix(in srgb, var(--glass-text) 86%, transparent);
+  }
+
+  .kind.starts {
+    margin-top: 9px;
   }
 
   .kind.here {
@@ -158,6 +170,8 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    contain: size;
+    contain-intrinsic-height: 432px; /* the twelve months */
     padding: var(--s-2) 0 0; /* the heading level with the first filter beside it */
   }
 
@@ -189,7 +203,7 @@
   }
 
   input::placeholder {
-    color: color-mix(in srgb, var(--glass-text) 50%, transparent);
+    color: color-mix(in srgb, var(--glass-text) 80%, transparent);
   }
 
   input:focus {
@@ -211,23 +225,11 @@
     margin: 0;
   }
 
-  footer {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 44px;
-    padding: 0 var(--s-4) 0 18px;
-    border-top: 1px solid var(--glass-line);
-    font-variant-numeric: tabular-nums;
-  }
-
   /* No room for two columns: the filters become a strip above their values. */
   @media (max-width: 560px) {
     .panel {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, 1fr);
-      height: 460px;
     }
 
     .kinds {
@@ -243,6 +245,7 @@
     .kind {
       width: auto;
       min-height: 30px;
+      margin-top: 0;
     }
   }
 </style>

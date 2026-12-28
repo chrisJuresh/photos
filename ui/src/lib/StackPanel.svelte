@@ -1,11 +1,10 @@
 <script>
-  // Stacking: on or off, how a stack is drawn, and how readily photographs join one.
+  // Stacking: on or off, and how readily photographs join one.
   import { count } from "./api.js";
-  import { LOOKS } from "./stack.js";
 
   let {
     stacking,
-    // `{default, levels: [{value, label}]}` from `/api/facets`; no levels, no control.
+    // `{default, levels: [{value, label, hint}]}` from `/api/facets`; no levels, no control.
     offered = null,
     // `{stacks, photos}` picked by hand, which regrouping would empty.
     selected = { stacks: 0, photos: 0 },
@@ -44,28 +43,9 @@
   </button>
 
   {#if stacking.on}
-    <section>
-      <h2>Look</h2>
-      <div class="looks" role="radiogroup" aria-label="Look" data-row>
-        {#each LOOKS as look (look.value)}
-          <button
-            class="look"
-            class:on={stacking.look === look.value}
-            role="radio"
-            aria-checked={stacking.look === look.value}
-            data-item
-            onclick={() => onstack({ ...stacking, look: look.value })}
-          >
-            <span class="mini {look.value}" aria-hidden="true"><i></i><i></i><i></i></span>
-            {look.label}
-          </button>
-        {/each}
-      </div>
-    </section>
-
     {#if levels.length}
       <section>
-        <h2>Stack together</h2>
+        <h2 class="legend">Stack together</h2>
         <div class="segments" role="radiogroup" aria-label="Stack together" data-row>
           {#each levels as entry (entry.value)}
             <button
@@ -80,6 +60,7 @@
             </button>
           {/each}
         </div>
+        <p class="hint">{levels.find((entry) => entry.value === level)?.hint ?? ""}</p>
       </section>
     {/if}
 
@@ -124,37 +105,6 @@
     font-weight: 550;
   }
 
-  .switch {
-    flex: none;
-    position: relative;
-    width: 36px;
-    height: 22px;
-    border-radius: var(--r-pill);
-    background: color-mix(in srgb, var(--glass-ink) 20%, transparent);
-    transition: background 180ms var(--ease);
-  }
-
-  .switch::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-    transition: transform 220ms var(--spring);
-  }
-
-  .switch.on {
-    background: var(--accent);
-  }
-
-  .switch.on::after {
-    transform: translateX(14px);
-  }
-
   section,
   .quiet {
     margin: 0;
@@ -166,117 +116,10 @@
     padding-bottom: 10px;
   }
 
-  h2 {
-    margin: 0 0 var(--s-2);
-    font-size: var(--fs-200);
-    font-weight: 500;
-    line-height: var(--lh-tight);
-    color: color-mix(in srgb, var(--glass-text) 62%, transparent);
-  }
-
-  .looks {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--s-2);
-  }
-
-  .look {
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    padding: 0 0 9px;
-    border: 1px solid transparent;
-    border-radius: 12px;
-    font-size: var(--fs-200);
-    font-weight: 500;
-    background: color-mix(in srgb, var(--glass-ink) 6%, transparent);
-  }
-
-  .look:hover:not(:disabled) {
-    border-color: transparent;
-    background: color-mix(in srgb, var(--glass-ink) 11%, transparent);
-  }
-
-  .look.on,
-  .look.on:hover:not(:disabled) {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-  }
-
-  /* Three little cards set out the way the look sets them out. */
-  .mini {
-    position: relative;
-    width: 100%;
-    height: 58px;
-  }
-
-  .mini i {
-    position: absolute;
-    left: calc(50% - 21px);
-    top: 17px;
-    width: 42px;
-    height: 29px;
-    border-radius: 2.5px;
-    box-shadow: var(--print-edge), 0 1px 4px rgba(0, 0, 0, 0.35);
-    transition: transform 320ms var(--spring);
-  }
-
-  .mini i:nth-child(1) {
-    background: linear-gradient(#5b6fb5, #d99a8b 60%, #4a3f63 61%);
-  }
-
-  .mini i:nth-child(2) {
-    background: linear-gradient(#6f95c9, #ecc09a 60%, #5a5273 61%);
-  }
-
-  .mini i:nth-child(3) {
-    background: linear-gradient(#88b4dd, #ffdcae 60%, #6b6486 61%);
-  }
-
-  .deck i:nth-child(1) {
-    transform: translateY(-11px) scale(0.84);
-  }
-
-  .deck i:nth-child(2) {
-    transform: translateY(-7px) scale(0.9);
-  }
-
-  .solitaire i:nth-child(1),
-  .framed i:nth-child(1) {
-    transform: translateY(-11px);
-  }
-
-  .solitaire i:nth-child(2),
-  .framed i:nth-child(2) {
-    transform: translateY(-7px);
-  }
-
-  .framed i {
-    border: 2px solid #fff;
-  }
-
-  .segments {
-    display: flex;
-    padding: 3px;
-    border-radius: 11px;
-    background: color-mix(in srgb, var(--glass-ink) 8%, transparent);
-  }
-
-  .segment {
-    flex: 1;
-    min-width: 0;
-    min-height: 28px;
-    padding: 0 var(--s-1);
-    border: 0;
-    border-radius: 8px;
-    font-size: var(--fs-200);
-    background: none;
-  }
-
-  .segment.on,
-  .segment.on:hover:not(:disabled) {
-    color: var(--accent-ink);
-    background: var(--accent);
+  .hint {
+    margin: var(--s-2) 0 0;
+    font-size: 12px;
+    opacity: 0.75;
   }
 
   .warn {
@@ -304,13 +147,5 @@
   .answer.go:hover:not(:disabled) {
     color: var(--accent-ink);
     background: var(--accent);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .switch,
-    .switch::after,
-    .mini i {
-      transition: none;
-    }
   }
 </style>

@@ -1,7 +1,10 @@
 <script>
   // A scan or an add in progress, and the same page when one stopped part of the way.
+  // Everything keeps its place from the first moment to the last, so nothing moves but the
+  // bar, the figures and the mark beside the step.
   import { bytes, count } from "../lib/api.js";
-  import { timeLeft } from "./api.js";
+  import { shortPath, timeLeft } from "./api.js";
+  import Card from "./Card.svelte";
 
   let { batch, running, error, onstop, oncontinue, oncancel } = $props();
 
@@ -27,47 +30,54 @@
   const steps = $derived(
     adding ? ["copying", "arranging", "checking"] : ["finding", "reading", "dates", "previews", "comparing"],
   );
-  const progress = $derived(batch?.progress ?? null);
-  const at = $derived(steps.indexOf(progress?.step));
+  const progress = $derived(steps.includes(batch?.progress?.step) ? batch.progress : null);
+  // Nothing has been said for the first second or two, and it is the first step by then.
+  const at = $derived(progress ? steps.indexOf(progress.step) : 0);
   const inBytes = $derived(progress?.step === "reading" || progress?.step === "copying");
   const amount = (value) => (inBytes ? bytes(value) : count(value));
   const share = $derived(progress?.total ? Math.min(progress.done / progress.total, 1) : null);
+  // The first few are slow to start and make a guess that is minutes out.
+  const left = $derived(share > 0.05 ? timeLeft(progress.left) : "");
+  const counts = $derived(COUNTS.filter(([key]) => key === "new" || batch?.counts[key]));
+  const stopped = $derived(error || "This was interrupted. Everything done so far is kept.");
 </script>
 
-<section>
-  <header>
-    <h2>{adding ? "Adding your photos" : "Looking for new photos"}</h2>
-    {#if batch}<p class="source mono">{batch.source}</p>{/if}
-  </header>
+<Card title={running === "drop" ? "Cancelling the import…" : adding ? "Adding your photos" : "Looking for new photos"}>
+  <p class="source dim" title={batch?.source}>{batch ? shortPath(batch.source, 72) : ""}&nbsp;</p>
 
-  {#if running === "drop"}
-    <p>Cancelling…</p>
-  {:else}
+  {#if running !== "drop"}
+    {#key at}
+      <div
+        class="track"
+        class:unknown={running && !share}
+        role="progressbar"
+        aria-label={STEPS[steps[at]]}
+        aria-valuenow={share === null ? undefined : Math.round(share * 100)}
+      >
+        <div class="fill" style:width="{(share || (running ? 0.3 : 0)) * 100}%"></div>
+      </div>
+    {/key}
+    <p class="figures dim">
+      <span>{progress?.total ? `${amount(progress.done)} of ${amount(progress.total)}` : ""}&nbsp;</span>
+      <span>{running ? left : ""}</span>
+    </p>
+
     <ol>
       {#each steps as step, i (step)}
-        <li class:done={i < at} class:now={i === at}>
-          <span class="mark" aria-hidden="true">{i < at ? "✓" : ""}</span>
-          <span class="what">{STEPS[step]}</span>
-          {#if i === at && progress.total}
-            <span class="figures">{amount(progress.done)} of {amount(progress.total)}</span>
-          {/if}
+        <li class:done={i < at} class:now={i === at} class:still={!running} aria-current={i === at ? "step" : undefined}>
+          <span class="mark" aria-hidden="true">
+            {#if i < at}<svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" /></svg>{/if}
+          </span>
+          {STEPS[step]}
         </li>
-        {#if i === at && running}
-          <div class="track" class:unknown={share === null}>
-            <div class="fill" style:width="{(share ?? 0.3) * 100}%"></div>
-          </div>
-          <p class="left">{timeLeft(progress.left)}&nbsp;</p>
-        {/if}
       {/each}
     </ol>
 
-    {#if batch && !adding && batch.files}
+    {#if !adding}
       <dl>
-        <div><dt>{count(batch.files)}</dt><dd>found, {bytes(batch.bytes)}</dd></div>
-        {#each COUNTS as [key, label] (key)}
-          {#if batch.counts[key] || key === "new"}
-            <div class={key}><dt>{count(batch.counts[key] ?? 0)}</dt><dd>{label}</dd></div>
-          {/if}
+        <div><dt>{batch?.files ? count(batch.files) : "–"}</dt><dd>found{batch?.files ? `, ${bytes(batch.bytes)}` : ""}</dd></div>
+        {#each counts as [key, label] (key)}
+          <div class={key}><dt>{batch?.files ? count(batch.counts[key] ?? 0) : "–"}</dt><dd>{label}</dd></div>
         {/each}
       </dl>
     {/if}
@@ -75,102 +85,32 @@
     {#if running}
       <footer>
         <p class="dim">You can leave this page. It carries on while the library is open.</p>
-        <button onclick={onstop}>Stop</button>
+        <button class="menu" onclick={onstop}>Stop</button>
       </footer>
     {:else}
-      <p class="stopped" role="alert">
-        {error || "This was interrupted. Everything done so far is kept."}
-      </p>
       <footer>
-        <button class="primary" onclick={oncontinue}>Continue</button>
-        {#if !adding}<button onclick={oncancel}>Cancel this import</button>{/if}
+        <p class:error={!/^(Stopped|This was)/.test(stopped)} role="alert">{stopped}</p>
+        {#if !adding}<button class="menu" onclick={oncancel}>Cancel import</button>{/if}
+        <button class="menu go" onclick={oncontinue}>Continue</button>
       </footer>
     {/if}
   {/if}
-</section>
+</Card>
 
 <style>
-  section {
-    width: min(620px, 100%);
-    padding: var(--s-6);
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: var(--r-4);
-  }
-
-  h2 {
-    margin: 0;
-    font-size: var(--fs-500);
-    font-weight: 600;
-    letter-spacing: -0.01em;
+  .dim {
+    font-size: var(--fs-200);
+    color: color-mix(in srgb, var(--glass-text) 66%, transparent);
   }
 
   .source {
-    margin: var(--s-1) 0 0;
-    color: var(--dim);
-    overflow-wrap: anywhere;
-  }
-
-  ol {
-    margin: var(--s-5) 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
-    min-height: 30px;
-    color: var(--dim);
-  }
-
-  li.done {
-    color: var(--text-2);
-  }
-
-  li.now {
-    font-weight: 600;
-    color: var(--text);
-  }
-
-  .mark {
-    width: 18px;
-    color: var(--keep);
-  }
-
-  .now .mark::before {
-    content: "";
-    display: block;
-    width: 8px;
-    height: 8px;
-    margin-left: 2px;
-    background: var(--accent);
-    border-radius: 50%;
-  }
-
-  .what {
-    flex: 1;
-  }
-
-  .figures,
-  .left {
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-2);
-  }
-
-  .left {
-    margin: var(--s-1) 0 var(--s-2) 26px;
-    font-size: var(--fs-200);
-    color: var(--dim);
+    margin: var(--s-1) 0 var(--s-5);
   }
 
   .track {
     height: 6px;
-    margin: var(--s-1) 0 0 26px;
     overflow: hidden;
-    background: var(--line);
+    background: color-mix(in srgb, var(--glass-text) 12%, transparent);
     border-radius: var(--r-pill);
   }
 
@@ -182,7 +122,7 @@
   }
 
   .unknown .fill {
-    animation: sweep 1.4s ease-in-out infinite alternate;
+    animation: sweep 1.6s ease-in-out infinite alternate;
   }
 
   @keyframes sweep {
@@ -191,25 +131,101 @@
     }
   }
 
+  .figures {
+    display: flex;
+    justify-content: space-between;
+    margin: var(--s-2) 0 var(--s-4);
+    font-variant-numeric: tabular-nums;
+  }
+
+  ol {
+    margin: 0 0 var(--s-5);
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    min-height: 30px;
+    color: color-mix(in srgb, var(--glass-text) 62%, transparent);
+    transition: color 200ms var(--ease);
+  }
+
+  li.done {
+    color: color-mix(in srgb, var(--glass-text) 82%, transparent);
+  }
+
+  li.now {
+    font-weight: 600;
+    color: var(--glass-text);
+  }
+
+  .mark {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+  }
+
+  .mark svg {
+    width: 16px;
+    fill: none;
+    stroke: var(--keep);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  li:not(.done) .mark::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    background: currentColor;
+    border-radius: 50%;
+    opacity: 0.4;
+  }
+
+  li.now .mark::before {
+    width: 8px;
+    height: 8px;
+    background: var(--accent);
+    opacity: 1;
+    animation: breathe 1.6s ease-in-out infinite alternate;
+  }
+
+  li.now.still .mark::before {
+    animation: none;
+  }
+
+  @keyframes breathe {
+    to {
+      opacity: 0.4;
+    }
+  }
+
   dl {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: var(--s-4);
     margin: 0;
-    padding: var(--s-4) 0;
-    border-top: 1px solid var(--line);
+    padding: var(--s-4) 0 var(--s-5);
+    border-top: 1px solid var(--glass-line);
   }
 
   dt {
     font-size: var(--fs-500);
     font-weight: 600;
+    line-height: var(--lh-tight);
     font-variant-numeric: tabular-nums;
   }
 
   dd {
-    margin: 0;
+    margin: 2px 0 0;
     font-size: var(--fs-200);
-    color: var(--text-2);
+    color: color-mix(in srgb, var(--glass-text) 66%, transparent);
   }
 
   .new dt {
@@ -217,12 +233,8 @@
   }
 
   .unreadable dt,
-  .stopped {
+  footer .error {
     color: var(--error);
-  }
-
-  .stopped {
-    margin: 0 0 var(--s-4);
   }
 
   footer {
@@ -231,28 +243,14 @@
     gap: var(--s-2);
   }
 
-  .dim {
+  footer p {
     flex: 1;
     margin: 0;
-    font-size: var(--fs-200);
-    color: var(--dim);
-  }
-
-  footer button {
-    min-height: 34px;
-    padding: 0 var(--s-4);
-    border-radius: var(--r-pill);
-  }
-
-  .primary,
-  .primary:hover:not(:disabled) {
-    color: var(--accent-ink);
-    background: var(--accent);
-    border-color: transparent;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .unknown .fill {
+    .unknown .fill,
+    li.now .mark::before {
       animation: none;
     }
   }

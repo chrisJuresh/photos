@@ -21,6 +21,7 @@
   role="presentation"
   oncontextmenu={onmenu}
   data-shot={shot.s}
+  data-at={box.index}
   style:left="{box.x}px"
   style:top="{box.y}px"
   style:width="{box.w}px"
@@ -35,9 +36,14 @@
       <span class:best={chip === "Best"} class:hint={chip === hintOf(shot)}>{chip}</span>
     {/each}
   </div>
-  {#if !kept}<span class="gone">{shot.old ? "Turned down before" : "Discarded"}</span>{/if}
+  <!-- What it is at rest, and what pressing it does while the photograph is pointed at. -->
   <button class="flip" tabindex="-1" onclick={onflip} title={kept ? "Discard (X)" : "Keep (K)"}>
-    {kept ? "Discard" : "Keep"}
+    {#if kept}
+      Discard
+    {:else}
+      <span class="rest">{shot.old ? "Turned down before" : "Discarded"}</span>
+      <span class="keep">Keep</span>
+    {/if}
   </button>
 </div>
 
@@ -78,7 +84,7 @@
   }
 
   .out img {
-    opacity: 0.2;
+    opacity: 0.24;
     filter: grayscale(1);
   }
 
@@ -115,22 +121,12 @@
     opacity: 0.45;
   }
 
-  .gone {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    font-weight: 500;
-    color: var(--text-2);
-    pointer-events: none;
-  }
-
   .flip {
     position: absolute;
     top: 7px;
     right: 7px;
-    min-height: 26px;
-    padding: 0 11px;
+    min-height: 30px;
+    padding: 0 13px;
     font-size: var(--fs-200);
     border: 0;
     opacity: 0;
@@ -141,7 +137,17 @@
   }
 
   .shot:hover .flip,
+  .focused .flip,
   .out .flip {
     opacity: 1;
+  }
+
+  .out .keep,
+  .out:is(:hover, .focused) .rest {
+    display: none;
+  }
+
+  .out:is(:hover, .focused) .keep {
+    display: inline;
   }
 </style>

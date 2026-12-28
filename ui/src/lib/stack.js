@@ -1,17 +1,10 @@
-// How the grid draws stacks: whether it does, which look, and how eagerly photographs
-// are gathered into one. A preference about the grid, so it is remembered between
+// Whether the grid draws stacks, and how eagerly photographs are gathered into one. A preference about the grid, so it is remembered between
 // visits; the sort and the filters are a search and are not.
 
 const KEY = "photos.stack";
 
-export const LOOKS = [
-  { value: "deck", label: "Deck" },
-  { value: "solitaire", label: "Solitaire" },
-  { value: "framed", label: "Framed" },
-];
-
 // `level` is null until one is chosen, meaning whichever the server defaults to.
-const DEFAULT = { on: true, look: LOOKS[0].value, level: null };
+const DEFAULT = { on: true, level: null };
 
 /** A stored setting, checked field by field: anything on this origin can write it. */
 export function read(text) {
@@ -24,7 +17,6 @@ export function read(text) {
   if (stored === null || typeof stored !== "object") return { ...DEFAULT };
   return {
     on: stored.on !== false,
-    look: LOOKS.some((look) => look.value === stored.look) ? stored.look : DEFAULT.look,
     level: typeof stored.level === "string" && stored.level ? stored.level : null,
   };
 }
@@ -33,8 +25,8 @@ export function restore() {
   return read(localStorage.getItem(KEY));
 }
 
-export function remember({ on, look, level }) {
-  const state = { on, look, level };
+export function remember({ on, level }) {
+  const state = { on, level };
   localStorage.setItem(KEY, JSON.stringify(state));
   return state;
 }

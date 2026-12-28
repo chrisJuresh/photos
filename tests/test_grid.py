@@ -18,10 +18,11 @@ from pathlib import Path
 import pytest
 import synthetic
 
-from photolib import browse, db, migrate
+from photolib import browse, db, migrate, pack
 from photolib import grid as grid_module
 from photolib import rebuild as rebuild_module
 from photolib.browse import SORTS, BadFilter, assignment_sql, page_sql, parse_cursor
+from photolib.config import pack_root
 from photolib.grid import (
     DEFAULT_KINDS,
     MAX_LIMIT,
@@ -300,8 +301,8 @@ EVERY_FILTER = [
     {"orient": "landscape,portrait,square,unknown"},
     {"res": "huge"},
     {"size": "5to20mb"},
-    {"grade": "best"},
-    {"grade": "unscored"},
+    {"taste": "top10"},
+    {"people": "two"},
     {"gps": "yes"},
     {"gps": "no"},
     {"pair": "pair"},
@@ -359,7 +360,7 @@ def test_first_page_shape(grid):
     assert body["kind"] == list(DEFAULT_KINDS)
     assert len(body["photos"]) == 5
     photo = body["photos"][0]
-    assert set(photo) == {"id", "s", "w", "h", "th"}
+    assert set(photo) == {"id", "s", "w", "h", "th", "d"}
     assert len(photo["s"]) == 64
     # The cursor names the last row of the page, and only the last row.
     assert body["next"]["before_id"] == body["photos"][-1]["id"]
@@ -422,6 +423,22 @@ def test_undated_photos_sort_last(make_grid):
     assert ids[-2:] == [7, 3]
 
 
+@pytest.mark.parametrize("sort", ["newest", "largest"])
+def test_each_row_says_which_day_it_was_taken(make_grid, sort):
+    """The capture day whatever the order, and null where there is none to give."""
+    grid = make_grid(count=10)
+    conn = sqlite3.connect(grid.roots.catalog_db)
+    conn.execute("UPDATE photo SET sort_key = ? WHERE id = 3", (synthetic.UNDATED,))
+    conn.commit()
+    keys = dict(conn.execute("SELECT id, sort_key FROM photo"))
+    conn.close()
+    for stack in ("", "&stack=on"):
+        photos = get_json(grid.port, f"/api/photos?sort={sort}{stack}")["photos"]
+        assert {one["id"]: one["d"] for one in photos} == {
+            one: None if one == 3 else keys[one][:10] for one in keys
+        }
+
+
 def test_every_page_carries_the_length_of_the_whole_walk(make_grid):
     """The client reserves scrollbar height from this while it holds one page.
 
@@ -479,15 +496,26 @@ def test_the_facets_route_serves_the_whole_vocabulary(grid):
     assert body["kinds"] == {"image": 35, "raw_image": 5}  # every ninth is raw
     names = [dimension["name"] for dimension in body["dimensions"]]
     assert names[:3] == ["kind", "year", "month"]
-    assert set(names) >= {"camera", "ext", "orient", "size", "grade", "gps", "pair", "dup"}
+    assert set(names) >= {"camera", "ext", "orient", "size", "taste", "people", "gps", "pair", "dup"}
     for dimension in body["dimensions"]:
-        assert set(dimension) == {"name", "title", "hint", "options"}
+        assert set(dimension) == {"name", "title", "hint", "one", "options"}
         assert dimension["title"]
         for option in dimension["options"]:
             assert set(option) == {"value", "label", "count"}
     # The sorts come with the vocabulary, so the client hardcodes no ordering.
     assert [entry["value"] for entry in body["sorts"]] == list(SORTS)
     assert all(entry["label"] for entry in body["sorts"])
+
+
+def test_each_choice_of_photos_and_videos_shows_what_it_counts(grid):
+    """The synthetic library has no videos, so they are not offered."""
+    kind = get_json(grid.port, "/api/facets")["dimensions"][0]
+    assert kind["one"] is True
+    assert [(option["value"], option["count"]) for option in kind["options"]] == [
+        ("image", 40), ("raw_image", 5),
+    ]
+    for option in kind["options"]:
+        assert get_json(grid.port, f"/api/photos?kind={option['value']}")["total"] == option["count"]
 
 
 def test_the_facets_route_is_built_once_for_the_life_of_the_server(grid):
@@ -679,7 +707,7 @@ def test_a_stacked_page_returns_one_tile_per_stack(stacked):
     assert len(body["photos"]) == len(groups) == 38
     assert sum(photo["n"] for photo in body["photos"]) == len(stacked.rows)
     assert all(
-        set(photo) == {"id", "s", "w", "h", "th", "n", "k"}
+        set(photo) == {"id", "s", "w", "h", "th", "d", "n", "k"}
         | ({"m"} if photo["n"] > 1 else set())
         for photo in body["photos"]
     )
@@ -864,6 +892,21 @@ def test_an_alternate_sort_moves_a_stack_without_changing_what_it_draws(stacked)
     assert set(drawn) == set(by_time) and drawn != by_time
 
 
+@pytest.mark.parametrize("sort, sign", [("best", -1), ("worst", 1)])
+def test_a_quality_sort_places_a_stack_by_the_cover_it_shows(stacked, sort, sign):
+    """Not by its best member, which would put a stack high for a photograph nobody sees."""
+    scores = {row[0]: synthetic.taste(row) for row in stacked.rows if row[7] is not None}
+    covers = expected_covers(stacked.rows)
+    order = sorted(covers.values(), key=lambda cover: (sign * scores[cover], sign * cover))
+    for limit in (1000, 1, 7):
+        walked = walk_stacked(stacked.port, f"stack=on&sort={sort}", limit=limit)
+        assert [photo_id for photo_id, _ in walked] == order, limit
+
+    best = {stack: max(scores.get(member, -9) for member in members)
+            for stack, members in expected_stacks(stacked.rows).items()}
+    assert any(best[stack] != scores[cover] for stack, cover in covers.items())
+
+
 def test_a_bracket_is_drawn_as_the_sharpest_frame_of_its_middle_exposure(stacked):
     """The rule, on the first burst: three exposures a stop apart, ids 1-3 in
     capture order, and the sharpest of them is the brightest. So the frame drawn
@@ -1037,7 +1080,7 @@ def test_the_stack_count_is_the_assignment_and_not_a_second_pass(stacked):
 def test_stacking_off_returns_what_it_returned_before_stacking_existed(stacked):
     body = get_json(stacked.port, "/api/photos?limit=1000")
     assert set(body) == {"photos", "next", "kind", "sort", "limit", "total"}
-    assert set(body["photos"][0]) == {"id", "s", "w", "h", "th"}
+    assert set(body["photos"][0]) == {"id", "s", "w", "h", "th", "d"}
     assert len(body["photos"]) == body["total"] == len(stacked.rows)
 
 
@@ -1113,6 +1156,14 @@ def test_an_unstacked_page_still_pages_on_the_index(planner):
             assert "photo_sort" in plan, plan
             assert "TEMP B-TREE" not in plan, plan
             assert "SCAN file" not in plan, plan
+
+
+def test_the_view_made_ready_at_start_is_the_one_a_browser_opens_on(stacked):
+    stacked.server.invalidate()
+    stacked.server.warm()
+    ready = set(stacked.server._assignments)
+    get_json(stacked.port, "/api/photos?limit=200&stack=on&level=row")
+    assert set(stacked.server._assignments) == ready and len(ready) == 1
 
 
 def test_the_assignment_reads_membership_by_key_and_does_not_sort_the_library(planner):
@@ -1212,7 +1263,7 @@ def test_an_assignment_is_banked_under_a_cap_of_its_own(stacked):
         ("sort=cheapest", "sort"),
         ("year=202x", "year"),
         ("month=13", "month"),
-        ("grade=%3Cscript%3E", "grade"),
+        ("taste=%3Cscript%3E", "taste"),
         ("size=1MB", "size"),
         ("kind=nope", "kind"),
     ],
@@ -1251,7 +1302,7 @@ def test_thumbhash_is_null_now_and_base64_later(make_grid):
     conn.close()
 
     photos = get_json(grid.port, "/api/photos")["photos"]
-    assert set(photos[0]) == {"id", "s", "w", "h", "th"}
+    assert set(photos[0]) == {"id", "s", "w", "h", "th", "d"}
     assert [p["th"] for p in photos if p["s"] == sha] == ["AQID"]
 
 
@@ -1407,6 +1458,68 @@ def test_substrates_never_open_the_database(grid, monkeypatch):
     assert status == 200
 
 
+# -- textures ------------------------------------------------------------
+
+
+@pytest.fixture
+def packed(grid):
+    """The first two photographs packed, each texture one repeated byte."""
+    root = pack_root(grid.roots.thumb_root)
+    root.mkdir()
+    pack.append(root, [
+        (bytes.fromhex(row[1]), bytes([at + 1]) * pack.SLOT) for at, row in enumerate(grid.rows[:2])
+    ])
+    return grid
+
+
+def test_textures_come_in_the_order_asked_with_a_flag_each(packed, monkeypatch):
+    monkeypatch.setattr(
+        GridServer, "connection", lambda self: pytest.fail("a texture opened the catalog")
+    )
+    first, second, absent = (row[1] for row in packed.rows[:3])
+    status, headers, body = http_request(packed.port, "GET", f"/g?s={second}.{absent}.{first}")
+    assert status == 200
+    assert headers["Content-Type"] == "application/octet-stream"
+    assert headers["Cache-Control"] == "no-store"
+    assert body == b"\1\0\1" + b"\2" * 32768 + b"\1" * 32768
+
+
+def test_textures_are_absent_before_there_is_a_pack(grid):
+    shas = [row[1] for row in grid.rows[:2]]
+    status, _, body = http_request(grid.port, "GET", "/g?s=" + ".".join(shas))
+    assert (status, body) == (200, b"\0\0")
+
+
+def test_up_to_64_textures_may_be_asked_for(packed):
+    sha = packed.rows[0][1]
+    status, _, body = http_request(packed.port, "GET", "/g?s=" + ".".join([sha] * 64))
+    assert status == 200
+    assert len(body) == 64 + 64 * 32768
+    assert http_request(packed.port, "GET", "/g?s=" + ".".join([sha] * 65))[0] == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "?",
+        "?s=",
+        "?s=" + "a" * 63,
+        "?s=" + "a" * 65,
+        "?s=" + "A" * 64,
+        "?s=" + "z" * 64,
+        "?s=" + "a" * 64 + ".",
+        "?s=" + "a" * 64 + ".." + "a" * 64,
+        "?s=" + "a" * 64 + "," + "a" * 64,
+        "?s=" + "a" * 64 + "&s=" + "a" * 64,
+        "?t=" + "a" * 64,
+    ],
+)
+def test_a_malformed_texture_request_is_refused(grid, query):
+    status, _, body = http_request(grid.port, "GET", f"/g{query}")
+    assert (status, json.loads(body)) == (400, {"error": "s"})
+
+
 # -- static and headers --------------------------------------------------
 
 
@@ -1482,7 +1595,7 @@ def test_the_host_allowlist_accepts_loopback(grid):
         assert status == 200, host
 
 
-@pytest.mark.parametrize("path", ["/", "/bundle.js", "/api/photos", "/t/x.webp", "/d/x.webp"])
+@pytest.mark.parametrize("path", ["/", "/bundle.js", "/api/photos", "/t/x.webp", "/d/x.webp", "/g"])
 def test_a_foreign_host_header_is_refused(grid, path):
     """F48: a name an attacker controls that resolves to 127.0.0.1 is same-origin
     to the browser, so CSP does not help and only a Host allowlist does."""
@@ -1660,12 +1773,15 @@ def test_the_expected_origin_is_not_derived_from_the_host_header(grid):
 
 
 def test_reveal_requires_a_json_content_type(grid):
+    # The body is declared and not sent: the refusal comes before it is read, and closing
+    # on unread bytes can reset the connection before the client has seen the answer.
     status, _, _ = http_request(
         grid.port,
         "POST",
         "/api/reveal",
         headers=(("Origin", f"http://127.0.0.1:{grid.port}"), ("Content-Type", "text/plain")),
         body=b'{"id": 1}',
+        send_body=False,
     )
     assert status == 415
     assert grid.spawns == []
@@ -1892,7 +2008,7 @@ def test_the_rebuild_status_is_readable_before_anything_has_run(grid):
     status = get_json(grid.port, "/api/triage/rebuild")
 
     assert status["state"] == "idle"
-    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks"]
+    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks", "pack"]
 
 
 def test_a_server_on_temporary_databases_may_not_rebuild(grid):
@@ -1967,6 +2083,7 @@ def test_the_rebuild_reports_each_steps_output(make_grid):
         ["ran photolib.pipeline.backup_state"],
         ["ran photolib.pipeline.group"],
         ["ran photolib.stacks"],
+        ["ran photolib.pack"],
     ]
 
 

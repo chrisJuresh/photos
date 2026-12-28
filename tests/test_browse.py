@@ -25,6 +25,7 @@ import pytest
 import synthetic
 
 from photolib import browse, db, migrate
+from photolib.grid import parse_kinds
 
 # id, kind, ext, sort_key, w, h, size, camera, lens, taken_src, gps, quality
 TILES = [
@@ -49,9 +50,17 @@ TILES = [
 # The resolution class Phase 2b would have recorded, which is a *label* in the
 # JSON rather than a function of width and height, so it is stated per tile. Tile
 # 3 has none: its quality is an error stub, so it has dimensions and no class,
-# exactly like the 23 tiles in the real corpus that `grade: unscored` finds and
-# no `res` option does.
+# exactly like the 23 tiles in the real corpus that no `res` option finds.
 RESOLUTION = {1: "huge", 2: "large", 4: "icon", 5: "medium", 6: "small", 7: "huge", 8: "medium"}
+
+# `photolib.best`'s scores, in another order than the quality scalar's and as long as the
+# model's own. The video has none.
+TASTE = {1: -0.16907051205635071, 2: 1.6441607131958008,  # just inside the top tenth
+         4: 0.5, 5: -3.2237024307250977,
+         6: 0.5, 7: 0.9213242530822754, 8: 4.349644660949707}
+
+# How many people each is of. Tile 4 is not looked at yet, 8 is and has not been counted.
+PEOPLE = {1: 0, 2: 1, 5: 2, 6: 3, 7: 5, 8: None}
 
 # Tiles holding a second file, which is what Phase 5's RAW+JPEG pairing produces.
 PAIRED = {1, 5}
@@ -99,6 +108,11 @@ def catalog(tmp_path_factory) -> sqlite3.Connection:
         conn.execute("INSERT INTO photo (id, rep_sha256, sort_key) VALUES (?, ?, ?)",
                      (photo_id, sha, sort_key))
         conn.execute("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)", (sha, photo_id))
+        if photo_id in TASTE:
+            conn.execute("INSERT INTO best VALUES (?, 1, ?)", (sha, TASTE[photo_id]))
+        if photo_id in PEOPLE:
+            conn.execute("INSERT INTO people (sha256, version, found, subjects) VALUES (?, 1, x'', ?)",
+                         (sha, PEOPLE[photo_id]))
         if photo_id in PAIRED:
             # 'e' first, so a member sha cannot collide with a representative's:
             # every one of those is an id in hex and starts with a zero.
@@ -182,19 +196,22 @@ def counted(conn, query: browse.Query) -> int:
         ({"orient": "square"}, [5]),
         ({"orient": "unknown"}, [4]),
         ({"res": "huge"}, [7, 1]),
-        # Tile 3 is absent: an error stub has no resolution class. `res` cannot
-        # reach it and `grade: unscored` is what does.
+        # Tile 3 is absent: an error stub has no resolution class.
         ({"res": ["medium", "small"]}, [5, 6, 8]),
         ({"size": "under1mb"}, [4, 6]),
         ({"size": "1to5mb"}, [5, 8]),
         ({"size": "5to20mb"}, [7, 1]),
         ({"size": "20to100mb"}, [2]),
         ({"size": "over100mb"}, [3]),
-        ({"grade": "best"}, [7, 1]),  # 0.30 is `best`, not `good`: the edge is >=
-        ({"grade": "good"}, [5]),
-        ({"grade": "fair"}, [2, 6]),
-        ({"grade": "poor"}, [4, 8]),
-        ({"grade": "unscored"}, [3]),
+        ({"taste": "top10"}, [2, 8]),
+        ({"taste": "top25"}, [2, 8]),  # tile 7 is just under it
+        ({"taste": "bottom25"}, [5]),
+        ({"taste": "top10,bottom25"}, [5, 2, 8]),
+        ({"people": "nobody"}, [1]),
+        ({"people": "one"}, [2]),
+        ({"people": "two"}, [5]),
+        ({"people": "more"}, [7, 6]),
+        ({"people": "one,two"}, [5, 2]),
         ({"gps": "yes"}, [7, 1, 4]),
         ({"gps": "no"}, [5, 2, 3, 6, 8]),
         ({"pair": "pair"}, [5, 1]),
@@ -252,8 +269,9 @@ def test_kind_image_still_means_still_photography(catalog):
         # is a three-way tie broken by id, in the direction the key runs.
         ("biggest", [7, 2, 1, 5, 3, 8, 6, 4]),
         ("tiniest", [4, 6, 8, 3, 5, 1, 2, 7]),
-        ("best", [1, 7, 5, 2, 6, 4, 8, 3]),
-        ("worst", [3, 8, 4, 6, 2, 5, 7, 1]),
+        # Tile 3 is a video, which `taste` never scores: last either way.
+        ("best", [8, 2, 7, 6, 4, 1, 5, 3]),
+        ("worst", [5, 1, 4, 6, 7, 2, 8, 3]),
         ("sharpest", [8, 1, 7, 5, 2, 6, 4, 3]),
         ("softest", [3, 4, 6, 2, 5, 7, 1, 8]),
     ],
@@ -282,7 +300,7 @@ def test_each_sort_pages_to_exhaustion_without_gap_or_repeat(catalog, name):
         rows = catalog.execute(sql, [*params, 2]).fetchall()
         if not rows:
             break
-        photo_id, key = rows[0][0], rows[0][5]
+        photo_id, key = rows[0][0], rows[0][browse.KEY]
         seen.append(photo_id)
         if len(rows) == 1:
             break
@@ -329,6 +347,21 @@ def test_the_facet_total_is_every_tile(catalog):
     )
 
 
+def test_videos_are_out_in_or_all_there_is(catalog):
+    """One choice, whose first option is what the view does when nothing is chosen."""
+    kind = next(d for d in browse.facets(catalog)["dimensions"] if d["name"] == "kind")
+    assert kind["one"]
+    assert [(o["value"], o["label"], o["count"]) for o in kind["options"]] == [
+        ("image", "Photos only", 7),
+        ("image,video", "Photos and videos", 8),
+        ("video", "Videos only", 1),
+        ("raw_image", "RAW only", 1),
+    ]
+    for option in kind["options"]:
+        query = browse.parse({}, kinds=parse_kinds([option["value"]]))
+        assert counted(catalog, query) == option["count"], option
+
+
 def test_the_months_are_always_all_twelve(catalog):
     """The one dimension with no count: it is derived from `sort_key`, and a menu
     that hid December because nothing was shot in it would be a worse menu."""
@@ -372,9 +405,8 @@ def test_options_are_ordered_for_reading(catalog):
     assert [option["value"] for option in facets["size"]] == [
         "over100mb", "20to100mb", "5to20mb", "1to5mb", "under1mb",
     ]
-    assert [option["value"] for option in facets["grade"]] == [
-        "best", "good", "fair", "poor", "unscored",
-    ]
+    assert [option["value"] for option in facets["taste"]] == ["top10", "top25", "bottom25"]
+    assert [option["value"] for option in facets["people"]] == ["nobody", "one", "two", "more"]
     # ...and years run backwards, like the default sort.
     assert [option["value"] for option in facets["year"]] == [
         "2026", "2025", "2024", "2023", "2022", "2021", "2010",
@@ -413,7 +445,8 @@ def test_an_undated_tile_is_not_offered_as_a_year(catalog, tmp_path):
         ({"orient": "portrait,sideways"}, "orient"),
         ({"res": "gigantic"}, "res"),
         ({"size": "3mb"}, "size"),
-        ({"grade": "excellent"}, "grade"),
+        ({"taste": "excellent"}, "taste"),
+        ({"people": "3"}, "people"),
         ({"gps": "maybe"}, "gps"),
         ({"pair": "triple"}, "pair"),
         ({"dup": "dupe"}, "dup"),
@@ -529,7 +562,7 @@ UNPLACED = (105, 113, 114)
 # apiece for the tiles no assignment holds.
 STACKS = len(PLACED) + len(UNPLACED)
 
-# What the `tight` level holds: the same frames, kept less together.
+# What the `subject` level holds: the same frames, kept less together.
 STRICTER_PLACED = {
     "bracket, unpicked": (101, 103),
     "bracket, the rest": (106, 107),
@@ -566,14 +599,14 @@ def bursts(tmp_path_factory) -> sqlite3.Connection:
         conn.execute("INSERT INTO photo (id, rep_sha256, sort_key) VALUES (?, ?, ?)",
                      (photo_id, sha, taken_at or "-"))
         conn.execute("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)", (sha, photo_id))
-    # `tight` holds a second, stricter grouping, so a level is seen to be a choice.
+    # `subject` holds a second, stricter grouping, so a level is seen to be a choice.
     synthetic.store_stacks(
         conn, [[(sha_for(m), 0.0) for m in members] for members in PLACED.values()],
-        levels=("balanced", "loose"),
+        levels=("row", "day"),
     )
     synthetic.store_stacks(
         conn, [[(sha_for(m), 0.0) for m in members] for members in STRICTER_PLACED.values()],
-        levels=("tight",),
+        levels=("subject",),
     )
     conn.execute("COMMIT")
     conn.close()
@@ -725,15 +758,15 @@ def test_a_malformed_stack_value_is_refused_by_name(value):
 
 def test_a_level_chooses_which_grouping_is_drawn(bursts):
     assert stack_sets(bursts, view(stack="on")) == stack_sets(
-        bursts, view(stack="on", level="balanced")
+        bursts, view(stack="on", level="row")
     )
-    tight = stack_sets(bursts, view(stack="on", level="tight"))
+    tight = stack_sets(bursts, view(stack="on", level="subject"))
     assert {stack for stack in tight if len(stack) > 1} == {
         frozenset(members) for members in STRICTER_PLACED.values() if len(members) > 1
     }
 
 
-@pytest.mark.parametrize("value", ["", "Tight", "20", "tightest"])
+@pytest.mark.parametrize("value", ["", "Subject", "20", "subjects"])
 def test_an_unknown_level_is_refused_by_name(value):
     with pytest.raises(browse.BadFilter) as raised:
         view(stack="on", level=value)
@@ -743,7 +776,7 @@ def test_an_unknown_level_is_refused_by_name(value):
 def test_the_sort_key_is_never_null(catalog):
     """A NULL sort key makes `(key, id) < (?, ?)` unknown, and the page ends
     early with no error. Every sort coalesces, and tile 4 (no dimensions) and
-    tile 3 (no quality scalar) are the rows that prove it."""
+    tile 3 (no quality scalar and no taste) are the rows that prove it."""
     for name in browse.SORTS:
         sort = browse.SORTS[name]
         nulls = catalog.execute(

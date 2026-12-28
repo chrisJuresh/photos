@@ -236,11 +236,21 @@ def bursts(catalog_db: Path, state_db: Path, *, groups: int = 12) -> list[tuple]
                 "INSERT INTO photo (id, rep_sha256, sort_key) VALUES (?, ?, ?)",
                 (photo_id, sha, sort_key),
             )
+        conn.executemany(
+            "INSERT INTO best (sha256, version, score) VALUES (?, 1, ?)",
+            [(row[1], taste(row)) for row in rows if row[7] is not None],
+        )
         place(conn, rows)
         conn.execute("COMMIT")
     finally:
         conn.close()
     return rows
+
+
+def taste(row) -> float:
+    """What `photolib.best` would say of a planned row: in no other column's order, and
+    with as many digits as a real score."""
+    return (row[0] * 29 % 83) / 11 - 3.5
 
 
 def place(conn: sqlite3.Connection, rows) -> None:

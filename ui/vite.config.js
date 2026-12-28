@@ -1,5 +1,12 @@
+import { statSync } from "node:fs";
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+
+// `.git` is a directory only in the main checkout. A build there leaves the bundles changed
+// under everybody, and the next update of that checkout stops on them.
+if (statSync(new URL("../.git", import.meta.url), { throwIfNoEntry: false })?.isDirectory()) {
+  throw new Error("This is the main checkout. Build in a worktree; see CLAUDE.md, Landing a change.");
+}
 
 // Builds straight into the directory the Python server already serves, under
 // fixed unhashed names, and never empties it -- index.html lives there and is

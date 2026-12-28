@@ -1,150 +1,170 @@
 <script>
+  // What the owner wants to know before wiping a card, and then the figures behind it.
   import { bytes, count } from "../lib/api.js";
-  import { many, things } from "./api.js";
+  import { many, shortPath, things } from "./api.js";
+  import Card from "./Card.svelte";
 
   let { batch, onread } = $props();
 
   const sum = $derived(batch.summary);
-  const added = $derived(things(sum.photos, sum.videos));
   const others = $derived(Object.values(sum.other).reduce((total, n) => total + n, 0));
   const kinds = $derived(Object.keys(sum.other).slice(0, 6).join(" "));
+  const facts = $derived(
+    [
+      ["Added", things(sum.photos, sum.videos) || "Nothing new"],
+      ["Copied into the library and checked", sum.bytes && bytes(sum.bytes)],
+      ["Turned down, and remembered for next time", sum.discarded && count(sum.discarded)],
+      ["Already in the library", sum.library && count(sum.library)],
+      ["Turned down before", sum.turned_down && count(sum.turned_down)],
+      ["Repeats of another here", sum.repeats && count(sum.repeats)],
+      [`Not photos or videos (${kinds})`, others && count(others)],
+    ].filter((fact) => fact[1]),
+  );
 </script>
 
-<section>
-  <h2>{added ? `${added} added` : "Nothing new was added"}</h2>
-  <ul>
-    {#if sum.bytes}<li>{bytes(sum.bytes)} copied into the library and checked</li>{/if}
-    {#if sum.discarded}<li>{count(sum.discarded)} turned down, and remembered for next time</li>{/if}
-    {#if sum.library}<li>{many(sum.library, "file was", "files were")} already in the library</li>{/if}
-    {#if sum.turned_down}
-      <li>{many(sum.turned_down, "file", "files")} you turned down before</li>
-    {/if}
-    {#if sum.repeats}<li>{many(sum.repeats, "file was a repeat", "files were repeats")} of another here</li>{/if}
-    {#if others}
-      <li>{many(others, "other file, not a photo or video", "other files, not photos or videos")} ({kinds})</li>
-    {/if}
-  </ul>
+{#snippet where()}<span class="where" title={batch.source}>{shortPath(batch.source)}</span>{/snippet}
 
+<Card middle>
+  <svg class="mark" class:bad={!sum.complete} viewBox="0 0 48 48" aria-hidden="true">
+    <circle cx="24" cy="24" r="22" />
+    {#if sum.complete}<path d="m15 25 6.5 6.5L34 18" />{:else}<path d="M24 14v13M24 33.5v.1" />{/if}
+  </svg>
   {#if sum.complete}
-    <div class="verdict good">
-      <strong>Everything is accounted for.</strong>
-      Every photo and video in <span class="mono">{batch.source}</span> is now either in the library
-      or was turned down by you.
-    </div>
+    <h2>Everything is accounted for</h2>
+    <p class="verdict">
+      Every photo and video in {@render where()} is now either in the library or was turned down
+      by you.
+    </p>
   {:else if !sum.checked}
-    <div class="verdict bad">
-      <strong>Not checked.</strong>
-      <span class="mono">{batch.source}</span> was gone before the last check, so this cannot say
-      whether everything on it arrived. Put it back and look again to find out.
-    </div>
+    <h2>Not checked</h2>
+    <p class="verdict">
+      {@render where()} was gone before the last check, so this cannot say whether everything on
+      it arrived. Put it back and look again to find out.
+    </p>
   {:else}
-    <div class="verdict bad">
-      <strong>Not everything is accounted for.</strong>
-      {many(sum.problem_count, "file")} in <span class="mono">{batch.source}</span>
-      {sum.problem_count === 1 ? "is" : "are"} neither in the library nor turned down:
-    </div>
-    <div class="problems">
+    <h2>Not everything is accounted for</h2>
+    <p class="verdict">
+      {many(sum.problem_count, "file")} in {@render where()}
+      {sum.problem_count === 1 ? "is" : "are"} neither in the library nor turned down.
+    </p>
+    <ul>
       {#each sum.problems as problem (problem.name + problem.why)}
-        <p><span class="mono">{problem.name}</span> <span class="why">{problem.why}</span></p>
+        <li><span class="mono">{problem.name}</span> <span class="dim">{problem.why}</span></li>
       {/each}
       {#if sum.problem_count > sum.problems.length}
-        <p class="why">and {count(sum.problem_count - sum.problems.length)} more</p>
+        <li class="dim">and {count(sum.problem_count - sum.problems.length)} more</li>
       {/if}
-    </div>
+    </ul>
   {/if}
 
+  <dl>
+    {#each facts as [label, value] (label)}
+      <div><dt>{label}</dt><dd>{value}</dd></div>
+    {/each}
+  </dl>
+
   <footer>
-    <a class="primary" href="/" onclick={onread}>See them in the library</a>
-    <button onclick={onread}>Add more</button>
+    <button class="menu" onclick={onread}>Add more</button>
+    <button
+      class="menu go"
+      onclick={() => {
+        onread();
+        location.assign("/");
+      }}
+    >
+      {sum.photos || sum.videos ? "See them in the library" : "Go to the library"}
+    </button>
   </footer>
-</section>
+</Card>
 
 <style>
-  section {
-    width: min(620px, 100%);
-    padding: var(--s-6);
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: var(--r-4);
+  .mark {
+    display: block;
+    width: 52px;
+    margin: var(--s-2) auto var(--s-4);
+    fill: none;
+    stroke: var(--keep);
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mark circle {
+    fill: color-mix(in srgb, var(--keep) 14%, transparent);
+    stroke: none;
+  }
+
+  .mark.bad {
+    stroke: var(--drop);
+  }
+
+  .mark.bad circle {
+    fill: color-mix(in srgb, var(--drop) 14%, transparent);
   }
 
   h2 {
     margin: 0;
     font-size: var(--fs-500);
     font-weight: 600;
+    line-height: var(--lh-tight);
     letter-spacing: -0.01em;
   }
 
-  ul {
-    margin: var(--s-3) 0 var(--s-5);
-    padding: 0;
-    list-style: none;
-    color: var(--text-2);
-  }
-
-  li {
-    padding: 3px 0;
-  }
-
   .verdict {
-    padding: var(--s-4);
-    overflow-wrap: anywhere;
-    background: color-mix(in srgb, var(--tone) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
-    border-radius: var(--r-3);
-  }
-
-  .verdict strong {
-    display: block;
+    max-width: 46ch;
+    margin: var(--s-2) auto 0;
     font-size: var(--fs-400);
-    color: var(--tone);
+    text-wrap: balance;
+    color: color-mix(in srgb, var(--glass-text) 80%, transparent);
   }
 
-  .good {
-    --tone: var(--keep);
+  .where {
+    display: inline-block; /* a path is not broken where there is room for it whole */
+    color: var(--glass-text);
   }
 
-  .bad {
-    --tone: var(--drop);
+  .dim,
+  dt {
+    color: color-mix(in srgb, var(--glass-text) 68%, transparent);
   }
 
-  .problems {
-    max-height: 240px;
-    margin-top: var(--s-3);
+  ul {
+    max-height: 200px;
+    margin: var(--s-4) 0 0;
+    padding: 0;
     overflow-y: auto;
+    text-align: left;
+    list-style: none;
   }
 
-  .problems p {
+  li,
+  dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s-4);
+    padding: 7px 0;
+    border-top: 1px solid var(--glass-line);
+  }
+
+  dl {
+    margin: var(--s-6) 0;
+    border-bottom: 1px solid var(--glass-line);
+  }
+
+  dt {
+    text-align: left;
+  }
+
+  dd {
+    flex: none;
     margin: 0;
-    padding: var(--s-2) 0;
-    border-bottom: 1px solid var(--line);
-    overflow-wrap: anywhere;
-  }
-
-  .why {
-    color: var(--dim);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
 
   footer {
     display: flex;
+    justify-content: center;
     gap: var(--s-2);
-    margin-top: var(--s-5);
-  }
-
-  .primary,
-  footer button {
-    min-height: 34px;
-    padding: 0 var(--s-4);
-    border-radius: var(--r-pill);
-  }
-
-  .primary {
-    display: inline-flex;
-    align-items: center;
-    font-weight: 500;
-    line-height: 1;
-    color: var(--accent-ink);
-    text-decoration: none;
-    background: var(--accent);
   }
 </style>

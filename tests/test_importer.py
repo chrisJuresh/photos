@@ -9,16 +9,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from import_media import as_exif, config_in, decode_here, detector, encoder, jpeg, picture, write
+from import_media import as_exif, config_in, decode_here, detector, encoder, finder, jpeg, picture, reader, write
 
-from photolib import db, migrate, stacks
-from photolib.config import import_root, substrate_path, thumb_path
+from photolib import db, migrate, pack, stacks
+from photolib.config import import_root, pack_root, substrate_path, thumb_path
 from photolib.pipeline import derive, group, importer
 from photolib.pipeline.store import object_path, sha256_of
 
 pytestmark = pytest.mark.skipif(shutil.which("exiftool") is None, reason="exiftool is not on PATH")
 
-MODELS = {"encoder": encoder, "detector": detector}
+MODELS = {"encoder": encoder, "detector": detector, "finder": finder}
 MORNING = datetime(2025, 6, 14, 9, 0, 0)
 
 
@@ -38,7 +38,8 @@ class Library:
         importer.scan(self.conn, self.config, str(source or self.card), **MODELS)
 
     def add(self) -> dict:
-        return importer.add(self.conn, self.config, **MODELS)
+        return importer.add(
+            self.conn, self.config, taster=lambda: None, seer=lambda: None, reader=reader, **MODELS)
 
     def bring_in(self, source: Path) -> dict:
         self.scan(source)
@@ -217,7 +218,7 @@ def test_what_is_kept_arrives_and_what_is_not_is_remembered(library, card):
         assert frozenset({sha256}) in library.tiles()
     assert library.one("SELECT state FROM file WHERE sha256 = ?", card["P3.JPG"]) == ("excluded",)
     assert not object_path(config.vault_root, card["P3.JPG"], ".jpg").exists()
-    stack = dict(library.conn.execute("SELECT sha256, stack FROM stack WHERE level = 'balanced'"))
+    stack = dict(library.conn.execute("SELECT sha256, stack FROM stack WHERE level = 'row'"))
     assert stack[card["P1.JPG"]] == stack[card["P2.JPG"]]
 
     assert (summary["photos"], summary["discarded"], summary["library"]) == (4, 1, 1)
@@ -431,5 +432,21 @@ def test_an_import_stands_when_the_day_folders_cannot_be_made(library, card, mon
         raise importer.days.DaysRefused("not on the same volume")
 
     monkeypatch.setattr(importer.days, "run", refuse)
+    summary = library.bring_in(library.card)
+    assert summary["photos"] and card["P1.JPG"] in library.published()
+
+
+def test_what_was_added_is_packed_for_the_grid(library, card):
+    library.bring_in(library.card)
+    reader = pack.Reader(pack_root(library.config.thumb_root))
+    assert None not in reader.read([card["P1.JPG"], card["P4.JPG"]])
+
+
+@pytest.mark.parametrize("why", [pack.PackRefused("full"), OSError("gone")])
+def test_an_import_stands_when_the_textures_cannot_be_packed(library, card, monkeypatch, why):
+    def refuse(*_):
+        raise why
+
+    monkeypatch.setattr(importer.pack, "run", refuse)
     summary = library.bring_in(library.card)
     assert summary["photos"] and card["P1.JPG"] in library.published()

@@ -1,175 +1,142 @@
 <script>
-  // The two numbers, deliberately never rendered the same way.
+  // Two counts that disagree on purpose, so they are labelled apart. A rule decides paths, and a
+  // file is kept if any of its paths is.
   //
-  //   PATHS   /api/triage/counts, ~270 ms of SQL, recomputed while you type
-  //   FILES   /api/triage/files,  ~25 s, on demand only
-  //
-  // They disagree on purpose: a rule decides paths, and a file is kept if ANY
-  // of its paths is kept. Labelling them identically would make the slower,
-  // staler, more meaningful number look like the one that just moved.
-  //
-  // FILES is on demand rather than "once per screen" for two measured reasons.
-  // It costs 25 s against the ~2.9 s on record, and it reports the SAVED rule
-  // set — so it does not vary by screen, and re-fetching it on every nav click
-  // would spend 25 s arriving at the number already on the display. It is
-  // fetched once at start and marked stale by any write.
+  //   counts  every copy, quick, recomputed while a rule is edited
+  //   files   each file once, slow, on demand, and only of the saved rules
   import { bytes, count } from "./api.js";
 
-  let {
-    counts = null,
-    files = null,
-    filesAt = null,
-    stale = false,
-    candidate = null,
-    busy = false,
-    onfiles,
-  } = $props();
+  let { counts = null, files = null, filesAt = null, stale = false, busy = false, onfiles } = $props();
 
-  const delta = $derived(
-    counts && candidate
-      ? counts.candidate_excluded_paths - counts.excluded_paths
-      : 0,
-  );
+  const counting = $derived(files === "loading");
 </script>
 
-<div class="counts">
-  <div class="block" class:busy>
-    <div class="tag">PATHS <span class="muted">live · ~300 ms</span></div>
-    {#if counts}
-      <div class="line">
-        <span class="keep">kept {count(counts.kept_paths)}</span>
-        <span class="muted">{bytes(counts.kept_bytes)}</span>
-        <span class="sep">/</span>
-        <span class="drop">excluded {count(counts.excluded_paths)}</span>
-        <span class="muted">{bytes(counts.excluded_bytes)}</span>
-      </div>
-      {#if candidate}
-        <div class="line cand">
-          <span class="muted">with this rule &rarr;</span>
-          <span class="keep">kept {count(counts.candidate_kept_paths)}</span>
-          <span class="muted">{bytes(counts.candidate_kept_bytes)}</span>
-          <span class="sep">/</span>
-          <span class="drop">excluded {count(counts.candidate_excluded_paths)}</span>
-          <span class="muted">{bytes(counts.candidate_excluded_bytes)}</span>
-          <span class="delta">{delta >= 0 ? "+" : ""}{count(delta)} excluded</span>
-        </div>
-      {/if}
-    {:else}
-      <div class="line muted">…</div>
-    {/if}
+{#snippet figure(tone, label, n, size)}
+  <div class="figure">
+    <dt class={tone}>{label}</dt>
+    <dd>
+      <strong>{n === undefined ? "…" : count(n)}</strong>
+      <span>{n === undefined ? "" : bytes(size)}</span>
+    </dd>
   </div>
+{/snippet}
 
-  <div class="block" class:busy={files === "loading"}>
-    <div class="tag">
-      FILES <span class="muted">distinct content · ~25 s</span>
-      <button onclick={onfiles} disabled={files === "loading"}>
-        {files === "loading" ? "counting…" : "recount"}
-      </button>
-      {#if stale && files && files !== "loading"}
-        <span class="stale">stale — rules changed</span>
-      {/if}
+<div class="counts">
+  <section class:busy>
+    <h3>All files</h3>
+    <dl>
+      {@render figure("keep", "Kept", counts?.kept_paths, counts?.kept_bytes)}
+      {@render figure("drop", "Excluded", counts?.excluded_paths, counts?.excluded_bytes)}
+    </dl>
+  </section>
+
+  <section>
+    <h3>Counting duplicates once</h3>
+    <div class="once">
+      <dl class:outdated={stale || counting}>
+        {@render figure("keep", "Kept", files?.kept_files, files?.kept_bytes)}
+        {@render figure("drop", "Excluded", files?.excluded_files, files?.excluded_bytes)}
+      </dl>
+      <button onclick={onfiles} disabled={counting}>{counting ? "Counting…" : "Recount"}</button>
     </div>
-    {#if files && files !== "loading"}
-      <div class="line" class:outdated={stale}>
-        <span class="keep">kept {count(files.kept_files)}</span>
-        <span class="muted">{bytes(files.kept_bytes)}</span>
-        <span class="sep">/</span>
-        <span class="drop">excluded {count(files.excluded_files)}</span>
-        <span class="muted">{bytes(files.excluded_bytes)}</span>
-      </div>
-      <div class="line muted small">
-        as of {filesAt} · the saved rule set, not the candidate
-      </div>
-    {:else}
-      <div class="line muted">{files === "loading" ? "counting…" : "not counted yet"}</div>
-    {/if}
-  </div>
+    <p class:stale>
+      {#if counting}
+        This can take half a minute.
+      {:else if stale}
+        Rules changed since this count. Recounting can take half a minute.
+      {:else if files}
+        Saved rules only, counted at {filesAt}.
+      {:else}
+        Not counted yet.
+      {/if}
+    </p>
+  </section>
 </div>
 
 <style>
   .counts {
     display: flex;
-    gap: var(--s-6);
+    gap: var(--s-7);
     flex-wrap: wrap;
-    margin-bottom: var(--s-4);
+    margin: var(--s-4) 0;
   }
 
-  /* Wide enough that the kept and excluded figures stay on one line, and never
-     wider than what it has been given: a fixed 22rem pushes a horizontal
-     scrollbar onto the whole page as soon as the window is narrow. */
-  .block {
-    min-width: min(22rem, 100%);
+  section + section {
+    border-left: 1px solid var(--line);
+    padding-left: var(--s-6);
   }
 
-  /* The live block dims while a recompute is in flight, so a stale number is
-     visibly stale rather than quietly wrong. */
-  .block.busy .line {
-    opacity: 0.45;
+  h3 {
+    margin: 0 0 var(--s-2);
+    font-size: var(--fs-200);
+    font-weight: 500;
+    color: var(--text-2);
   }
 
-  .tag {
-    font-size: var(--fs-100);
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    color: var(--dim);
+  dl,
+  .once {
+    display: flex;
+    gap: var(--s-6);
+    margin: 0;
+    align-items: center;
+  }
+
+  .figure {
+    min-width: 9em;
+  }
+
+  dt {
     display: flex;
     align-items: center;
-    gap: var(--s-2);
-    margin-bottom: 3px;
+    gap: 6px;
+    font-size: var(--fs-200);
   }
 
-  /* FILES is boxed and PATHS is not, so the two are told apart at a glance and
-     not by reading the label. */
-  .block:last-child {
-    border-left: 2px solid var(--line);
-    padding-left: var(--s-4);
+  dt::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: var(--r-pill);
+    background: var(--keep);
   }
 
-  .line {
+  dt.drop::before {
+    background: var(--drop);
+  }
+
+  dd {
     display: flex;
-    gap: 7px;
     align-items: baseline;
-    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin: 0;
   }
 
-  .line.cand {
-    margin-top: 3px;
+  strong {
+    font-size: var(--fs-500);
+    font-weight: 600;
   }
 
-  .small {
-    font-size: var(--fs-100);
+  dd span,
+  p {
+    font-size: var(--fs-200);
+    color: var(--text-2);
   }
 
-  .keep {
-    color: var(--keep);
+  p {
+    margin: var(--s-1) 0 0;
   }
 
-  .drop {
-    color: var(--drop);
+  button {
+    border-radius: var(--r-pill);
   }
 
-  .sep,
-  .muted {
-    color: var(--dim);
-  }
-
-  .delta {
-    color: var(--accent);
-  }
-
-  /* A stale number stays on screen — it is still the last true answer — but it
-     never looks current. Clearing it instead would hide the only distinct-content
-     figure there is behind a 25 s wait. */
+  /* Dimmed while a newer figure is on its way or owed, so it never reads as current. */
+  .busy dl,
   .outdated {
     opacity: 0.45;
-    text-decoration: line-through;
   }
 
   .stale {
     color: var(--drop);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 </style>

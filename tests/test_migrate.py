@@ -16,7 +16,7 @@ from conftest import file_version, table_names
 
 from photolib import db, migrate
 
-LATEST = 16
+LATEST = 22
 STATE_TABLES = {"schema_version", "triage_rule", "triage_override", "stack_fix", "stack_cover", "import_choice"}
 
 
@@ -49,6 +49,11 @@ def test_applies_from_empty(pair):
         "near_band",
         "fingerprint",
         "look",
+        "people",
+        "detail",
+        "edit",
+        "taste",
+        "best",
         "stack",
     }
     assert table_names(state) == STATE_TABLES
@@ -78,6 +83,7 @@ def test_creates_every_index(conn):
         "pair_key_sha",
         "import_item_sha",
         "near_dup_group",
+        "people_count",
     }
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from photolib import people
 from photolib.config import Config
 from photolib.pipeline import derive
 
@@ -21,7 +22,7 @@ def config_in(root: Path) -> Config:
         mediavault_root=root / "MediaVault", mediavault_manifest_db=root / "MediaVault" / "m.sqlite3",
         vault_root=vault, staging_root=vault / ".staging", deriv_root=vault / "deriv",
         meta_root=vault / "meta", thumb_root=fast / "thumb", substrate_root=fast / "substrate",
-        days_root=root / "library" / "by day", backup_target=str(root / "backup"),
+        days_root=root / "library" / "by day", backup_target=str(root / "backup"), hosted_target=str(root / "data"),
         catalog_db=fast / "catalog.sqlite3", state_db=fast / "state.sqlite3",
         backup_root=root / "backups", reveal_root=vault, restic_password_command="true",
     )
@@ -87,6 +88,16 @@ def encoder():
 
 def detector():
     return lambda rgb: np.empty((0, 15))
+
+
+def reader():
+    """Stands in for DINOv2's parts: every one is alike."""
+    return lambda frames: np.ones((len(frames), 4, 384), np.float32)
+
+
+def finder():
+    """Nobody is in any of these."""
+    return lambda rgb: np.zeros(0, people.FOUND)
 
 
 def decode_here(items, **_):

@@ -1,0 +1,635 @@
+<script>
+  // The header at a phone's width: a title on the page, which goes with it, and the controls
+  // in a pill by the thumb. What a control opens stands on the pill, so the next one is a tap
+  // away and the photographs change behind it.
+  import { onMount } from "svelte";
+  import { slide } from "svelte/transition";
+  import { count } from "../api.js";
+  import { DATES, dayLabel } from "../day.js";
+  import FilterPanel from "../FilterPanel.svelte";
+  import { chosen, offered } from "../filters.js";
+  import { refract } from "../glass.js";
+  import StackPanel from "../StackPanel.svelte";
+  import { current, set } from "../theme.js";
+  import Icon from "./Icon.svelte";
+  import PhonePanel from "./PhonePanel.svelte";
+  import PhoneZoom from "./PhoneZoom.svelte";
+
+  let {
+    facets = null,
+    filters = {},
+    sort = "newest",
+    dates = null,
+    stacking = { on: false, level: null },
+    size,
+    total = null,
+    tiles = null,
+    stacked = null,
+    loading = false,
+    day = null,
+    selecting = false,
+    selectedTally = { stacks: 0, photos: 0 },
+    onfilter = () => {},
+    onsort = () => {},
+    ondates = () => {},
+    onstack = () => {},
+    onzoom = () => {},
+    onclear = () => {},
+    onday = () => {},
+    onleaveday = () => {},
+    onselecting = () => {},
+    oncopy = () => {},
+    onstackthese = null,
+    fixing = false,
+    onsignout = null, // only on the hosted site
+  } = $props();
+
+  let menu = $state(""); // "" | "filters" | "sort" | "stacks" | "zoom"
+  let from = $state(0);
+  let opener = null;
+  let title = $state(null);
+  let theme = $state(current());
+
+  const photos = $derived(tiles ?? total);
+  const stacks = $derived(stacking.on ? (stacked ?? 0) : 0);
+  const dimensions = $derived(offered(facets, filters));
+  const chips = $derived(chosen(dimensions, filters));
+  const picking = $derived(selecting && !day);
+  const many = (n, one) => `${count(n)} ${n === 1 ? one : one + "s"}`;
+
+  // Each order is followed by its opposite, so they are five things to sort by and two ways
+  // round for each.
+  const KINDS = { newest: "Date", largest: "File size", biggest: "Resolution", best: "Quality", sharpest: "Sharpness" };
+  const sorts = $derived(facets?.sorts ?? []);
+  const kinds = $derived(
+    sorts.flatMap((entry, at) =>
+      at % 2 ? [] : [{ name: KINDS[entry.value] ?? entry.label, ways: sorts.slice(at, at + 2) }],
+    ),
+  );
+  const kind = $derived(kinds.find(({ ways }) => ways.some((way) => way.value === sort)));
+  const sortLabel = $derived(sorts.find((entry) => entry.value === sort)?.label ?? "");
+
+  function drop(chip) {
+    onfilter(chip.dimension, filters[chip.dimension].filter((value) => value !== chip.value));
+  }
+
+  function toggle(name, event) {
+    opener = event.currentTarget;
+    const { left, width } = opener.getBoundingClientRect();
+    from = left + width / 2;
+    menu = menu === name ? "" : name;
+  }
+
+  function onkeydown(event) {
+    if (event.key !== "Escape" || !menu) return;
+    menu = "";
+    opener?.focus({ preventScroll: true });
+  }
+
+  // A tap away from a menu puts it away and does nothing else; a scroll leaves it.
+  function onclickcapture(event) {
+    if (!menu || event.target.closest(".popover, .pill")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    menu = "";
+  }
+
+  $effect(() => {
+    void day?.day;
+    void picking;
+    menu = "";
+  });
+
+  // A menu covers half of each year at the edge, so they step out of its way.
+  $effect(() => document.documentElement.style.setProperty("--rail", menu ? "hidden" : "visible"));
+
+  // Where the photographs start and stop: under the title, and clear of the pill at the end.
+  const ROOM = { "--header-h": "", "--foot-h": "68px", "--rail-top": "24px", "--rail": "visible" };
+  onMount(() => {
+    const root = document.documentElement.style;
+    const observer = new ResizeObserver(() =>
+      root.setProperty("--header-h", `calc(${title.offsetHeight}px - var(--header-top))`),
+    );
+    observer.observe(title);
+    for (const [name, value] of Object.entries(ROOM)) root.setProperty(name, value);
+    return () => {
+      observer.disconnect();
+      for (const name in ROOM) root.removeProperty(name);
+    };
+  });
+</script>
+
+<svelte:window {onkeydown} {onclickcapture} />
+
+{#snippet opens(name, icon, label, badge = 0)}
+  <button
+    class="tool"
+    class:on={menu === name}
+    aria-label={label}
+    aria-haspopup="dialog"
+    aria-expanded={menu === name}
+    onclick={(event) => toggle(name, event)}
+  >
+    <Icon name={icon} />
+    {#if badge}<span class="badge">{badge}</span>{/if}
+  </button>
+{/snippet}
+
+{#snippet does(icon, label, run, disabled = false)}
+  <button class="tool" aria-label={label} {disabled} onclick={run}><Icon name={icon} /></button>
+{/snippet}
+
+{#snippet views()}
+  {@render opens("stacks", "stacks", "Stacks")}
+  {@render opens("zoom", "zoom", "Zoom")}
+  {@render does(
+    theme === "dark" ? "sun" : "moon",
+    theme === "dark" ? "White background" : "Black background",
+    () => (theme = set(theme === "dark" ? "light" : "dark")),
+  )}
+{/snippet}
+
+<header class="title" bind:this={title}>
+  <h1 class:loading aria-busy={loading}>
+    {day ? dayLabel(day.day, "short") : photos === null ? "…" : many(photos, "photo")}
+  </h1>
+  <p>
+    {[day ? photos !== null && many(photos, "photo") : sortLabel, stacks > 0 && many(stacks, "stack")]
+      .filter(Boolean)
+      .join(" · ")}
+  </p>
+  {#if onsignout && !day}
+    <button class="out" onclick={() => onsignout()}>Sign out</button>
+  {/if}
+  {#if chips.length && !day}
+    <div class="chips">
+      {#each chips as chip (chip.dimension + " " + chip.value)}
+        <button aria-label="Remove {chip.title}: {chip.label}" onclick={() => drop(chip)}>
+          <span>{chip.label}</span>
+          <svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1 1 7" /></svg>
+        </button>
+      {/each}
+    </div>
+  {/if}
+</header>
+
+<!-- Which photographs and in what order, then how they are shown, then what to do with them.
+     The last is under the thumb, and what is seldom touched is not. -->
+<div class="glass pill" class:picking role="toolbar" aria-label="Grid controls" tabindex="-1" use:refract>
+  {#if picking}
+    {@render does("close", "Stop selecting", () => onselecting(false))}
+    <span class="tally">
+      {#if selectedTally.photos}
+        <strong>{many(selectedTally.photos, "photo")}</strong>
+        {#if selectedTally.stacks}<small>{many(selectedTally.stacks, "stack")}</small>{/if}
+      {:else}
+        <strong>Tap photos</strong>
+      {/if}
+    </span>
+    {#if selectedTally.photos}
+      <button class="word" onclick={() => oncopy()}>Copy ids</button>
+      {#if onstackthese}
+        <button class="word go" disabled={fixing} onclick={() => onstackthese()}>Stack</button>
+      {/if}
+    {/if}
+  {:else if day}
+    {@render does("close", "Back to all photos", () => onleaveday())}
+    {@render does("back", "Previous day", () => onday(day.previous), !day.previous)}
+    {@render does("next", "Next day", () => onday(day.next), !day.next)}
+    {@render views()}
+  {:else}
+    {@render opens("filters", "filter", "Filters", chips.length)}
+    {@render opens("sort", "sort", "Sort")}
+    {@render views()}
+    {@render does("select", "Select", () => onselecting(true))}
+  {/if}
+</div>
+
+{#snippet segments(label, entries, value, onpick)}
+  <div class="segments" role="radiogroup" aria-label={label} data-row>
+    {#each entries as entry (entry.value)}
+      <button
+        class="segment"
+        class:on={entry.value === value}
+        role="radio"
+        aria-checked={entry.value === value}
+        data-item
+        onclick={() => onpick(entry.value)}
+      >
+        {entry.label}
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#if menu === "filters"}
+  <PhonePanel label="Filters" {from}>
+    <div class="head">
+      <h2>Filters</h2>
+      {#if chips.length}
+        <span class="match">{photos === null ? "" : many(photos, "photo")}</span>
+        <button class="clear" onclick={() => onclear()}>Clear all</button>
+      {/if}
+    </div>
+    <div class="filters"><FilterPanel {dimensions} {filters} {onfilter} /></div>
+  </PhonePanel>
+{:else if menu === "sort"}
+  <PhonePanel label="Sort" {from}>
+    <div class="head"><h2>Sort by</h2></div>
+    <div class="sorts" data-col>
+      <div role="radiogroup" aria-label="Sort by">
+        {#each kinds as entry (entry.name)}
+          <button
+            class="item"
+            class:on={entry === kind}
+            role="radio"
+            aria-checked={entry === kind}
+            data-item
+            onclick={() => entry !== kind && onsort(entry.ways[0].value)}
+          >
+            <span class="name">{entry.name}</span>
+            <span class="tickmark" aria-hidden="true"></span>
+          </button>
+        {/each}
+      </div>
+      {#if kind}
+        <section>{@render segments("Order", kind.ways, sort, onsort)}</section>
+      {/if}
+      {#if dates !== null}
+        <section transition:slide={{ duration: 200 }}>
+          <h3 class="legend">Dates</h3>
+          {@render segments("Dates", DATES, dates, ondates)}
+        </section>
+      {/if}
+    </div>
+  </PhonePanel>
+{:else if menu === "stacks"}
+  <PhonePanel label="Stacks" {from}>
+    <div class="stacks">
+      <StackPanel
+        {stacking}
+        offered={facets?.stacking}
+        selected={selectedTally}
+        none={!loading && total !== null && total === tiles}
+        {onstack}
+      />
+    </div>
+  </PhonePanel>
+{:else if menu === "zoom"}
+  <PhonePanel label="Zoom" {from} slim><PhoneZoom {size} {onzoom} /></PhonePanel>
+{/if}
+
+<style>
+  button {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  /* ------------------------------------------------------------------ the title */
+
+  .title {
+    position: absolute;
+    top: 0;
+    left: var(--page-inset);
+    right: var(--page-right);
+    padding: calc(28px + env(safe-area-inset-top, 0px)) 0 8px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: -0.028em;
+    line-height: 38px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .title p {
+    margin: 2px 0 0;
+    font-size: 15px;
+    letter-spacing: -0.005em;
+    line-height: 20px;
+    color: var(--text-2);
+  }
+
+  .out {
+    position: absolute;
+    top: calc(25px + env(safe-area-inset-top, 0px));
+    right: -10px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    font-size: 15px;
+    color: var(--text-2);
+    background: none;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 14px 0 4px;
+  }
+
+  .chips button {
+    gap: 8px;
+    max-width: 100%;
+    min-height: 34px;
+    padding: 0 12px 0 14px;
+    border-color: transparent;
+    border-radius: var(--r-pill);
+    font-size: 14px;
+    background: var(--picked);
+  }
+
+  .chips span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.4;
+  }
+
+  .chips svg {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    opacity: 0.7;
+  }
+
+  .loading {
+    animation: breathe 700ms 160ms ease-in-out infinite alternate;
+  }
+
+  @keyframes breathe {
+    to {
+      opacity: 0.4;
+    }
+  }
+
+  /* ------------------------------------------------------------------- the pill */
+
+  /* Frosted more than the desktop's bar: its marks are close together, and the photographs
+     behind it are drawn small. */
+  .pill {
+    --glass-blur: 18px;
+    --glass-tint: color-mix(in srgb, var(--glass-tint-tally) 60%, var(--bg));
+    --glass-text: var(--glass-text-tally);
+    --glass-radius: 26px;
+    position: fixed;
+    left: 50%;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 52px;
+    padding: 0 4px;
+    translate: -50% 0;
+  }
+
+  .pill.picking {
+    width: calc(100% - 24px);
+    max-width: 480px;
+  }
+
+  .pill button {
+    border: 0;
+    color: var(--glass-text);
+    background: none;
+  }
+
+  .tool {
+    position: relative;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    transition:
+      color 140ms var(--ease),
+      background 140ms var(--ease);
+  }
+
+  .pill .tool:active:not(:disabled) {
+    background: color-mix(in srgb, var(--glass-ink) 14%, transparent);
+  }
+
+  .pill .tool.on {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  .badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    line-height: 16px;
+  }
+
+  .tally {
+    flex: 1;
+    min-width: 0;
+    padding-left: 2px;
+    line-height: 17px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tally strong {
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .tally small {
+    font-size: 12px;
+    color: color-mix(in srgb, var(--glass-text) 78%, transparent);
+  }
+
+  .pill .word {
+    flex: none;
+    height: 40px;
+    margin-right: 2px;
+    padding: 0 15px;
+    border-radius: 20px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  .pill .word.go {
+    font-weight: 600;
+    color: var(--accent-ink);
+    background: var(--accent);
+  }
+
+  /* ------------------------------------------------------------------ the menus */
+
+  .head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 24px 8px;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.018em;
+    line-height: 24px;
+  }
+
+  .match {
+    flex: 1;
+    padding-left: 10px;
+    font-size: 15px;
+    line-height: 24px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .head .clear {
+    min-height: 40px;
+    margin: -8px -12px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 20px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--accent);
+    background: none;
+  }
+
+  .sorts {
+    padding: 0 12px 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .sorts section {
+    padding-top: 12px;
+  }
+
+  .sorts section + section {
+    padding-top: 16px;
+  }
+
+  /* The switch's row is this one's heading. */
+  .stacks :global(.body) {
+    gap: 0;
+    padding: 10px 12px 12px;
+  }
+
+  .stacks :global(.switchrow) {
+    min-height: 48px;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.018em;
+  }
+
+  .stacks :global(section) {
+    padding: 8px 0 0;
+  }
+
+  .stacks :global(.quiet) {
+    padding: 12px 12px 6px;
+  }
+
+  /* The kinds of filter as a row of pills to swipe, whichever way up the phone is. */
+  .filters {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: min(52dvh, 432px);
+  }
+
+  .filters :global(.panel) {
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .filters :global(.kinds) {
+    flex-direction: row;
+    gap: 6px;
+    padding: 4px 40px 10px 12px;
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+    border: 0;
+  }
+
+  .filters :global(.kind),
+  .filters :global(.kind:hover:not(:disabled)) {
+    width: auto;
+    min-height: 38px;
+    margin: 0;
+    padding: 0 14px;
+    border-radius: 19px;
+    font-size: 15px;
+    font-weight: 450;
+    color: var(--glass-text);
+    background: var(--well);
+  }
+
+  .filters :global(.kind.here),
+  .filters :global(.kind.here:hover:not(:disabled)) {
+    font-weight: 600;
+    background: var(--raised);
+  }
+
+  :global(:root[data-theme="light"]) .filters :global(.kind.here) {
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.07),
+      0 1px 5px rgba(0, 0, 0, 0.16);
+  }
+
+  /* The pill lit above says which this is, and Clear all is at the top. */
+  .filters :global(.values) {
+    padding: 0;
+    contain-intrinsic-height: 0;
+  }
+
+  .filters :global(.values header) {
+    display: none;
+  }
+
+  .filters :global(.list) {
+    padding: 0 12px 20px;
+    scrollbar-width: none;
+    mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+  }
+
+  .filters :global(.list .item) {
+    gap: 12px;
+  }
+
+  .filters :global(.box) {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+  }
+
+  .filters :global(.on .box::after) {
+    width: 5px;
+    height: 10px;
+  }
+
+  .filters :global(input[type="search"]) {
+    min-height: 42px;
+    margin: 0 12px 8px;
+    padding: 0 16px;
+    border-radius: 21px;
+    font-size: 16px;
+    background: var(--well);
+  }
+</style>

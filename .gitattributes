@@ -1,0 +1,4 @@
+# Vite writes these with LF. Checked out any other way, a rebuild that changed nothing
+# leaves them listed as modified, and a pull refuses to replace them.
+photolib/static/bundle.js text eol=lf
+photolib/static/bundle.css text eol=lf

@@ -13,7 +13,7 @@ read or to write.
 ## Layout
 
 - `photolib/`: the website. `grid` is the server, `browse` the grid's queries, `triage*` the
-  triage half, `rebuild` the Apply-to-grid job, `immich` a one-way upload to an Immich server.
+  triage half, `rebuild` the Apply-to-grid job, `immich` what the owner's Immich shows.
   `config`, `db` and `migrate` sit under everything.
 - `photolib/pipeline/`: files into tiles. Hashing, EXIF, decoding, derivatives, RAW+JPEG
   grouping, the triage survey, state snapshots. Its `__init__` lists the modules. The website
@@ -21,17 +21,34 @@ read or to write.
 - Add photos is `photolib/pipeline/importer.py` (scan, then add), `photolib/import_api.py` and
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
-  `looks` measures. `stack_fixes` holds the owner's corrections, which always win.
+  `looks` and `details` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
+  It has three rules: `subject`, `row` and `day`. The stacking before them is in `archive/`. The
+  owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
+  and passers-by do not count. `edits` finds what was made from another photograph (Lightroom,
+  Snapseed, a white frame, back from Instagram or the web): it always stacks under its original,
+  whatever its date, and is never on top. `stack_fixes` holds the owner's corrections, which always
+  win.
+- `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
+  the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means
+  unknown, never bad.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py` and `backup_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
+- The website on the server, https://gallery.chrisj.uk, is `photolib/hosted.py`: `grid`, read-only,
+  behind a password. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
+  `sealed.py` and sends it. The server's disk holds nothing readable, whoever is logged in there,
+  and must stay that way: nothing decrypted, no password and no key is ever written or logged there.
+  `deploy/hosted/` is its container. The library key is `E:\photolib\hosted\key`.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
 `catalog.sqlite3` can be regenerated. `state.sqlite3` holds the triage decisions and cannot.
-`labels.sqlite3`, beside the catalog, holds the owner's answers about which photographs belong
-together. The weights in `stacks.py` were fitted to them and nothing reads them now. Copy a live database with SQLite's
-backup API or `VACUUM INTO`, never `cp`, which misses the WAL.
+`labels.sqlite3`, beside the catalog, cannot either. It holds the owner's answers about which
+photographs belong together, which the weights in `stacks.py` were fitted to and nothing reads now,
+and the verdicts on which photograph should be on top and on which are of the same thing, the
+owner's and the agents', which every `photolib.stacks` applies as pairs, and what the owner put on
+Instagram with agents' marks. Copy a live database with SQLite's backup API or `VACUUM INTO`, never
+`cp`, which misses the WAL.
 
 ## Commands
 
@@ -40,10 +57,14 @@ python -m photolib.grid --open          # the website, http://127.0.0.1:8770
 python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
 python -m photolib.stacks               # describe new photographs and regroup the stacks
+python -m photolib.verdicts             # which covers nobody has compared; `sheets` draws them to be judged
+python -m photolib.pack --dry-run       # thumbnails as GPU textures; the website keeps them up to date
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
+python -m photolib.volume unlock        # the encrypted volume the backup is in; after the server restarts, or Immich stays off
+python -m photolib.publish --dry-run    # the website on the server; a backup ends by doing it. `site` sends its code
 python -m photolib.restore_state --list # roll triage back to a snapshot
-python -m photolib.immich --dry-run     # what is owed to Immich
+python -m photolib.immich --dry-run     # where Immich's stacks and album are behind the grid's; a backup ends by doing it
 ```
 
 `photolib.stacks` resumes where it stopped, and only new photographs take any time.
@@ -54,12 +75,61 @@ commands act on the real vault, so run one only when asked to.
 
 ```bash
 python -m pytest tests/test_group.py -q                  # one file
-powershell -NoProfile -File scripts\run-tests.ps1        # all of it
+powershell -NoProfile -File scripts\run-tests.ps1        # all of it, several files at a time
 ```
 
-The full suite outlasts a tool call's console, which then kills it. The script runs it detached
+- While working: only the test files for what is being changed.
+- Before landing a change to code: all of it, once, after the last edit. If something fails, fix it,
+  rerun the files that failed and those the fix touches, and not the whole suite again.
+- A change to documentation or comments alone: none. To tests alone: the files changed.
+
+Always run the full suite with the script, never as one `python -m pytest tests`, which takes ten
+minutes. It outlasts a tool call's console, which then kills it, so the script runs it detached
 and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Tests use temporary
 databases and synthetic media only, never a path from `config.toml`, and never load a model.
+
+## Sharing the computer
+
+Several sessions work on this computer at once, and a busy CPU is normal. It is a fast desktop:
+do not wait for it to go quiet, or mention it unless it changed a result. Start a script that will
+keep several cores busy with `nice -n 5 python ...` from the Bash tool, which Windows applies as
+below-normal priority to it and its children, so it uses the spare time and slows nobody else. Run
+tests, the website and anything being timed at normal priority. Only one such script at a time per
+session, with at most 6 worker processes.
+
+## The `G:` drive
+
+`G:` and `F:` are a 10 TB USB disk that the owner keeps asleep because it is noisy, so `G:` is often
+missing. That is not a fault, and it is not unplugged. Wake it whenever the work needs it, without
+asking: this is what the owner's own taskbar button runs. From PowerShell:
+
+```powershell
+schtasks.exe /run /tn "\DriveSleep\10TB Wake"
+```
+
+It returns at once. Wait up to a minute for `Test-Path G:\vault`. If you woke it, put it back when
+nothing is using it, with `"\DriveSleep\10TB Sleep"`: first check that no backup, import, rebuild
+or other session is reading `G:`, since that takes the disk offline under them. If it was already
+awake, leave it awake. `C:\ProgramData\DriveSleep\drive-power.log` says what happened. The website,
+the previews and the databases are on `E:` and do not need it; originals and backups do.
+
+## Judging a change by eye
+
+Judge anything seen (looks, readability, layout, stacks, scrolling) on the owner's real library,
+never on a demo library or drawn pictures: those are smoother and more regular than photographs,
+and a design settled on them can be wrong. The owner has agreed to this; do not ask again. It
+applies to subagents and to the examples put to the owner. Made-up pictures are only for pytest,
+and for trying what writes to the library, such as an import or a rebuild.
+
+From the worktree, on a copy of the state database, so that nothing done there reaches the real one:
+
+```bash
+python -c "import sqlite3,sys; sqlite3.connect('file:E:/photolib/state.sqlite3?mode=ro',uri=True).backup(sqlite3.connect(sys.argv[1]))" <scratchpad>/state.sqlite3
+python -u -m photolib.grid --port 8931 --state <scratchpad>/state.sqlite3
+```
+
+The catalog is opened read-only, and a rebuild or an import is refused. Stop the server when done.
+Screenshots stay in the scratchpad: never in git, a PR, an artifact or anything else online.
 
 ## The UI
 
@@ -68,8 +138,8 @@ cd ui && npm run check && npm run build
 ```
 
 `photolib/static/bundle.{js,css}` are build output and are committed, so the server runs without
-node. Edit `ui/src`, rebuild, and commit both. No literal `style="..."` in a `.svelte` file: the
-CSP blocks it. Use classes or `style:` directives.
+node. Edit `ui/src`, rebuild, and commit both. The build refuses to run in the main checkout. No
+literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `style:` directives.
 
 ## Hard rules
 
@@ -85,6 +155,8 @@ CSP blocks it. Use classes or `style:` directives.
    that was triaged out.
 8. No photograph goes anywhere on a server that can be seen without a password: no public share,
    web folder or open link.
+9. No readable copy of a photograph, preview or database goes on a server's disk. The backup and Immich's
+   previews are inside the encrypted volume (`photolib/volume.py`), whose key is never stored there.
 
 Keep changes small and do only what was asked. Validate at the boundaries (user input, files,
 subprocesses, HTTP) and not for things that cannot happen.
@@ -99,9 +171,16 @@ git fetch origin development
 git worktree add .claude/worktrees/<name> -b <name> origin/development
 # edit, test, stage paths by name (never `git add -A`), commit, then from the worktree:
 python .claude/scripts/land.py
+# then ExitWorktree, and from the main checkout:
+python .claude/scripts/update_main.py
+git worktree remove --force .claude/worktrees/<name>
+git branch -D <name>
 ```
 
 Land without waiting to be asked. `land.py` pushes, opens the PR, squash-merges it and deletes
 the remote branch. If a merge command fails, check `gh pr view <n> --json state` before retrying:
-it has often merged. Then, from the main checkout, `git worktree remove --force
-.claude/worktrees/<name>` and `git branch -D <name>`. Never `git stash`; every worktree shares it.
+it has often merged. Never `git stash`; every worktree shares it.
+
+Updating the main checkout is the session's job, never the owner's: do not hand them git commands
+for it. `update_main.py` clears files that differ only in line endings, and pulls. If it stops on a real edit, find out whose it is and leave it. A running site needs a
+restart to pick up changed Python.

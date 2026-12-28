@@ -3,18 +3,48 @@
   // resembles if there is one, with its neighbours in a strip below. The keys are
   // Review's: this only draws.
   import { bytes } from "../lib/api.js";
+  import { refract } from "../lib/glass.js";
   import { dayOf, heading, hintOf, preview, tile } from "./api.js";
 
-  let { members, index, kept, best, groupSize, ongo, onflip, onbest, onclose } = $props();
+  let { members, index, kept, best, group, ongo, onflip, onbest, onclose } = $props();
 
+  const STRIP = 15; // photographs along the foot
   const shot = $derived(members[index]);
-  const strip = $derived(
+  // One of the group having a match in the library is shown beside all of them, or the
+  // photograph would change size part of the way through a comparison.
+  const twin = $derived(shot.twin ?? group.find((other) => other.twin)?.twin);
+
+  // The strip stays where it is for as long as one group is being looked through.
+  const strip = $derived.by(() => {
+    const from = members.findIndex((item) => item.g === shot.g);
+    const size = members.filter((item) => item.g === shot.g).length;
+    const middle = size > STRIP ? index : from + Math.floor((size - 1) / 2);
+    const first = Math.max(0, Math.min(middle - Math.floor(STRIP / 2), members.length - STRIP));
+    return members.slice(first, first + STRIP).map((item, n) => ({ item, at: first + n }));
+  });
+
+  // The neighbours and the rest of the group are already here, one over another, so going
+  // from one to the next is a change of picture and nothing else.
+  const near = $derived(
     members
       .map((item, at) => ({ item, at }))
-      .slice(Math.max(0, Math.min(index - 7, members.length - 15)), Math.max(15, index + 8)),
+      .filter(({ item, at }) => Math.abs(at - index) < 2 || (item.g === shot.g && Math.abs(at - index) < 12)),
   );
-  // The neighbour is asked for before it is wanted.
-  const ahead = $derived(members[index + 1]);
+
+  let width = $state(0);
+  let height = $state(0);
+  /** The size it is drawn at. Shots of one shape land on exactly the same pixels. */
+  function fit(item) {
+    if (!item.w || !item.h) return { w: width, h: height };
+    const scale = Math.min(width / item.w, height / item.h);
+    return { w: Math.round(item.w * scale), h: Math.round(item.h * scale) };
+  }
+
+  let dialog = $state(null);
+  $effect(() => {
+    dialog.showModal();
+    dialog.focus();
+  });
 
   // The strip is wider than a narrow window: the one on show stays in the middle of it.
   let row = $state(null);
@@ -24,40 +54,86 @@
   });
 </script>
 
-<div class="viewer" role="dialog" aria-label={shot.files[0]}>
+<dialog
+  class="viewer"
+  aria-label={shot.files[0]}
+  tabindex="-1"
+  bind:this={dialog}
+  oncancel={(event) => {
+    event.preventDefault();
+    onclose();
+  }}
+  onwheel={(event) => event.preventDefault()}
+>
   <header>
-    <div>
-      <strong>{heading(dayOf(shot))}</strong>
-      <span class="dim">
-        {shot.sure ? shot.t.slice(11, 16) + " · " : ""}{shot.files.join(" + ")} · {bytes(shot.bytes)}
-      </span>
-    </div>
-    {#if groupSize > 1}
-      <span class="tag" class:best>{best ? `Best of ${groupSize} alike` : `One of ${groupSize} alike`}</span>
-    {/if}
-    {#if hintOf(shot)}<span class="tag hint">{hintOf(shot)}</span>{/if}
+    <strong>{heading(dayOf(shot))}</strong>
+    <span class="dim">
+      {shot.sure ? shot.t.slice(11, 16) + " · " : ""}{shot.files.join(" + ")} · {bytes(shot.bytes)}
+    </span>
+    {#if hintOf(shot)}<span class="hint">{hintOf(shot)}</span>{/if}
     <span class="space"></span>
     <span class="dim">{index + 1} of {members.length}</span>
-    <button onclick={onclose}>Close</button>
+    <button class="glass puck" use:refract title="Close (Esc)" aria-label="Close" onclick={onclose}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg>
+    </button>
   </header>
 
-  <div class="stage" class:pair={shot.twin}>
-    <button class="arrow" onclick={() => ongo(-1)} disabled={index === 0} aria-label="Previous">
+  <div class="stage">
+    <button
+      class="glass puck"
+      use:refract
+      onclick={() => ongo(-1)}
+      disabled={index === 0}
+      title="Previous (←)"
+      aria-label="Previous"
+    >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7" /></svg>
     </button>
     <figure class:out={!kept[shot.s]}>
-      {#key shot.s}<img src={preview(shot)} alt="" draggable="false" />{/key}
-      {#if shot.twin}<figcaption>New</figcaption>{/if}
+      <div class="box" bind:clientWidth={width} bind:clientHeight={height}>
+        {#each near as { item, at } (item.s)}
+          {@const size = fit(item)}
+          <!-- The thumbnail is already here, and stands in until the preview is. -->
+          <img
+            class:now={at === index}
+            src={preview(item)}
+            alt=""
+            decoding="sync"
+            draggable="false"
+            style:width="{size.w}px"
+            style:height="{size.h}px"
+            style:background-image="url({tile(item)})"
+          />
+        {/each}
+      </div>
+      {#if twin}<figcaption>New</figcaption>{/if}
     </figure>
-    {#if shot.twin}
+    {#if twin}
+      {@const size = fit(twin)}
       <figure>
-        <img src="/d/{shot.twin.s}.webp" alt="" draggable="false" />
+        <div class="box">
+          <img
+            class="now"
+            src="/d/{twin.s}.webp"
+            alt=""
+            draggable="false"
+            style:width="{size.w}px"
+            style:height="{size.h}px"
+          />
+        </div>
         <figcaption>
-          Already in your library{shot.twin.t ? `, ${heading(shot.twin.t.slice(0, 10))}` : ""}
+          Already in your library{twin.t ? `, ${heading(twin.t.slice(0, 10))}` : ""}
         </figcaption>
       </figure>
     {/if}
-    <button class="arrow" onclick={() => ongo(1)} disabled={!ahead} aria-label="Next">
+    <button
+      class="glass puck"
+      use:refract
+      onclick={() => ongo(1)}
+      disabled={index === members.length - 1}
+      title="Next (→)"
+      aria-label="Next"
+    >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5l7 7-7 7" /></svg>
     </button>
   </div>
@@ -77,30 +153,63 @@
         </button>
       {/each}
     </div>
-    <div class="acts">
+    <div class="glass acts" use:refract>
+      {#if group.length > 1}
+        <span class="which">
+          {#if best}<span class="best">Best</span> of {group.length}{:else}{group.indexOf(shot) + 1} of {group.length}{/if} alike
+        </span>
+      {/if}
       <span class="state" class:gone={!kept[shot.s]}>{kept[shot.s] ? "Keeping" : "Discarded"}</span>
-      <button onclick={onflip}>{kept[shot.s] ? "Discard" : "Keep"} <kbd>{kept[shot.s] ? "X" : "K"}</kbd></button>
-      {#if groupSize > 1}<button onclick={onbest}>Keep only the best <kbd>B</kbd></button>{/if}
+      <button class="menu flip" onclick={onflip}>
+        {kept[shot.s] ? "Discard" : "Keep"} <kbd>{kept[shot.s] ? "X" : "K"}</kbd>
+      </button>
+      {#if group.length > 1}
+        <button class="menu" onclick={onbest}>Keep only the best <kbd>B</kbd></button>
+      {/if}
     </div>
   </footer>
-  {#if ahead}<link rel="preload" as="image" href={preview(ahead)} />{/if}
-</div>
+</dialog>
 
 <style>
   .viewer {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    color: var(--text);
+    background: var(--bg);
+    border: 0;
+    outline: none;
+  }
+
+  .viewer[open] {
     display: flex;
     flex-direction: column;
-    background: var(--bg);
+    animation: appear 140ms var(--ease);
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
   }
 
   header {
     display: flex;
     align-items: center;
     gap: var(--s-3);
-    padding: var(--s-3) var(--s-5);
+    height: 72px;
+    padding: 0 14px 0 var(--s-5);
+    white-space: nowrap;
+  }
+
+  header strong {
+    font-weight: 600;
   }
 
   .space {
@@ -108,59 +217,87 @@
   }
 
   .dim {
-    color: var(--dim);
-  }
-
-  header strong {
-    margin-right: var(--s-2);
-    font-weight: 600;
-  }
-
-  .tag {
-    padding: 2px 10px;
-    font-size: var(--fs-200);
+    overflow: hidden;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
     color: var(--text-2);
-    border: 1px solid var(--line-strong);
+  }
+
+  .hint {
+    padding: 3px 9px;
+    font-size: var(--fs-200);
+    font-weight: 500;
+    line-height: 1.35;
+    color: #221503;
+    background: #f0b64a;
     border-radius: var(--r-pill);
   }
 
-  .tag.best {
-    color: var(--keep);
-    border-color: currentColor;
+  /* The arrows and the cross of an opened photograph in the grid. */
+  .puck {
+    --glass-lift: 0;
+    --glass-radius: 50%;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
   }
 
-  .tag.hint {
-    color: #221503;
-    background: #f0b64a;
-    border-color: transparent;
+  .viewer .puck:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--glass-ink) 10%, var(--glass-tint));
+  }
+
+  .puck:disabled {
+    opacity: 0.25;
+  }
+
+  .puck svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   .stage {
     flex: 1;
     min-height: 0;
     display: flex;
-    justify-content: center;
-    gap: var(--s-3);
+    align-items: center;
+    gap: 14px;
+    padding: 0 14px;
   }
 
   figure {
-    position: relative;
     flex: 1;
+    align-self: stretch;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--s-2);
     margin: 0;
   }
 
-  figure img {
+  .box {
+    position: relative;
+    flex: 1;
     min-height: 0;
-    max-width: 100%;
-    max-height: 100%;
+  }
+
+  .box img {
+    position: absolute;
+    inset: 0;
+    margin: auto;
     object-fit: contain;
+    background: center / 100% 100% no-repeat;
     border-radius: 3px;
+    visibility: hidden;
+  }
+
+  .box img.now {
+    visibility: visible;
   }
 
   /* Still clear enough to change your mind about. */
@@ -170,33 +307,9 @@
   }
 
   figcaption {
+    padding-top: var(--s-2);
+    text-align: center;
     color: var(--text-2);
-  }
-
-  .arrow {
-    align-self: center;
-    width: 44px;
-    height: 44px;
-    margin: 0 var(--s-3);
-    padding: 0;
-    color: var(--text-2);
-    border-radius: 50%;
-  }
-
-  .arrow svg {
-    width: 20px;
-    height: 20px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.6;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  header button,
-  .acts button {
-    padding: 0 var(--s-4);
-    border-radius: var(--r-pill);
   }
 
   footer {
@@ -204,7 +317,7 @@
     flex-direction: column;
     align-items: center;
     gap: var(--s-3);
-    padding: var(--s-3) var(--s-5) var(--s-4);
+    padding: var(--s-3) var(--s-5) 18px;
   }
 
   .strip {
@@ -255,28 +368,56 @@
   }
 
   .acts {
+    --glass-lift: 0;
+    --glass-radius: var(--r-pill);
     display: flex;
     align-items: center;
     gap: var(--s-2);
+    min-height: 52px;
+    padding: 0 7px 0 var(--s-5);
+    white-space: nowrap;
   }
 
+  .acts button {
+    min-height: 38px;
+  }
+
+  .which {
+    min-width: 88px;
+    font-variant-numeric: tabular-nums;
+    color: color-mix(in srgb, var(--glass-text) 76%, transparent);
+  }
+
+  .best,
   .state {
-    min-width: 76px;
     font-weight: 600;
-    text-align: right;
-    margin-right: var(--s-2);
     color: var(--keep);
+  }
+
+  /* Wide enough for either word, so the buttons hold still. */
+  .state {
+    min-width: 72px;
   }
 
   .state.gone {
     color: var(--drop);
   }
 
+  .acts .flip {
+    min-width: 104px;
+  }
+
   kbd {
     padding: 1px 5px;
     font: var(--fs-100) / 1.4 var(--font);
-    color: var(--dim);
-    border: 1px solid var(--line-strong);
+    color: color-mix(in srgb, var(--glass-text) 70%, transparent);
+    border: 1px solid color-mix(in srgb, var(--glass-text) 24%, transparent);
     border-radius: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .viewer[open] {
+      animation: none;
+    }
   }
 </style>

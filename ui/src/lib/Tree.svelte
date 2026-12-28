@@ -121,6 +121,7 @@
 </script>
 
 <div class="tree">
+  <div class="row head"><span class="title">Folder</span><span class="num">Files</span><span class="num size">Size</span><span class="end"></span></div>
   {#each rows as row (row.key)}
     <div class="row" class:picked={picked === row.key} class:gone={row.excluded}>
       <span class="indent" style:width="{Math.min(row.depth, MAX_INDENT) * 11}px"></span>
@@ -130,24 +131,29 @@
           class="twisty"
           onclick={() => toggle(row.key)}
           aria-expanded={row.expanded}
-          aria-label="{row.expanded ? 'collapse' : 'expand'} {row.name}"
-          title={row.expanded ? "collapse" : "expand"}
-        >{row.loading ? "·" : row.expanded ? "▾" : "▸"}</button>
+          aria-label="{row.expanded ? 'Close' : 'Open'} {row.name}"
+          title={row.expanded ? "Close" : "Open"}
+        >
+          {#if row.loading}
+            …
+          {:else}
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d={row.expanded ? "m4 6 4 4 4-4" : "m6 4 4 4-4 4"} />
+            </svg>
+          {/if}
+        </button>
       {:else}
-        <span class="twisty leaf">·</span>
+        <span class="twisty"></span>
       {/if}
 
-      <!-- Clicking the name is the read: it loads the contact sheet for this
-           whole subtree, which is the same set the exclude button would take.
-           Deliberately not also the expander — one click must not do both.
+      <!-- The name shows this subtree's thumbnails and does not expand: one click, one thing.
 
-           The root is a label and not a choice. Selecting it would fill the rule
-           bar with `dir_under = G:\photos`, one Confirm from excluding the entire
-           library — the same offer `folderOf` refuses to make from a tile. -->
+           The root is a label and not a choice. Picking it would fill the rule bar with the whole
+           library, one press from excluding it. -->
       {#if row.depth === 0}
         <span class="name root">{row.key}</span>
       {:else}
-        <button class="name" onclick={() => onpick(row)} title="Show every kept file under {row.key}">
+        <button class="name" onclick={() => onpick(row)} title="Show the kept files in {row.key}">
           {row.name}
         </button>
       {/if}
@@ -155,35 +161,39 @@
       <span class="num">{count(row.paths)}</span>
       <span class="num size">{bytes(row.bytes)}</span>
 
-      <!-- One exclude rule for this folder, subfolders included, at the end of
-           the order. The default settings, with no candidate step: the title
-           names the folder before you press it, and it undoes by deleting the
-           rule like every other decision here. -->
-      <button
-        class="drop"
-        disabled={busy || row.excluded || row.depth === 0}
-        onclick={() => onexclude(row)}
-        title={row.depth === 0
-          ? "The library root is not excludable from here."
-          : row.excluded
-            ? "already excluded"
-            : `Exclude everything under ${row.key}, subfolders included — one exclude rule at the end of the order`}
-      >✕</button>
+      <!-- One exclude rule for this folder, saved at once; deleting the rule undoes it. -->
+      <span class="end">
+        {#if row.depth > 0}
+          <button
+            class="drop"
+            disabled={busy || row.excluded}
+            onclick={() => onexclude(row)}
+            aria-label="Exclude {row.name}"
+            title={row.excluded
+              ? "Already excluded"
+              : `Exclude everything in ${row.key}, subfolders included. Saved at once.`}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.8" /><path d="M5.2 8h5.6" />
+            </svg>
+          </button>
+        {/if}
+      </span>
     </div>
 
     {#if row.expanded && row.failed}
-      <div class="note err" style:padding-left="{Math.min(row.depth, MAX_INDENT) * 11 + 18}px">
-        could not load — click the arrow to retry
+      <div class="note err" style:padding-left="{Math.min(row.depth, MAX_INDENT) * 11 + 24}px">
+        Could not load. Close and open the folder to try again.
       </div>
     {:else if row.expanded && row.here && row.here.paths > 0}
-      <div class="note" style:padding-left="{Math.min(row.depth, MAX_INDENT) * 11 + 18}px">
-        {count(row.here.paths)} directly here · {bytes(row.here.bytes)}
+      <div class="note" style:padding-left="{Math.min(row.depth, MAX_INDENT) * 11 + 24}px">
+        {count(row.here.paths)} files directly inside · {bytes(row.here.bytes)}
       </div>
     {/if}
 
     {#if row.truncated}
-      <div class="note err" style:padding-left="{Math.min(row.depth, MAX_INDENT) * 11 + 18}px">
-        showing the largest 200 subfolders — there are more
+      <div class="note err" style:padding-left="{Math.min(row.depth, MAX_INDENT) * 11 + 24}px">
+        Only the largest 200 folders are shown.
       </div>
     {/if}
   {/each}
@@ -197,11 +207,44 @@
   .row {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--s-1);
+    min-height: 28px;
     border-bottom: 1px solid var(--line-soft);
   }
 
-  .row:hover {
+  .head {
+    min-height: 0;
+    padding: var(--s-1) 0;
+    font-size: var(--fs-100);
+    color: var(--text-2);
+    border-bottom-color: var(--line);
+  }
+
+  .head .num {
+    font-size: var(--fs-100);
+  }
+
+  .title {
+    flex: 1;
+    padding-left: 5px;
+  }
+
+  .end {
+    flex: none;
+    width: var(--ctl-sm);
+  }
+
+  svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .row:not(.head):hover {
     background: var(--raised);
   }
 
@@ -223,13 +266,13 @@
   /* Sized in full rather than inheriting app.css's button chrome, whose padding
      would make each of these 60px wide. */
   .twisty {
+    display: inline-flex;
+    justify-content: center;
     flex: none;
-    width: 16px;
-    min-height: 0;
+    width: 18px;
+    min-height: var(--ctl-sm);
     padding: 0;
-    font: 10px/20px var(--font);
-    text-align: center;
-    color: var(--dim);
+    color: var(--text-2);
     background: none;
     border: none;
   }
@@ -238,11 +281,6 @@
     color: var(--text);
     background: none;
     border: none;
-  }
-
-  .leaf {
-    display: inline-block;
-    color: var(--faint);
   }
 
   .name {
@@ -267,30 +305,31 @@
   }
 
   .root {
-    color: var(--dim);
+    color: var(--text-2);
   }
 
   .num {
     flex: none;
     text-align: right;
     white-space: nowrap;
-    color: var(--dim);
-    font-size: var(--fs-100);
+    color: var(--text-2);
+    font-size: var(--fs-200);
+    font-variant-numeric: tabular-nums;
+    min-width: 3.4em;
   }
 
   .size {
-    min-width: 5.5em;
+    min-width: 5.2em;
   }
 
   .drop {
-    flex: none;
-    min-height: 0;
-    padding: 1px 6px;
-    font-size: var(--fs-100);
-    line-height: 1.5;
-    color: var(--dim);
+    width: var(--ctl-sm);
+    min-height: var(--ctl-sm);
+    padding: 0;
+    color: var(--text-2);
     background: none;
     border-color: transparent;
+    border-radius: var(--r-pill);
   }
 
   .drop:hover:not(:disabled) {
@@ -301,8 +340,8 @@
 
   .note {
     font-size: var(--fs-100);
-    color: var(--dim);
-    padding-bottom: 2px;
+    color: var(--text-2);
+    padding-block: 2px;
   }
 
   .err {

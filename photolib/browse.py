@@ -34,22 +34,25 @@ each one would yield.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, replace
 from datetime import date
 
-# The three scalars that live inside `file.quality` as JSON rather than in a
+# The two scalars that live inside `file.quality` as JSON rather than in a
 # column of their own. json1 is compiled into the stdlib's SQLite (3.50.4 here),
 # and extracting one costs ~50 ms over the tile set on top of the row read --
-# acceptable for a filter, which is why `grade` and `res` exist at all.
-QUALITY = "json_extract(f.quality, '$.composite_quality')"
+# acceptable for a filter, which is why `res` exists at all.
 SHARPNESS = "json_extract(f.quality, '$.sharpness')"
 RESOLUTION = "json_extract(f.quality, '$.resolution_class')"
+# How much `photolib.best` thinks the owner would like it. Rounded so that a cursor holding it
+# is short enough for `_CURSOR_REAL`.
+BEST = "(SELECT round(score, 6) FROM best WHERE sha256 = f.sha256)"
+# The index by name: SQLite prefers the primary key, which reads past every `found`.
+PEOPLE = "(SELECT subjects FROM people INDEXED BY people_count WHERE sha256 = f.sha256)"
 
 # What a NULL sorts as, so that a sort key is never NULL and a keyset cursor can
-# always compare against it. Below every real value in both cases: quality runs
-# -1.0..0.60 and sharpness 0.0..1.24, and a pixel count is never negative.
+# always compare against it. Below every real value in both cases: `best` runs
+# -4.1..3.9 and sharpness 0.0..1.24, and a pixel count is never negative.
 NULL_NUMBER = -1e9
 
 # Bounds on a request rather than on the data. A dimension nobody could select 64
@@ -61,10 +64,15 @@ MAX_VALUE_CHARS = 200
 
 STACK_ON = "on"
 
-# How eagerly similar photographs are stacked. `photolib.stacks` stores one assignment
-# per level; `tests/test_stacks.py` asserts these are the levels it writes.
-LEVELS = {"tight": "Tighter", "balanced": "Balanced", "loose": "Looser"}
-DEFAULT_LEVEL = "balanced"
+# What a stack is: `photolib.stacks` has the rules and stores one assignment per level;
+# `tests/test_stacks.py` asserts these are the levels it writes.
+LEVELS = {"subject": "Same subject", "row": "In a row", "day": "Same day"}
+LEVEL_HINTS = {
+    "subject": "The same thing, however the camera moved.",
+    "row": "Photos that look alike, one after another.",
+    "day": "Photos that look alike, from the whole day.",
+}
+DEFAULT_LEVEL = "row"
 
 
 class BadFilter(ValueError):
@@ -92,6 +100,9 @@ class Sort:
     `indexed` records that this ordering is `photo_sort`'s own, which is the
     difference between a 9 ms page and a 230 ms one. Nothing branches on it: it is
     a claim about the query plan, and the tests are what hold the plan to it.
+
+    `by_cover` places a stack where the photograph drawn for it belongs, rather than
+    at whichever of its members comes first.
     """
 
     key: str
@@ -99,6 +110,7 @@ class Sort:
     cursor: str  # time | int | real
     label: str
     indexed: bool = False
+    by_cover: bool = False
 
 
 SORTS: dict[str, Sort] = {
@@ -111,9 +123,10 @@ SORTS: dict[str, Sort] = {
     # Pixel count. 22 of 24,536 tiles have no dimensions and sort last either way.
     "biggest": Sort(f"coalesce(f.width * f.height, {NULL_NUMBER})", True, "real", "Most pixels"),
     "tiniest": Sort(f"coalesce(f.width * f.height, {NULL_NUMBER})", False, "real", "Fewest pixels"),
-    # Phase 2b's composite quality scalar, and the sharpness that feeds it.
-    "best": Sort(f"coalesce({QUALITY}, {NULL_NUMBER})", True, "real", "Best quality"),
-    "worst": Sort(f"coalesce({QUALITY}, {NULL_NUMBER})", False, "real", "Worst quality"),
+    # The model that picks covers. It scores no videos, and they go last either way.
+    "best": Sort(f"coalesce({BEST}, {NULL_NUMBER})", True, "real", "Best photos", by_cover=True),
+    "worst": Sort(f"coalesce({BEST}, {-NULL_NUMBER})", False, "real", "Worst photos", by_cover=True),
+    # Phase 2b's.
     "sharpest": Sort(f"coalesce({SHARPNESS}, {NULL_NUMBER})", True, "real", "Sharpest"),
     "softest": Sort(f"coalesce({SHARPNESS}, {NULL_NUMBER})", False, "real", "Softest"),
 }
@@ -174,10 +187,10 @@ def parse_cursor(sort: Sort, before: list[str], before_id: list[str]):
 # is a 400 naming the dimension: these are enumerations, so an unknown token is a
 # malformed request rather than a view that happens to match nothing.
 #
-# Byte and quality bands are ranges over a continuum, cut where the measured
-# distribution actually has structure -- the quality bands are the p25/p50/p90 of
-# `composite_quality` over this corpus (0.061 / 0.151 / 0.301), so each says
-# something about the library rather than about a number somebody liked.
+# Byte and taste bands are ranges over a continuum. The taste ones are the p90, p75 and
+# p25 of `best` version 1 over this library (1.644 / 0.926 / -0.664), to be measured again
+# if the model changes. The top tenth is also in the top quarter.
+TOP_TENTH, TOP_QUARTER, BOTTOM_QUARTER = 1.644, 0.926, -0.664
 ENUMS: dict[str, dict[str, str]] = {
     "orient": {
         "landscape": "f.width > f.height",
@@ -197,14 +210,16 @@ ENUMS: dict[str, dict[str, str]] = {
         "20to100mb": "f.size >= 20971520 AND f.size < 104857600",
         "over100mb": "f.size >= 104857600",
     },
-    "grade": {
-        "best": f"{QUALITY} >= 0.30",
-        "good": f"{QUALITY} >= 0.15 AND {QUALITY} < 0.30",
-        "fair": f"{QUALITY} >= 0.06 AND {QUALITY} < 0.15",
-        "poor": f"{QUALITY} < 0.06",
-        # Phase 2b persists a failure as {"error": ...}, so these have a quality
-        # row and no scalar in it. 23 tiles.
-        "unscored": f"{QUALITY} IS NULL",
+    "taste": {
+        "top10": f"{BEST} >= {TOP_TENTH}",
+        "top25": f"{BEST} >= {TOP_QUARTER}",
+        "bottom25": f"{BEST} < {BOTTOM_QUARTER}",
+    },
+    "people": {
+        "nobody": f"{PEOPLE} = 0",
+        "one": f"{PEOPLE} = 1",
+        "two": f"{PEOPLE} = 2",
+        "more": f"{PEOPLE} >= 3",
     },
     "gps": {
         "yes": "f.gps_lat IS NOT NULL AND f.gps_lon IS NOT NULL",
@@ -230,6 +245,8 @@ ENUMS: dict[str, dict[str, str]] = {
         "exif": "substr(f.taken_src, 1, 5) = 'exif:'",
         "filename": "f.taken_src = 'filename'",
         "mtime": "f.taken_src = 'mtime'",
+        "match": "f.taken_src = 'match'",
+        "owner": "f.taken_src = 'owner'",
     },
 }
 
@@ -387,12 +404,15 @@ def _day_range(day: str) -> list[str]:
     return [day, day + "~"]
 
 
+def day_in(sort_key: str) -> str | None:
+    """The day in a sort key, or None for the '-' an undated photo sorts on."""
+    return sort_key[:10] if _DAY.match(sort_key[:10]) else None
+
+
 def day_of(conn, photo_id: int) -> tuple[str | None] | None:
     """The day a photo was taken, as a row: `(None,)` if undated, None if no such photo."""
     row = conn.execute("SELECT sort_key FROM photo WHERE id = ?", (photo_id,)).fetchone()
-    if row is None:
-        return None
-    return (row[0][:10] if _DAY.match(row[0][:10]) else None,)
+    return None if row is None else (day_in(row[0]),)
 
 
 def around(conn, day: str, kinds: tuple[str, ...]) -> dict:
@@ -481,7 +501,7 @@ def where(query: Query) -> tuple[list[str], list]:
 # Where the caller finds the sort key of a `page_sql` row, which is what a keyset
 # cursor is built from. By position, so a column added in the middle would break
 # the paging silently.
-KEY = 5
+KEY = 6
 
 # Which stack a tile is in: the owner's correction, else the computed one, else alone.
 _STACK = "coalesce(sx.stack, st.stack, f.sha256)"
@@ -493,7 +513,7 @@ LEFT JOIN state.stack_cover AS sc ON sc.sha256 = f.sha256"""
 def page_sql(query: Query, cursor) -> tuple[str, list]:
     """The page query and its parameters, minus the LIMIT value.
 
-    Unstacked only, and the same six columns in both modes: a stacked page is a
+    Unstacked only: a stacked page is a
     slice of `assignment_sql`'s own pass and never a keyset read of its own, so
     there is nothing left for this to carry on a grouping's behalf.
     """
@@ -504,7 +524,7 @@ def page_sql(query: Query, cursor) -> tuple[str, list]:
         comparison = "<" if sort.descending else ">"
         terms.append(f"({sort.key}, p.id) {comparison} (?, ?)")
         params += [cursor[0], cursor[1]]
-    columns = f"p.id, f.sha256, f.width, f.height, f.thumbhash, {sort.key}"
+    columns = f"p.id, f.sha256, f.width, f.height, f.thumbhash, p.sort_key, {sort.key}"
     sql = (
         f"SELECT {columns}\n"
         "FROM photo AS p\n"
@@ -548,20 +568,27 @@ def assignment_sql(query: Query) -> tuple[str, list]:
 
 
 # Which dimensions are ordered by count and which keep a meaningful order of
-# their own. A resolution class or a quality band read wrong sorted by size.
+# their own. A resolution class or a taste band read wrong sorted by size.
 _ORDERED = {
     "res": ("huge", "large", "medium", "small", "icon"),
     "size": ("over100mb", "20to100mb", "5to20mb", "1to5mb", "under1mb"),
-    "grade": ("best", "good", "fair", "poor", "unscored"),
+    "kind": ("image", "image,video", "video", "raw_image"),
+    "taste": ("top10", "top25", "bottom25"),
+    "people": ("nobody", "one", "two", "more"),
     "gps": ("yes", "no"),
     "pair": ("pair", "single"),
     "dup": ("dup", "unique"),
-    "dated": ("exif", "filename", "mtime"),
+    "dated": ("exif", "filename", "match", "owner", "mtime"),
     "orient": ("landscape", "portrait", "square", "unknown"),
 }
 
 LABELS: dict[str, dict[str, str]] = {
-    "kind": {"image": "Photos", "raw_image": "RAW", "video": "Video"},
+    "kind": {
+        "image": "Photos only",
+        "image,video": "Photos and videos",
+        "video": "Videos only",
+        "raw_image": "RAW only",
+    },
     "orient": {
         "landscape": "Landscape",
         "portrait": "Portrait",
@@ -582,17 +609,13 @@ LABELS: dict[str, dict[str, str]] = {
         "20to100mb": "20 – 100 MB",
         "over100mb": "over 100 MB",
     },
-    "grade": {
-        "best": "Best",
-        "good": "Good",
-        "fair": "Fair",
-        "poor": "Poor",
-        "unscored": "Unscored",
-    },
+    "taste": {"top10": "Top 10%", "top25": "Top 25%", "bottom25": "Bottom 25%"},
+    "people": {"nobody": "Nobody", "one": "One person", "two": "Two people", "more": "Three or more"},
     "gps": {"yes": "Has location", "no": "No location"},
     "pair": {"pair": "RAW + JPEG", "single": "Single file"},
     "dup": {"dup": "Has an identical frame", "unique": "Unique"},
-    "dated": {"exif": "From EXIF", "filename": "From filename", "mtime": "From file date"},
+    "dated": {"exif": "From EXIF", "filename": "From filename", "match": "From a matching photo",
+              "owner": "Set by you", "mtime": "From file date"},
 }
 
 # What each dimension is called, and where it needs a sentence. Both live here
@@ -600,7 +623,7 @@ LABELS: dict[str, dict[str, str]] = {
 # dimension is a change to this module and to nothing else, and the header
 # renders whatever it is handed.
 TITLES: dict[str, str] = {
-    "kind": "Media",
+    "kind": "Videos",
     "year": "Year",
     "month": "Month",
     "camera": "Camera",
@@ -610,7 +633,8 @@ TITLES: dict[str, str] = {
     "orient": "Shape",
     "res": "Resolution",
     "size": "File size",
-    "grade": "Quality",
+    "taste": "Best photos",
+    "people": "People",
     "gps": "Location",
     "pair": "Grouping",
     "dup": "Identical frames",
@@ -618,17 +642,16 @@ TITLES: dict[str, str] = {
 }
 
 HINTS: dict[str, str] = {
-    "kind": "Photos includes RAW: file.kind has three values and still "
-            "photography is two of them. Picking nothing here means stills only, "
-            "so video is counted below but hidden until you ask for it.",
+    "kind": "Photos includes RAW. Videos are hidden until you ask for them.",
     "month": "Any year. Counts are not shown because this one is derived from the "
              "capture time rather than counted per value.",
     "root": "The drive or card a photograph was found on, from the paths that "
             "carry its bytes.",
-    "res": "Phase 2b's resolution class. The 23 tiles whose quality pass failed "
-           "have none — Quality: Unscored finds those.",
-    "grade": "Phase 2b's composite quality scalar, banded at this corpus's own "
-             "quartiles.",
+    "res": "Phase 2b's resolution class. The few tiles whose quality pass "
+           "failed have none.",
+    "taste": "Scored by a model that learned from what you put on Instagram. "
+             "Videos have no score.",
+    "people": "Who a photograph is of. Passers-by do not count.",
     "pair": "Phase 5 collapsed 13,840 RAW+JPEG pairs into one tile each.",
     "dup": "Frames that hash the same at the shipped threshold of 2, which is "
            "copies rather than resemblances — similar frames from one moment are "
@@ -640,12 +663,16 @@ HINTS: dict[str, str] = {
             "name.",
 }
 
+# The dimensions that hold one choice at a time rather than a set of ticks. The first
+# option is what the view does when nothing is asked for.
+ONE_OF = frozenset({"kind"})
+
 # Everything one pass has to read to count every dimension at once. Thirteen
 # GROUP BY queries would be ~250 ms each because each visits every tile; this is
 # one 350 ms read and some arithmetic.
 _FACET_SQL = f"""
 SELECT p.id, p.sort_key, f.kind, f.ext, f.size, f.camera, f.lens, f.taken_src,
-       f.gps_lat, f.gps_lon, f.width, f.height, f.quality, {RESOLUTION}
+       f.gps_lat, f.gps_lon, f.width, f.height, {RESOLUTION}, {BEST}, {PEOPLE}
 FROM photo AS p
 JOIN file AS f ON f.sha256 = p.rep_sha256
 """
@@ -663,28 +690,13 @@ def _band(size: int) -> str:
     return "over100mb"
 
 
-def _grade(quality: str | None) -> str:
-    """The band `ENUMS['grade']` puts this tile in. One place, two consumers.
-
-    Reading the JSON in Python rather than asking SQLite for a fourteenth
-    `json_extract` keeps the pass to one column read; the thresholds are the
-    ones above, and a test asserts the two agree over the whole corpus.
-    """
-    score = None
-    if quality:
-        try:
-            score = json.loads(quality).get("composite_quality")
-        except ValueError:
-            score = None
-    if not isinstance(score, (int, float)):
-        return "unscored"
-    if score >= 0.30:
-        return "best"
-    if score >= 0.15:
-        return "good"
-    if score >= 0.06:
-        return "fair"
-    return "poor"
+def _taste(score: float | None) -> list[str]:
+    """Every band `ENUMS['taste']` puts this score in."""
+    if score is None:
+        return []
+    return [name for name, inside in (
+        ("top10", score >= TOP_TENTH), ("top25", score >= TOP_QUARTER),
+        ("bottom25", score < BOTTOM_QUARTER)) if inside]
 
 
 def facets(conn) -> dict:
@@ -694,7 +706,7 @@ def facets(conn) -> dict:
     corpus, paid once per process because every connection here is read-only and
     the answer cannot change while the server runs. That is the same reasoning
     `GridServer.kind_totals` was built on, and this replaces it: the per-kind
-    figures it served are the `kind` dimension below.
+    figures it served are `kinds` below.
 
     The counts are unconditional -- what the whole library holds, not what the
     current view holds. Cross-filtering them would cost one count per
@@ -712,7 +724,7 @@ def facets(conn) -> dict:
     total = 0
     for row in conn.execute(_FACET_SQL):
         (_, sort_key, kind, ext, size, camera, lens, taken_src,
-         lat, lon, width, height, quality, resolution) = row
+         lat, lon, width, height, resolution, score, subjects) = row
         total += 1
         bump("kind", kind)
         bump("ext", ext)
@@ -721,7 +733,10 @@ def facets(conn) -> dict:
         bump("year", (sort_key or "")[:4])
         bump("res", resolution)
         bump("size", _band(size))
-        bump("grade", _grade(quality))
+        for band in _taste(score):
+            bump("taste", band)
+        if subjects is not None:
+            bump("people", ("nobody", "one", "two", "more")[min(subjects, 3)])
         bump("gps", "yes" if lat is not None and lon is not None else "no")
         bump(
             "dated",
@@ -762,13 +777,16 @@ def facets(conn) -> dict:
                 "name": name,
                 "title": TITLES[name],
                 "hint": HINTS.get(name),
+                "one": name in ONE_OF,
                 # `month` is the one dimension with no tally: it is derived from
                 # `sort_key` and all twelve are always offered. See `_options`.
-                "options": _options(name, tally.get(name, {})),
+                "options": _options(
+                    name, _media(tally["kind"]) if name == "kind" else tally.get(name, {})
+                ),
             }
             for name in (
-                "kind", "year", "month", "camera", "lens", "ext", "root",
-                "orient", "res", "size", "grade", "gps", "pair", "dup", "dated",
+                "kind", "year", "month", "taste", "people", "camera", "lens", "ext", "root",
+                "orient", "res", "size", "gps", "pair", "dup", "dated",
             )
         ],
         # Kept as its own key because `main`'s banner and the page total both want
@@ -776,7 +794,10 @@ def facets(conn) -> dict:
         "kinds": {kind: count for kind, count in tally["kind"].items() if kind is not None},
         "stacking": {
             "default": DEFAULT_LEVEL,
-            "levels": [{"value": value, "label": label} for value, label in LEVELS.items()],
+            "levels": [
+                {"value": value, "label": label, "hint": LEVEL_HINTS[value]}
+                for value, label in LEVELS.items()
+            ],
         },
     }
 
@@ -788,6 +809,18 @@ MONTHS = (
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 )
+
+
+def _media(kinds: dict[str, int]) -> dict[str, int]:
+    """The choices between photographs and videos, as `kind=` takes them, and what each shows."""
+    raw, video = kinds.get("raw_image", 0), kinds.get("video", 0)
+    stills = kinds.get("image", 0) + raw
+    choices = {"image": stills}
+    if video:
+        choices |= {"image,video": stills + video, "video": video}
+    if raw:
+        choices["raw_image"] = raw
+    return choices
 
 
 def _options(name: str, counts: dict) -> list[dict]:
@@ -810,9 +843,6 @@ def _options(name: str, counts: dict) -> list[dict]:
         items.sort(key=lambda item: order.index(item[0]) if item[0] in order else len(order))
     elif name == "year":
         items.sort(key=lambda item: item[0], reverse=True)
-    elif name == "kind":
-        order = ("image", "raw_image", "video")
-        items.sort(key=lambda item: order.index(item[0]) if item[0] in order else len(order))
     else:
         # Read the data, so the biggest source of photographs is the first thing
         # in the menu. Ties by name, so the order is stable between runs.

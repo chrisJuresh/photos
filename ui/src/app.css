@@ -97,14 +97,14 @@
   --header-top: 14px;
   --header-side: 650px;
   /* The bar never gets narrower than one row of pills at its widest: the longest sort,
-     "Worst quality" of the ten, with a two-figure filter count beside it, and some room
-     to spare. A floor that only fits the default gives way to a sort. Past it the side
-     margin gives way instead, which keeps the shipped 650 from collapsing the header on a
-     window under about 2000px.
+     "Worst photos" of the ten, with a two-figure filter count beside it and stacks off,
+     or a day between its arrows, and some room to spare. A floor that only fits the default
+     gives way to a sort. Past it the side margin gives way instead, which keeps the shipped
+     650 from collapsing the header on a window under about 2000px.
 
      The filter chips are not in it: they take a row of their own under the pills until the
      window is wide enough to hold them beside one another. */
-  --bar-min: 680px;
+  --bar-min: 760px;
   /* The gap between the header's bottom edge and the first row of tiles. The
      same 14 as the inset below, so what the grid keeps under the header is what
      it keeps from every other edge of the window. */
@@ -115,6 +115,8 @@
      every photograph in the grid sideways with it is not what that judgement was
      about. The header's margin moves; the photographs' does not. */
   --page-inset: 14px;
+  /* And from the right, which is wider where the years stand in it. */
+  --page-right: var(--page-inset);
   /* How much room the fixed header needs at the top of the sheet. This value is
      the unwrapped bar, so the first paint is already right; the header replaces
      it with its measured height, because the chips wrap when several filters are
@@ -144,8 +146,13 @@
   /* A white rim says nothing on a white page, so the light palette draws the edge of a
      pane in ink instead. */
   --glass-edge: transparent;
+  /* The least light the rim carries, so the two corners the glare leaves dark still close
+     the outline on a black page. */
+  --glass-rim-floor: rgba(255, 255, 255, 0.2);
   /* How much of the rim is drawn. All of it is a hard white line on a black page. */
   --glass-rim: 0.45;
+  /* The shade a word on clear glass brings with it. */
+  --glass-halo: rgba(0, 0, 0, 0.5);
   /* The fill behind a control on glass and the ink written on it. Separate from
      the tint because they answer a different question: the tint decides how much
      of the photograph survives, and these two decide whether the words on top of
@@ -167,7 +174,8 @@
 
   /* A print's cut edge catching the light, and the shadow it drops on the one below.
      Only a few pixels of each print show, so on black the shadow stays tight: a wide one
-     covers the whole strip and hides the photograph. The edge does most of the work. */
+     covers the whole strip and hides the photograph. The edge does most of the work.
+     `LIGHTING` in painter.js is these again, in both themes. */
   --print-edge: 0 0 0 1px rgba(0, 0, 0, 0.6);
   --print-shadow: 0 -1px 7px rgba(0, 0, 0, 0.55);
   --print-light: inset 0 1px 0 rgba(255, 255, 255, 0.2);
@@ -218,7 +226,9 @@
   --glass-bright-sheet: 1.2;
   --glass-ink: #14141a;
   --glass-edge: rgba(20, 20, 40, 0.13);
+  --glass-rim-floor: transparent;
   --glass-rim: 1;
+  --glass-halo: transparent;
   --glass-ctl: var(--glass-ctl-light, rgba(255, 255, 255, 0.81));
   --glass-text: var(--glass-text-light, #1c1c1c);
   --glass-tint-tally: var(--glass-tint-tally-light, rgba(255, 255, 255, 0.82));
@@ -228,6 +238,13 @@
   --print-light: none;
   --print-shadow: 0 1px 2px rgba(20, 20, 40, 0.28), 0 6px 16px rgba(20, 20, 40, 0.2);
   --print-dim: 0.07;
+}
+
+/* Wide enough for the zoom to have its slider, so the bar's floor has room for that. */
+@media (min-width: 1191px) {
+  :root {
+    --bar-min: 940px;
+  }
 }
 
 * {
@@ -246,6 +263,46 @@ body {
   overflow-x: hidden; /* a print sliding out at the edge is not something to scroll to */
   overflow-y: scroll; /* never let the scrollbar appearing change the width */
   -webkit-font-smoothing: antialiased;
+}
+
+/* The page's own scrollbar: a line in the ink of the years beside it, with no track. */
+:root::-webkit-scrollbar {
+  width: 10px;
+}
+
+:root::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+:root::-webkit-scrollbar-thumb {
+  min-height: 56px;
+  border: solid var(--bg);
+  border-width: 3px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--dim) 60%, var(--bg));
+}
+
+:root::-webkit-scrollbar-thumb:hover {
+  background: var(--dim);
+}
+
+:root::-webkit-scrollbar-thumb:active {
+  background: var(--accent);
+}
+
+/* The years have as much room on the photographs' side as on the line's. */
+:root.years {
+  --page-right: 21px;
+  --years-right: -3px; /* the line is 3px into the scrollbar */
+}
+
+/* A touch screen's scrollbar takes no room, so there it is the edge of the screen: 6px
+   either side of two figures. */
+@media (pointer: coarse) {
+  :root.years {
+    --page-right: 24px;
+    --years-right: 0px;
+  }
 }
 
 /* Digits that do not change width. Every number on this page sits next to
@@ -378,6 +435,17 @@ code,
  * where it goes.
  */
 
+/* Apple's corner, which eases into its curve where a circle starts at once. These two draw it
+   to within a tenth of a pixel: it begins further along the edge, and bends more gently. A
+   browser without `corner-shape` keeps the circle. Not for a pill, whose ends are half
+   circles on Apple's bars as well: it would square them off. */
+@supports (corner-shape: superellipse(1.37)) {
+  :root {
+    --corner-reach: 1.23;
+    --corner-round: 1.37;
+  }
+}
+
 /* How much of its shadow a pane is carrying: 0 with nothing behind it to cast
    one on, 1 once it is over a photograph. Registered rather than left an
    ordinary custom property because Header.svelte interpolates it — an
@@ -395,7 +463,7 @@ code,
 .glass {
   position: relative;
   isolation: isolate;
-  border-radius: var(--glass-radius, var(--r-4));
+  border-radius: calc(var(--glass-radius, var(--r-4)) * var(--glass-reach, 1));
   /* Upstream's `shapeRoundness`, through the logarithm lib/glass.js takes: this
      property's argument is log₂ of the superellipse exponent, so 1 is the
      ordinary circular corner and is what an engine without the property draws
@@ -404,11 +472,18 @@ code,
   color: var(--glass-text);
   background-color: var(--glass-tint);
   backdrop-filter: var(--glass-pre, ) blur(var(--glass-blur, 2px))
-    saturate(var(--glass-saturate, 130%)) brightness(var(--glass-bright)) var(--glass-post, );
+    saturate(var(--glass-saturate, 130%)) brightness(var(--glass-bright)) var(--glass-shade, )
+    var(--glass-post, );
   box-shadow:
     0 0 0 1px var(--glass-edge),
     var(--glass-shadow-geometry, 0 10px 25px)
       rgba(0, 0, 0, calc(var(--glass-shadow-alpha, 0.5) * var(--glass-lift)));
+}
+
+/* White words need the sky behind them shaded; black ones do not. `refract` says whether
+   this engine takes a `url()` here at all. */
+:root:not([data-theme="light"]) .bends {
+  --glass-shade: url(#glass-shade);
 }
 
 /* Where `refract` keeps its filters. In the flow it is an empty line at the foot of the
@@ -446,7 +521,7 @@ code,
 
 .glass::after {
   padding: var(--glass-glare-w, 1.1px);
-  background: var(--glass-glare, none);
+  background: var(--glass-glare, none), var(--glass-rim-floor);
   filter: blur(var(--glass-glare-blur, 1.1px));
 }
 
@@ -479,6 +554,16 @@ code,
 
 /* ------------------------------------------------------------------- pills */
 
+/* What is written straight onto clear glass carries a soft shade of the other ground with
+   it: nothing over a dark photograph, and an edge over a bright one. */
+.glass:not(.popover, .foot) :is(button.menu, strong, .muted, h1) {
+  text-shadow: 0 0 5px var(--glass-halo), 0 0 1.5px var(--glass-halo);
+}
+
+.glass:not(.popover, .foot) button.menu svg {
+  filter: drop-shadow(0 0 2px var(--glass-halo));
+}
+
 /* A control on glass. States are washes of `--glass-ink` over the fill `/tune` sets. */
 .glass button.menu {
   flex: none;
@@ -499,6 +584,16 @@ code,
 .glass button.menu:is(.open, .on):hover:not(:disabled) {
   background: color-mix(in srgb, var(--glass-ink) 18%, var(--glass-ctl));
   border-color: color-mix(in srgb, var(--glass-text) 36%, transparent);
+}
+
+.glass button.menu:active:not(:disabled),
+.glass button.menu:is(.open, .on):active:not(:disabled) {
+  background: color-mix(in srgb, var(--glass-ink) 28%, var(--glass-ctl));
+}
+
+/* The ring is the accent, and so is many a sky: the gap inside it is filled in dark. */
+.glass:not(.popover) button:focus-visible {
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6);
 }
 
 .glass button.menu.go,
@@ -530,6 +625,8 @@ code,
    glass, frosted deeper. Rows inside are rounded concentrically with it. */
 .popover {
   --glass-radius: var(--r-4);
+  --glass-reach: var(--corner-reach, 1);
+  --glass-roundness: var(--corner-round, 1);
   --glass-line: color-mix(in srgb, var(--glass-ink) 12%, transparent);
   color: var(--glass-text);
   background-color: var(--glass-tint-sheet);
@@ -576,11 +673,81 @@ code,
 
 .popover .item .n {
   font-size: var(--fs-200);
-  color: color-mix(in srgb, var(--glass-text) 52%, transparent);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
 }
 
 .popover .item.on {
   font-weight: 550;
+}
+
+.popover .switch {
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--glass-ink) 20%, transparent);
+  transition: background 180ms var(--ease);
+}
+
+.popover .switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 220ms var(--spring);
+}
+
+.popover .switch.on {
+  background: var(--accent);
+}
+
+.popover .switch.on::after {
+  transform: translateX(14px);
+}
+
+.popover .legend {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-200);
+  font-weight: 500;
+  line-height: var(--lh-tight);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
+}
+
+.popover .segments {
+  display: flex;
+  padding: 3px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--glass-ink) 8%, transparent);
+}
+
+.popover .segment {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 var(--s-1);
+  border: 0;
+  border-radius: 8px;
+  font-size: var(--fs-200);
+  background: none;
+}
+
+.popover .segment.on,
+.popover .segment.on:hover:not(:disabled) {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover .switch,
+  .popover .switch::after {
+    transition: none;
+  }
 }
 
 /* The two marks: a box for "these as well", a bare tick for "this one". */
@@ -628,7 +795,7 @@ code,
 
 .popover .quiet {
   font-size: var(--fs-200);
-  color: color-mix(in srgb, var(--glass-text) 60%, transparent);
+  color: color-mix(in srgb, var(--glass-text) 84%, transparent);
 }
 
 .badge {
@@ -641,6 +808,7 @@ code,
   font-size: 10px;
   font-weight: 700;
   line-height: 17px;
+  text-shadow: none;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -675,7 +843,7 @@ code,
 
 .shell.bare .main {
   padding: calc(var(--header-top) + var(--header-h) + var(--page-top))
-    var(--page-inset) var(--page-inset);
+    var(--page-right) calc(var(--page-inset) + var(--foot-h, 0px)) var(--page-inset);
 }
 
 .side {
@@ -692,6 +860,15 @@ code,
   z-index: 10;
 }
 
+/* Every section of the sidebar opens the same way. */
+.side h2 {
+  margin: var(--s-4) 0 var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-300);
+  font-weight: 600;
+}
+
 .main {
   padding: var(--s-4) var(--s-5) var(--s-5);
 }
@@ -705,6 +882,31 @@ code,
 
 .canvas[hidden] {
   display: none;
+}
+
+/* `painter.js`'s picture of the sheet. The tiles lie over it. */
+.painted {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* A day that changes rows takes its name out past the side with it. */
+.canvas.zooming {
+  overflow-x: clip;
+}
+
+/* Between two sizes it draws the sheet alone, but for the days' names, which are other
+   elements while they move. Out of the page and not just unseen: a tile that is only hidden
+   has all its parts styled again, and one that is only covered is still drawn. */
+.zooming > :is(.tile, .day:not(.adrift)) {
+  display: none;
+}
+
+.day.adrift {
+  will-change: transform, opacity;
+  pointer-events: none;
 }
 
 .sentinel {
@@ -739,6 +941,21 @@ code,
   background-position: center;
 }
 
+/* The painter's picture is underneath, so an empty tile lets it through. */
+.tile.backed .tile-photo {
+  background-color: transparent;
+}
+
+/* So is a stack's deck, until the tile's own cards are all in: see `deal` in sheet.js. */
+.tile.backed:not(.loaded.dealt) .print {
+  visibility: hidden;
+}
+
+.tile.stacked.backed:not(.loaded.dealt) .tile-photo,
+.tile.stacked.backed:not(.loaded) .tile-photo::after {
+  box-shadow: none;
+}
+
 .tile img {
   width: 100%;
   height: 100%;
@@ -746,13 +963,158 @@ code,
   display: block;
 }
 
+/* No fade: it delays every photograph, and a screenful fading at once is a layer each. */
 .tile-photo img {
   opacity: 0;
-  transition: opacity 140ms var(--ease);
 }
 
 .tile.loaded .tile-photo img {
   opacity: 1;
+}
+
+/* The large picture, over the thumbnail. */
+.tile-photo img + img {
+  position: absolute;
+  inset: 0;
+}
+
+/* ---------------------------------------------------------------- headings */
+
+/* A day's name over its photographs, in the count's lettering and on the page itself: one
+   line however the day falls, so the rows keep one distance all the way down. */
+.day {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-1);
+  white-space: nowrap;
+  contain: layout size style;
+}
+
+.day button {
+  flex: none;
+  height: var(--ctl-sm);
+  min-height: 0;
+}
+
+.day-name {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-300);
+  font-weight: 400;
+  white-space: pre;
+  color: var(--dim);
+  transition: color 120ms var(--ease);
+}
+
+.day-name strong {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+button.day-name:hover:not(:disabled) {
+  background: none;
+  color: var(--text);
+}
+
+/* The tick that takes the whole day, there only while selecting. Drawn like a tile's. */
+.day-all {
+  position: relative;
+  width: var(--ctl-sm);
+  padding: 0;
+  border: 0;
+  background: none;
+  visibility: hidden;
+}
+
+.day-all::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1.5px solid var(--dim);
+  border-radius: 5px;
+}
+
+.day-all:hover::before {
+  border-color: var(--text);
+}
+
+.canvas.selecting .day-all {
+  visibility: visible;
+}
+
+.day-all:is([data-state="all"], [data-state="some"])::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.day-all:is([data-state="all"], [data-state="some"])::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 6px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--accent-ink);
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+}
+
+.day-all[data-state="some"]::after {
+  left: 7px;
+  top: 10px;
+  width: 9px;
+  height: 0;
+  border-width: 0 0 2px;
+  rotate: none;
+}
+
+/* A date beside its day, in a column of its own against the first photograph. */
+.day.beside {
+  contain: strict;
+}
+
+.beside .day-name {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: start;
+  justify-content: end;
+  justify-items: end;
+  width: 100%;
+  height: 100%;
+  padding-right: 3px;
+  font-size: var(--fs-200);
+  line-height: 16px;
+  color: color-mix(in srgb, var(--text) 58%, transparent);
+}
+
+.beside .date,
+.beside .first .month {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.beside .date {
+  font-size: var(--fs-400);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The month once to a row, and wherever it changes. */
+.beside .day-name:not(.first, .leads) .month {
+  display: none;
+}
+
+.beside .day-all {
+  position: absolute;
+  right: 0;
+  bottom: 0;
 }
 
 /* ------------------------------------------------------------------ stacks */
@@ -783,6 +1145,11 @@ code,
   transform: var(--rest);
 }
 
+/* Shown while the sheet was moving: in its place at once. Pointing at it still opens it. */
+.tile:not(:hover) .print.prompt {
+  transition: none;
+}
+
 /* Depth: the further back the card, the less light reaches it. `--deep` is 1 for the
    card behind the cover, 2 for the next. */
 .print::after {
@@ -810,13 +1177,6 @@ code,
   border-radius: 5px;
 }
 
-/* A playing card's white border, drawn inside the edge so the photograph keeps its place. */
-.framed .tile.stacked .tile-photo,
-.framed .tile.stacked .print {
-  outline: 3px solid #f6f4ef;
-  outline-offset: -3px;
-}
-
 .tile.stacked .tile-photo {
   box-shadow: var(--print-edge), var(--print-shadow);
 }
@@ -833,41 +1193,46 @@ code,
   transition-delay: calc(50ms + var(--deep) * 16ms);
 }
 
-/* How many photographs a stack holds, beside a little drawing of one. The hairline is
-   what separates it from a photograph as dark as itself. */
+/* How many photographs a stack holds. The cards already say that it is one, so the count
+   waits to be pointed at and leaves the photograph alone. The shadow is what keeps it
+   legible on a white one. */
 .tally-chip {
   position: absolute;
-  right: 8px;
+  z-index: 1; /* over the wash of a selected one */
+  right: 9px;
   bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 8px 0 7px;
-  border-radius: var(--r-pill);
   font-size: var(--fs-200);
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: #fff;
-  background: rgba(12, 12, 16, 0.64);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.7),
+    0 1px 6px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transition: opacity 200ms var(--ease);
   pointer-events: none;
 }
 
-.tally-chip[hidden] {
-  display: none;
+.tile:hover .tally-chip,
+.tile:focus-visible .tally-chip {
+  opacity: 1;
+  transition-delay: 50ms;
 }
 
-.tally-chip svg {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.2;
-  stroke-linecap: round;
-  opacity: 0.8;
+/* Where the arrow keys are. In the gap around the photograph, over its neighbours. */
+.tile:focus-visible {
+  z-index: 3;
+  outline: none;
+}
+
+.tile:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 3px solid var(--accent);
+  border-radius: 7px;
+  pointer-events: none;
 }
 
 /* The photograph a day was opened from. */
@@ -945,7 +1310,8 @@ code,
   font-family: var(--mono);
   font-size: 10px;
   line-height: 1.35;
-  color: var(--text-2);
+  /* Its own ground is dark in both themes, so its ink is too. */
+  color: #e6e7ec;
   background: linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.82));
   word-break: break-all;
   max-height: 100%;
@@ -964,45 +1330,85 @@ code,
 
 /* The two corner chips. One decides this file and the other decides the
    directory it is in, so they sit in opposite corners and cannot be reached by
-   the same mis-click. */
+   the same mis-click. Their faces are drawn here over sheet.js's short words. */
 .chip,
 .dirchip {
   position: absolute;
   top: 5px;
-  min-height: 0;
-  padding: 2px 7px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.4;
-  border-radius: var(--r-1);
-  color: var(--text-2);
+  min-width: var(--ctl-sm);
+  min-height: var(--ctl-sm);
+  padding: 0 5px;
+  font-size: 0;
+  border-radius: var(--r-pill);
+  color: #fff;
   background: rgba(0, 0, 0, 0.68);
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(6px);
+}
+
+.chip:hover:not(:disabled),
+.dirchip:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.88);
+  border-color: #fff;
 }
 
 .chip {
   right: 5px;
-  min-width: 22px;
 }
 
 .dirchip {
   left: 5px;
 }
 
-.chip[data-state="include"] {
+/* Unset: a minus in a ring for the file, the same on a folder for the directory. */
+.chip[data-state="none"]::before,
+.dirchip::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='M5 8h6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.dirchip::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 12.5v-9h4l1.5 2h7.5v7zM5.5 9h5'/%3E%3C/svg%3E");
+}
+
+.chip[data-state="include"]::before {
+  content: "Kept";
+  font: 600 var(--fs-100) / 1 var(--font);
+}
+
+.chip[data-state="exclude"]::before {
+  content: "Excluded";
+  font: 600 var(--fs-100) / 1 var(--font);
+}
+
+.chip[data-state="include"],
+.chip[data-state="include"]:hover {
   background: var(--keep);
   color: #fff;
   border-color: var(--keep);
 }
 
+/* Narrow enough to clear the folder chip on a tall tile. */
+.chip:not([data-state="none"]) {
+  padding: 0 4px;
+}
+
 /* Red means the saved rules already exclude that folder, which is also when it
    is disabled. */
 .chip[data-state="exclude"],
+.chip[data-state="exclude"]:hover,
 .dirchip[data-state="exclude"] {
   background: var(--drop);
   color: #fff;
   border-color: var(--drop);
+}
+
+.dirchip[data-state="exclude"]:disabled {
+  opacity: 1;
 }
 
 /* The grid's tickbox. Present on every tile ever created and shown only while
@@ -1016,19 +1422,24 @@ code,
 .tick {
   display: none;
   position: absolute;
-  top: 5px;
-  left: 5px;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--r-1);
-  border: 1.5px solid rgba(255, 255, 255, 0.75);
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(6px);
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  /* White inside a dark hairline, so one of the two shows on any photograph. */
+  border: 1.5px solid #fff;
+  background: rgba(12, 12, 16, 0.4);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
   pointer-events: none;
 }
 
 .canvas.selecting .tick {
   display: block;
+}
+
+.canvas.selecting .tile:hover .tick {
+  background: rgba(12, 12, 16, 0.64);
 }
 
 /* Selected: the accent, and a check drawn as two borders rather than a glyph, so
@@ -1041,25 +1452,33 @@ code,
 .canvas.selecting .tile[data-selected="on"] .tick::after {
   content: "";
   position: absolute;
-  left: 5px;
-  top: 1px;
-  width: 4px;
-  height: 9px;
+  left: 6px;
+  top: 2px;
+  width: 7px;
+  height: 12px;
   border: solid var(--accent-ink);
-  border-width: 0 2px 2px 0;
+  border-width: 0 2.5px 2.5px 0;
   transform: rotate(45deg);
 }
 
-/* The tile itself says so too. A tickbox 18px across is not legible across a
-   sheet of two hundred tiles, and the selected set is the thing being read. Drawn over
-   the photograph: an outline on the tile is painted under it. */
+/* The photograph itself says so too: a tick is not legible across two hundred tiles. A
+   wash reads from further off than a frame does, so the frame can be fine. Drawn over the
+   photograph: an outline on the tile is painted under it. */
 .canvas.selecting .tile[data-selected="on"] .tile-photo::after {
   content: "";
   position: absolute;
   inset: 0;
-  border: 3px solid var(--accent);
+  border: 2px solid var(--accent);
   border-radius: inherit;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: none;
   pointer-events: none;
+}
+
+/* The whole stack is selected and not only its cover. */
+.canvas.selecting .tile[data-selected="on"] .print::after {
+  background: var(--accent);
+  opacity: 0.5;
 }
 
 /* A drag across tiles is a gesture, not a text selection, and the browser will
@@ -1103,22 +1522,56 @@ h1 {
   max-width: 78ch;
 }
 
-.status {
-  position: fixed;
-  left: calc(var(--side) + var(--s-3));
-  bottom: var(--s-3);
-  max-width: calc(100vw - var(--side) - var(--s-6));
-  padding: var(--s-2) var(--s-3);
-  font-weight: 500;
-  background: var(--error);
-  color: #fff;
-  border-radius: var(--r-2);
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.7);
-  z-index: 20;
+/* The menus' frost with the page's own ground laid in it: these lines come up over
+   whatever photograph is at the foot of the window, a white sky included. */
+.glass.foot {
+  background-color: var(--glass-tint-sheet);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--bg) 30%, transparent) 0 0
+  );
+  backdrop-filter: var(--glass-pre, ) blur(var(--glass-blur-sheet))
+    saturate(var(--glass-saturate, 130%)) brightness(var(--glass-bright-sheet))
+    var(--glass-post, );
 }
 
-/* No sidebar to clear in grid mode. */
-.status.bare {
-  left: var(--page-inset);
-  max-width: calc(100vw - var(--page-inset) * 2 - var(--s-4));
+/* What was just done, and what went wrong: over an open photograph, and clear of the bar
+   of actions that shares the foot of the window with it. */
+.status {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(20px + var(--foot-h, 0px));
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  pointer-events: none;
+  transition: bottom 180ms var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status {
+    transition: none;
+  }
+}
+
+.status.above {
+  bottom: 76px;
+}
+
+.status.beside {
+  left: var(--side);
+}
+
+/* Signing out of the hosted site: nothing of the library is on the screen while it does. */
+html.leaving body > * {
+  display: none !important;
+}
+html.leaving body::after {
+  content: "Signing out…";
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
 }

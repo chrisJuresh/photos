@@ -165,6 +165,10 @@ class Site:
         for name in (
             "checkpoints/dinov2_vits14_pretrain.pth",
             "checkpoints/47534e2_face_detection_yunet_2023mar.onnx",
+            "checkpoints/47534e2_face_recognition_sface_2021dec.onnx",
+            "checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth",
+            "checkpoints/photolib_taste_1.pth",
+            "checkpoints/photolib_best_1.pth",
             "checkpoints/unrelated.pth",
             "facebookresearch_dinov2_main/hubconf.py",
             "facebookresearch_dinov2_main/dinov2/hub/__init__.py",
@@ -356,9 +360,16 @@ def test_rows_still_in_the_wal_are_in_the_snapshot(site, place, tmp_path):
 
 def test_the_weights_are_the_ones_the_stacking_pass_loads():
     looks = pytest.importorskip("photolib.looks")
+    people = pytest.importorskip("photolib.people")
+    taste = pytest.importorskip("photolib.taste")
+    best = pytest.importorskip("photolib.best")
     assert set(backup.MODEL_FILES) == {
         f"checkpoints/{looks.MODEL}_pretrain.pth",
         f"checkpoints/{looks.FACE_FILE}",
+        f"checkpoints/{people.FACE_FILE}",
+        f"checkpoints/{people.BODY_FILE}",
+        f"checkpoints/{taste.MODEL_FILE}",
+        f"checkpoints/{best.MODEL_FILE}",
     }
 
 
@@ -800,3 +811,40 @@ def test_the_command_line(site, tmp_path, monkeypatch, capsys):
     assert backup.main(["--target", str(site.library.vault / "x"), "--init"]) == 2
     with pytest.raises(SystemExit):
         backup.main(["--only", "everything"])
+
+
+def test_only_a_real_backup_of_the_photographs_updates_immich(site, tmp_path, monkeypatch):
+    root = tmp_path / "copy"
+    config = dataclasses.replace(site.config, backup_target=str(root))
+    monkeypatch.setattr(backup, "load", lambda: config)
+    updated = []
+    monkeypatch.setattr(backup.immich, "mirror_library", updated.append)
+
+    backup.main(["--target", str(root), "--init", "--only", "photos"])
+    backup.main(["--only", "photos", "--dry-run"])
+    backup.main(["--only", "thumbs"])
+    assert updated == []
+    assert backup.main(["--only", "photos"]) == 0
+    assert updated == [config]
+
+
+def test_a_backup_updates_the_website_once_there_is_one(site, tmp_path, monkeypatch, capsys):
+    from photolib import publish
+
+    config = dataclasses.replace(site.config, backup_target=str(tmp_path / "copy"))
+    monkeypatch.setattr(backup, "load", lambda: config)
+    monkeypatch.setattr(backup.immich, "mirror_library", lambda config: None)
+    updated = []
+
+    def run(config):
+        updated.append(config)
+        raise publish.PublishRefused("no server")
+
+    monkeypatch.setattr(publish, "run", run)
+    assert backup.main(["--init", "--only", "photos"]) == 0
+    assert updated == []
+
+    publish.library_key(backup.hosted_root(config.catalog_db), make=True)
+    assert backup.main(["--only", "photos"]) == 0  # the backup stands
+    assert updated == [config]
+    assert "not brought up to date: no server" in capsys.readouterr().out

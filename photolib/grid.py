@@ -7,6 +7,7 @@
     GET  /api/facets                                      what can be filtered by
     GET  /t/<sha256>.webp                                 a thumbnail, immutable
     GET  /d/<sha256>.webp                                 a 1536px substrate, ditto
+    GET  /g?s=<sha256>.<sha256>...                        up to 64 textures, `pack`
     POST /api/reveal {"id": N} | {"origin": N}            select its files in Explorer
     GET  /api/triage/*                                    the survey, read-only
     POST /api/triage/*                                    the only writes there are
@@ -75,8 +76,8 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
-from photolib import browse, db, import_api, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
-from photolib.config import load, substrate_path, thumb_path
+from photolib import browse, db, import_api, pack, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
+from photolib.config import load, pack_root, substrate_path, thumb_path
 from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
 DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review API
@@ -128,6 +129,9 @@ THUMB_ROUTE = re.compile(r"^/t/([0-9a-f]{64})\.webp$")
 # rather than a fall back to the other one.
 SUBSTRATE_ROUTE = re.compile(r"^/d/([0-9a-f]{64})\.webp$")
 
+# The whole query string of /g: 1 to 64 hashes and nothing else.
+TEXTURES_QUERY = re.compile(r"s=([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,63})")
+
 LIMIT_VALUE = re.compile(r"^[0-9]{1,5}$")
 PHOTO_ID = re.compile(r"^[0-9]{1,18}$")
 
@@ -144,6 +148,9 @@ MAX_TOTALS = 512
 # rarely has more than a handful of views in flight; the only cost of evicting
 # the wrong one is one re-read.
 MAX_ASSIGNMENTS = 32
+
+# More than the catalog, and the most SQLite will map unless it is built otherwise.
+MMAP_BYTES = 2_147_418_112
 
 MAX_REVEAL_BODY = 1024
 # A rule body carries a predicate value -- a directory path or an `in` list --
@@ -262,7 +269,7 @@ def parse_limit(values: list[str]) -> int:
 class Stack(NamedTuple):
     """One row of a stacked view."""
 
-    photo_id: int  # the first member's in this ordering, which is where the stack sits
+    photo_id: int  # of the member that places the stack: the first, or the cover if `by_cover`
     key: object  # that member's sort key, which a keyset cursor compares
     members: tuple
     name: str  # stable across filters, sorts and rebuilds, unlike the ids
@@ -275,6 +282,7 @@ def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
     The cover is the member the owner chose, else the best-scoring one present, so a
     filter that hides the cover promotes the next best.
     """
+    sort = query.ordering
     sql, params = browse.assignment_sql(query)
     stacks: dict[str, list] = {}
     for photo_id, key, name, chosen, score in conn.execute(sql, params):
@@ -286,10 +294,15 @@ def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
         stack[2].append(photo_id)
         if rank > stack[4]:
             stack[3], stack[4] = photo_id, rank
-    return tuple(
+            if sort.by_cover:
+                stack[0], stack[1] = photo_id, key
+    placed = [
         Stack(photo_id, key, tuple(members), name, cover)
         for name, (photo_id, key, members, cover, _) in stacks.items()
-    )
+    ]
+    if sort.by_cover:
+        placed.sort(key=lambda stack: (stack.key, stack.photo_id), reverse=sort.descending)
+    return tuple(placed)
 
 
 def _photo(row) -> dict:
@@ -301,6 +314,7 @@ def _photo(row) -> dict:
         # Always present, null until step 9 computes ThumbHash. A key that
         # gains a value is not a contract change; a key that appears is.
         "th": base64.b64encode(row[4]).decode("ascii") if row[4] is not None else None,
+        "d": browse.day_in(row[5]),  # null when undated
     }
 
 
@@ -357,14 +371,14 @@ def _assigned(
 
     Every sort takes this path: a stack's members can sit anywhere in an ordering,
     so there is no run to collapse as a page streams. `stacks` is every stack in
-    this sort's order, first member first, read once per view — see
+    this sort's order, read once per view — see
     `GridServer.assignment`. Paging is then a slice, which is what returns a stack
     whole on one page, and the cursor is found by walking to it rather than by
     looking it up, so a key that survived a round trip through the query string
     compares the way SQL would.
 
-    The cursor is the first member's `(key, id)` and not the cover's, because it
-    is the ordering it has to compare against: the drawn frame is chosen from
+    The cursor is the `(key, id)` of the member that places the stack, which is the
+    cover only on a `by_cover` sort: on the others the drawn frame is chosen from
     readings the ordering knows nothing about, and could sit anywhere in it.
     """
     start = 0
@@ -397,7 +411,7 @@ def _by_id(conn: sqlite3.Connection, ids: list[int]) -> dict:
     if not ids:
         return {}
     sql = (
-        "SELECT p.id, f.sha256, f.width, f.height, f.thumbhash "
+        "SELECT p.id, f.sha256, f.width, f.height, f.thumbhash, p.sort_key "
         "FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256 "
         f"WHERE p.id IN ({', '.join('?' * len(ids))})"
     )
@@ -565,6 +579,7 @@ class GridServer(ThreadingHTTPServer):
         self.imports = import_api.ImportJob(
             permitted=lambda: serves_config(self.roots), after=self.invalidate
         )
+        self.textures = pack.Reader(pack_root(roots.thumb_root))
         self._local = threading.local()
         self._facets: dict | None = None
         self._totals: dict[browse.Query, int] = {}
@@ -590,6 +605,9 @@ class GridServer(ThreadingHTTPServer):
         if conn is None:
             conn = db.connect(self.roots.catalog_db, self.roots.state_db, read_only=True)
             conn.execute("PRAGMA query_only = ON")
+            # Read from the system's own copy of the file. SQLite's 2 MB cache holds far less
+            # than one pass over the tiles, and every connection would start with it empty.
+            conn.execute(f"PRAGMA mmap_size = {MMAP_BYTES}")
             self._local.conn = conn
         return conn
 
@@ -666,6 +684,12 @@ class GridServer(ThreadingHTTPServer):
                     del self._assignments[next(iter(self._assignments))]
                 self._assignments[query] = build_assignment(self.connection(), query)
             return self._assignments[query]
+
+    def warm(self) -> None:
+        """Count and stack the view a browser opens on, which takes about a second."""
+        view = browse.parse({"stack": [browse.STACK_ON]}, kinds=parse_kinds([]))
+        self.total(view)
+        self.assignment(view)
 
     def invalidate(self) -> None:
         """Drop everything memoised from the tile set. Called by a finished rebuild.
@@ -785,6 +809,8 @@ class GridHandler(BaseHTTPRequestHandler):
         elif substrate:
             sha256 = substrate.group(1)
             self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256)
+        elif path == "/g":
+            self._textures(query)
         elif path == REBUILD_ROUTE:
             self._json(200, self.server.rebuild.status())
         elif path.startswith("/api/import"):
@@ -923,6 +949,21 @@ class GridHandler(BaseHTTPRequestHandler):
                 ("Cache-Control", "private, max-age=31536000, immutable"),
                 ("ETag", etag),
             ),
+        )
+
+    def _textures(self, query: str) -> None:
+        """A flag byte per hash, 1 if it is packed, then the textures of those that are."""
+        asked = TEXTURES_QUERY.fullmatch(query)
+        if asked is None:
+            self._fail(400, "s")
+            return
+        tiles = self.server.textures.read(asked.group(1).split("."))
+        flags = bytes(tile is not None for tile in tiles)
+        self._respond(
+            200,
+            b"".join([flags, *(tile for tile in tiles if tile is not None)]),
+            # Not stored: one that is absent now may be packed a moment later.
+            (("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")),
         )
 
     def _json_body(self, max_bytes: int) -> dict | None:
@@ -1173,6 +1214,7 @@ def main(argv: list[str] | None = None) -> int:
     # in front of the first paint the reader sees.
     totals = server.kind_totals()
     dimensions = server.facets()["dimensions"]
+    threading.Thread(target=server.warm, daemon=True).start()
     print(f"grid on {url}")
     print(f"  host allowlist  {sorted(server.allowed_hosts)}")
     print(f"  catalog         {roots.catalog_db}")
@@ -1193,6 +1235,9 @@ def main(argv: list[str] | None = None) -> int:
         "  rebuild         "
         + ("available from triage" if serves_config(roots) else "refused: not the configured databases")
     )
+    # `photolib.pack` reads config.toml for itself too.
+    packing = pack.start() if serves_config(roots) else None
+    print("  textures        " + ("being brought up to date" if packing else "left as they are"))
     if args.open:
         import webbrowser
 
