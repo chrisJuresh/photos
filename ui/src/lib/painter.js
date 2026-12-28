@@ -61,8 +61,8 @@ layout(location=3) in vec4 look; // layer, radius, how deep in its stack or -1, 
 layout(location=4) in vec3 flat_;
 layout(location=5) in vec2 parts; // how much of its height is drawn, here and there
 uniform vec2 size;
-uniform vec3 from; // how much larger than packed, and how far across and down
-uniform vec3 to;
+uniform float from; // how far down each arrangement is
+uniform float to;
 uniform float turn; // how far on the way there, 0 to 1
 uniform float spread; // above 0, shadows are being drawn and not photographs
 flat out float seen;
@@ -74,10 +74,8 @@ flat out vec3 colour;
 flat out float deep;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-  vec4 box = mix(
-    vec4(here.xy * from.x + from.yz, here.zw * from.x),
-    vec4(there.xy * to.x + to.yz, there.zw * to.x), turn);
-  float drawn = mix(parts.x * from.x, parts.y * to.x, turn);
+  vec4 box = mix(here + vec4(0.0, from, 0.0, 0.0), there + vec4(0.0, to, 0.0, 0.0), turn);
+  float drawn = mix(parts.x, parts.y, turn);
   float layer = look.x;
   // A shadow is only seen on the cards above, so the foot of the box casts none.
   float tall = spread > 0.0 ? min(drawn, look.y * 2.0) : drawn;
@@ -88,7 +86,8 @@ void main() {
   spot = p - box.xy - box.zw * 0.5;
   at = vec3(spot / box.zw * mix(crops.xy, crops.zw, turn) + 0.5, layer);
   deep = look.z;
-  seen = look.w < 0.0 ? 1.0 - turn : look.w > 0.0 ? turn : 1.0;
+  // As glide.js has it.
+  seen = look.w == 0.0 ? 1.0 : smoothstep(0.0, 1.0, (look.w < 0.0 ? 1.0 - turn : turn) * 1.3 - 0.3);
   extent = box.zw * 0.5;
   radius = look.y;
   colour = flat_;
@@ -241,7 +240,6 @@ export function createPainter(host, options) {
   const toAt = uniform("to");
   const turnAt = uniform("turn");
   const spreadAt = uniform("spread");
-  gl.uniform3f(fromAt, 1, 0, 0);
   const standing = gl.createBuffer(); // what `paint` last drew
   gl.bindBuffer(gl.ARRAY_BUFFER, standing);
   for (const at of ATTRIBUTES.keys()) {
@@ -560,16 +558,16 @@ export function createPainter(host, options) {
   /**
    * The window alone, `top` down the sheet, while the grid goes from one size to another.
    * `near` is every photograph near it with its box in two arrangements, as `join` makes it,
-   * counted down from `down` in each. Each arrangement is enlarged by its `scale` and has that
-   * place `pan` below the top of the window and `across` from the side of the sheet, and the
-   * picture is `turn` of the way from the first to the second. `rest` when it is over.
+   * counted down from `down` in each. Each arrangement has that place `pans` below the top of
+   * the window, and the picture is `turn` of the way from the first to the second. `rest` when
+   * it is over.
    *
    * @param {{near: any[], items: any[], look: string, down: number[]}} sheet
-   * @param {{scale: number, across: number, pan: number}[]} cameras
+   * @param {number[]} pans
    * @param {number} turn
    * @param {{width: number, top: number, vh: number}} view
    */
-  function glide(sheet, cameras, turn, { width, top, vh }) {
+  function glide(sheet, pans, turn, { width, top, vh }) {
     if (dead) return;
     const dpr = window.devicePixelRatio || 1;
     surface.hidden = false;
@@ -589,10 +587,8 @@ export function createPainter(host, options) {
       flow = { near: sheet.near, set: gather(sheet.near, sheet.items, sheet.look, ...sheet.down) };
       gl.bufferData(gl.ARRAY_BUFFER, flow.set.data, gl.STATIC_DRAW);
     }
-    [fromAt, toAt].forEach((camera, i) => {
-      const { scale, across, pan } = cameras[i];
-      gl.uniform3f(camera, scale, across * dpr, (pan + top - at) * dpr);
-    });
+    gl.uniform1f(fromAt, (pans[0] + top - at) * dpr);
+    gl.uniform1f(toAt, (pans[1] + top - at) * dpr);
     gl.uniform1f(turnAt, turn);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.SCISSOR_TEST);
@@ -603,7 +599,7 @@ export function createPainter(host, options) {
 
   function rest() {
     flow = null;
-    gl.uniform3f(fromAt, 1, 0, 0);
+    gl.uniform1f(fromAt, 0);
     gl.uniform1f(turnAt, 0);
     stale = true;
   }

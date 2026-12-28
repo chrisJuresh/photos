@@ -879,6 +879,11 @@ code,
   pointer-events: none;
 }
 
+/* A day that changes rows takes its name out past the side with it. */
+.canvas.zooming {
+  overflow-x: clip;
+}
+
 /* Between two sizes it draws the sheet alone, but for the days' names, which are other
    elements while they move. Out of the page and not just unseen: a tile that is only hidden
    has all its parts styled again, and one that is only covered is still drawn. */

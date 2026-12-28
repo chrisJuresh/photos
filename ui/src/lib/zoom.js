@@ -7,6 +7,17 @@ import { TARGET_H } from "./layout.js";
 // every press looks like the same amount. The slider between them stops anywhere.
 export const SIZES = [95, 125, 165, TARGET_H, 290, 380];
 
+// The sizes the photographs come to rest at: those, and one between each two. A row is up to
+// a fifth taller or shorter than asked for anyway, so nothing finer would show.
+export const RUNGS = SIZES.flatMap((size, i) => (i ? [Math.round(Math.sqrt(SIZES[i - 1] * size)), size] : [size]));
+
+/** The nearest of them.
+ * @param {number} size */
+export function settled(size) {
+  const off = (one) => Math.abs(Math.log(one / size));
+  return RUNGS.reduce((best, one) => (off(one) < off(best) ? one : best));
+}
+
 const LEAST = SIZES[0];
 const MOST = SIZES[SIZES.length - 1];
 
