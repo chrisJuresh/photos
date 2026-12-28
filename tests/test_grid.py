@@ -881,6 +881,21 @@ def test_an_alternate_sort_moves_a_stack_without_changing_what_it_draws(stacked)
     assert set(drawn) == set(by_time) and drawn != by_time
 
 
+@pytest.mark.parametrize("sort, sign", [("best", -1), ("worst", 1)])
+def test_a_quality_sort_places_a_stack_by_the_cover_it_shows(stacked, sort, sign):
+    """Not by its best member, which would put a stack high for a photograph nobody sees."""
+    scores = {row[0]: synthetic.taste(row) for row in stacked.rows if row[7] is not None}
+    covers = expected_covers(stacked.rows)
+    order = sorted(covers.values(), key=lambda cover: (sign * scores[cover], sign * cover))
+    for limit in (1000, 1, 7):
+        walked = walk_stacked(stacked.port, f"stack=on&sort={sort}", limit=limit)
+        assert [photo_id for photo_id, _ in walked] == order, limit
+
+    best = {stack: max(scores.get(member, -9) for member in members)
+            for stack, members in expected_stacks(stacked.rows).items()}
+    assert any(best[stack] != scores[cover] for stack, cover in covers.items())
+
+
 def test_a_bracket_is_drawn_as_the_sharpest_frame_of_its_middle_exposure(stacked):
     """The rule, on the first burst: three exposures a stop apart, ids 1-3 in
     capture order, and the sharpest of them is the brightest. So the frame drawn

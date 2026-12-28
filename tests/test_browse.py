@@ -53,6 +53,11 @@ TILES = [
 # no `res` option does.
 RESOLUTION = {1: "huge", 2: "large", 4: "icon", 5: "medium", 6: "small", 7: "huge", 8: "medium"}
 
+# `photolib.taste`'s scores, in another order than the quality scalar's and as long as the
+# model's own. The video has none.
+TASTE = {1: -0.16907051205635071, 2: 2.6051607131958008, 4: 0.5, 5: -3.2237024307250977,
+         6: 0.5, 7: 1.25, 8: 4.349644660949707}
+
 # Tiles holding a second file, which is what Phase 5's RAW+JPEG pairing produces.
 PAIRED = {1, 5}
 # `near_dup` rows for the tile's representative. Two groups of two.
@@ -99,6 +104,8 @@ def catalog(tmp_path_factory) -> sqlite3.Connection:
         conn.execute("INSERT INTO photo (id, rep_sha256, sort_key) VALUES (?, ?, ?)",
                      (photo_id, sha, sort_key))
         conn.execute("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)", (sha, photo_id))
+        if photo_id in TASTE:
+            conn.execute("INSERT INTO taste VALUES (?, 1, ?)", (sha, TASTE[photo_id]))
         if photo_id in PAIRED:
             # 'e' first, so a member sha cannot collide with a representative's:
             # every one of those is an id in hex and starts with a zero.
@@ -252,8 +259,9 @@ def test_kind_image_still_means_still_photography(catalog):
         # is a three-way tie broken by id, in the direction the key runs.
         ("biggest", [7, 2, 1, 5, 3, 8, 6, 4]),
         ("tiniest", [4, 6, 8, 3, 5, 1, 2, 7]),
-        ("best", [1, 7, 5, 2, 6, 4, 8, 3]),
-        ("worst", [3, 8, 4, 6, 2, 5, 7, 1]),
+        # Tile 3 is a video, which `taste` never scores: last either way.
+        ("best", [8, 2, 7, 6, 4, 1, 5, 3]),
+        ("worst", [5, 1, 4, 6, 7, 2, 8, 3]),
         ("sharpest", [8, 1, 7, 5, 2, 6, 4, 3]),
         ("softest", [3, 4, 6, 2, 5, 7, 1, 8]),
     ],
@@ -743,7 +751,7 @@ def test_an_unknown_level_is_refused_by_name(value):
 def test_the_sort_key_is_never_null(catalog):
     """A NULL sort key makes `(key, id) < (?, ?)` unknown, and the page ends
     early with no error. Every sort coalesces, and tile 4 (no dimensions) and
-    tile 3 (no quality scalar) are the rows that prove it."""
+    tile 3 (no quality scalar and no taste) are the rows that prove it."""
     for name in browse.SORTS:
         sort = browse.SORTS[name]
         nulls = catalog.execute(
