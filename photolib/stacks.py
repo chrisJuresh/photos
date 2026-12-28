@@ -7,7 +7,7 @@ There are three rules, and the reader picks one:
 - `subject`: the same thing seen again, however the camera moved or was turned. Something
   that only looks like it is left out.
 - `row`: photographs that look alike, the same thing or not, taken one after another. One that
-  does not look like them ends the stack.
+  does not look like them ends the stack, but never parts photographs of the same subject.
 - `day`: photographs that look alike, from anywhere in the day.
 
 Two photographs score by how alike they look as a whole and in colour and layout (`looks`), and
@@ -425,13 +425,14 @@ def look_alike(
                 for which, table in enumerate((thing, look)))
         subject = group(thing, LEVELS["subject"], AVERAGE["subject"])
         row = runs(look, LEVELS["row"], AVERAGE["row"])
-        # What the other rules put together is together here too.
-        both = subject.copy()
+        # Something else in between parts what only looks alike, never the same subject. So each
+        # level holds together whatever the one before it does.
+        whole = subject.copy()
         for name in np.unique(row):
-            for one in np.unique(both[row == name]):
-                both[both == one] = both[np.argmax(row == name)]
-        found = {"subject": subject, "row": row,
-                 "day": group(look, LEVELS["day"], AVERAGE["day"], both)}
+            for one in np.unique(whole[row == name]):
+                whole[whole == one] = whole[np.argmax(row == name)]
+        found = {"subject": subject, "row": whole,
+                 "day": group(look, LEVELS["day"], AVERAGE["day"], whole)}
         for level, mine in found.items():
             _, first = np.unique(mine, return_index=True)
             labels[level][shots] = shots[first[np.unique(mine, return_inverse=True)[1]]]

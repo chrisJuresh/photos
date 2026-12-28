@@ -86,13 +86,32 @@ def test_no_stack_reaches_into_another_day():
     assert drawn(photos, "day") == {frozenset({"am", "pm"}), frozenset({"next"})}
 
 
-def test_one_that_looks_different_in_between_ends_a_row_and_nothing_else():
+def tram_bar_tram(same: bool) -> dict[str, set[frozenset[str]]]:
+    """Two trams, a bar, and a tram: the first one again, or another that looks like it."""
     a, b = scene(1), scene(2)
     photos = [photo("a1", 0, near(a, 0.2)), photo("a2", 9, near(a, 0.2)),
-              photo("other", 20, near(b, 0.2), palette=9), photo("a3", 30, near(a, 0.2))]
-    assert drawn(photos, "row") == {frozenset({"a1", "a2"}), frozenset({"other"}), frozenset({"a3"})}
-    together = {frozenset({"a1", "a2", "a3"}), frozenset({"other"})}
-    assert drawn(photos, "day") == drawn(photos, "subject") == together
+              photo("bar", 20, near(b, 0.2), palette=9), photo("a3", 30, near(a, 0.2))]
+    said = {(one, "a3"): (same, True) for one in ("a1", "a2")}
+    found: dict[str, set[frozenset[str]]] = {}
+    for level, rows in stacks.assign(photos, said=said).items():
+        members: dict[str, set[str]] = {}
+        for name, stack, _ in rows:
+            members.setdefault(stack, set()).add(name)
+        found[level] = {frozenset(one) for one in members.values()}
+    return found
+
+
+def test_something_else_in_between_never_parts_the_same_subject():
+    found = tram_bar_tram(same=True)
+    whole = {frozenset({"a1", "a2", "a3"}), frozenset({"bar"})}
+    assert found == {"subject": whole, "row": whole, "day": whole}
+
+
+def test_something_else_in_between_ends_a_row_of_what_only_looks_alike():
+    found = tram_bar_tram(same=False)
+    apart = {frozenset({"a1", "a2"}), frozenset({"bar"}), frozenset({"a3"})}
+    assert found["subject"] == found["row"] == apart
+    assert found["day"] == {frozenset({"a1", "a2", "a3"}), frozenset({"bar"})}
 
 
 def test_two_things_that_look_alike_are_one_subject_only_where_their_parts_match():
@@ -121,7 +140,8 @@ def test_a_near_identical_shot_after_something_else_is_not_a_copy():
     a = scene(1)
     photos = [photo("a1", 0, a, phash=1), photo("other", 20, scene(2), palette=9),
               photo("a2", 40, near(a, 0.02), phash=1)]
-    assert len(drawn(photos, "row")) == 3
+    rows = stacks.assign(photos, said={("a1", "a2"): (False, True)})["row"]
+    assert len({stack for _, stack, _ in rows}) == 3
 
 
 def test_small_steps_do_not_chain_across_an_afternoon():
