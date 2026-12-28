@@ -7,12 +7,14 @@
   // The grid is the mode this opens in, and it has no sidebar: its chrome is the
   // fixed header, which carries the filters, the sort, and the way into triage.
   import { onMount, tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { api, count, debounce, sequencer } from "./lib/api.js";
   import { PHOTOS_ROOT, SCREENS, decisionOf, folderOf, isUnder } from "./lib/screens.js";
   import Counts from "./lib/Counts.svelte";
   import ContextMenu from "./lib/ContextMenu.svelte";
   import { dayLabel, rememberDates, restoreDates } from "./lib/day.js";
   import Header from "./lib/Header.svelte";
+  import PhoneHeader from "./lib/phone/PhoneHeader.svelte";
   import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
   import Probe from "./lib/Probe.svelte";
@@ -45,6 +47,10 @@
   // be judged. Read once from the path rather than kept in state — there is no
   // way into or out of it except the address bar, deliberately.
   const tuning = location.pathname === "/tune";
+
+  // A phone has a header of its own; every wider window has the one it always had.
+  const phone = new MediaQuery("(max-width: 640px), (max-height: 480px) and (pointer: coarse)");
+  const Chrome = $derived(phone.current ? PhoneHeader : Header);
 
   let mode = $state("grid");
   let index = $state(0);
@@ -1033,7 +1039,7 @@
 <svelte:window onpopstate={followUrl} {onkeydowncapture} />
 
 {#if mode === "grid"}
-  <Header
+  <Chrome
     {facets}
     {filters}
     {sort}
