@@ -254,8 +254,13 @@ def test_before_a_password_is_set_nobody_gets_in(site):
 
 def test_a_long_or_strange_form_is_refused(site):
     form = {"Origin": ORIGIN, "Content-Type": "application/x-www-form-urlencoded"}
-    assert site.ask("POST", "/login", body=b"password=" + b"x" * 9000, **form).status == 413
-    assert site.ask("POST", "/login", body=b"{}", Origin=ORIGIN, Content_Type="application/json").status == 415
+    # Refused by their headers. Their bodies are not sent, since closing on one that was
+    # never read can lose the answer.
+    head = f"POST /login HTTP/1.1\r\nHost: gallery.test\r\nOrigin: {ORIGIN}\r\n"
+    long = f"{head}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 9009\r\n\r\n"
+    assert raw(site, long.encode()).startswith(b"HTTP/1.1 413")
+    strange = f"{head}Content-Type: application/json\r\nContent-Length: 2\r\n\r\n"
+    assert raw(site, strange.encode()).startswith(b"HTTP/1.1 415")
     assert site.sign_in("").status == 400
     many = b"&".join(b"a=1" for _ in range(20))
     assert site.ask("POST", "/login", body=many, **form).status == 400
@@ -296,6 +301,12 @@ def test_a_form_that_trickles_is_given_up_on(site, monkeypatch):
     started = time.monotonic()
     assert raw(site, head).startswith(b"HTTP/1.1 408")
     assert time.monotonic() - started < 4
+
+
+def test_it_says_which_release_it_is(site, monkeypatch):
+    assert site.ask("GET", "/healthz").getheader("X-Commit") is None
+    monkeypatch.setattr(hosted, "COMMIT", "abc123")
+    assert site.ask("GET", "/healthz").getheader("X-Commit") == "abc123"
 
 
 def test_there_is_only_room_for_so_many_connections(site):

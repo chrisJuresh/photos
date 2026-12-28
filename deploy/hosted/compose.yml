@@ -4,8 +4,8 @@ name: gallery
 services:
   gallery:
     container_name: gallery
-    build: .
-    image: gallery:local
+    image: gallery:local # a release, once update.sh has fetched it
+    pull_policy: never
     command:
       - --data=/data
       - --sessions=/sessions
@@ -43,7 +43,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
     labels:
-      com.centurylinklabs.watchtower.enable: "false" # it is built here; there is nothing to pull
+      com.centurylinklabs.watchtower.enable: "false" # update.sh does it, and can go back
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }

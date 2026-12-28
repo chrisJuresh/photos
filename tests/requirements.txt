@@ -1,0 +1,10 @@
+# What the tests import, for a machine that has none of it: .github/workflows/release.yml.
+# The CPU build of torch, which is what PyPI has for Windows.
+cryptography==51.0.1
+numpy==2.4.6
+opencv-python-headless==5.0.0.93
+pillow==12.2.0
+pytest==9.1.1
+rawpy==0.27.0
+torch==2.12.1
+torchvision==0.27.1
