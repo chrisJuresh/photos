@@ -39,7 +39,7 @@ KINDS_FILE = "photolib_pets_1.pth"
 
 ANIMALS = range(16, 26)  # the detector's categories, bird to giraffe
 KINDS = ("bird", "cat", "dog", "small pet")  # what is kept; the last column of the weights is the rest
-PET = 0.2  # the least chance of being one of them
+PET = 0.4  # the least chance of being one of them: under it are flowers and gulls
 SIDES = (960, 1536)  # what the short and the long edge are brought to, at most
 SCORE = 0.3
 LEAST = 24  # pixels of the 1536 across
@@ -49,9 +49,11 @@ BATCH = 12
 EDGE = 1.1  # how much of what is round it is kept
 
 PLAIN, SURELY = 0.6, 0.8  # the least sure the detector was, and that it is a pet, of one that founds a group
-GROUPED = 0.75  # the mean likeness at which two groups are one animal
-JOINS = 0.7
-ALIKE = (0.65, 0.75, 0.85)  # taken for somebody named, likely them, nearly certain...
+# Measured on 169 pictures of one cockatiel and 72 of one terrier, beside 80 other birds and dogs.
+GROUPED = 0.7  # the mean likeness at which two groups are one animal
+JOINS = 0.65
+ALIKE = (0.55, 0.68, 0.78)  # taken for somebody named, likely them, nearly certain...
+ALIKE_BIRDS = (0.76, 0.84, 0.9)  # ...which any two birds nearly are to a network taught cats and dogs...
 SURENESS = (faces.LIKELY, 0.38, 0.45)  # ...on the scale `names.level` reads
 
 
@@ -331,12 +333,13 @@ def match(conn: sqlite3.Connection) -> int:
     count = 0
     for animal in _kinds(conn):
         ids, names, plain, vectors = _animals(conn, animal)
+        scale = ALIKE_BIRDS if animal == "bird" else ALIKE
         named = {
-            face: (person, float(np.interp(alike, ALIKE, SURENESS)))
-            for face, (person, alike) in faces.matched(conn, ids, names, plain, vectors, said, ALIKE[0]).items()}
-        sizes: dict[int | None, int] = {}
-        for face in ids.tolist():
-            sizes[grps[face]] = sizes.get(grps[face], 0) + 1
+            face: (person, float(np.interp(alike, scale, SURENESS)))
+            for face, (person, alike) in faces.matched(conn, ids, names, plain, vectors, said, scale[0]).items()}
+        photos: dict[int | None, set[str]] = {}
+        for face, (sha256, _) in zip(ids.tolist(), names):
+            photos.setdefault(grps[face], set()).add(sha256)
         # Who was where: only what the owner said or the likeness did, never another guess of this kind.
         whose = [said.get(name) or named.get(face, (None,))[0] for name, face in zip(names, ids.tolist())]
         times = np.array([when.get(sha256, np.nan) for sha256, _ in names])
@@ -344,7 +347,7 @@ def match(conn: sqlite3.Connection) -> int:
         present = {(names[row][0], person) for row, person in enumerate(whose) if person}
         for row in np.argsort(-plain.astype(int), kind="stable").tolist():
             face, name = int(ids[row]), names[row]
-            own = grps[face] is not None and sizes[grps[face]] > 1
+            own = grps[face] is not None and len(photos[grps[face]]) >= faces.OFTEN  # another animal, not a few odd views
             if whose[row] or name in said or own or times[row] != times[row] or not len(there):
                 continue
             near = [one for one in there[np.abs(times[there] - times[row]) <= faces.HOUR].tolist()

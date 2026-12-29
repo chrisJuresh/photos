@@ -82,7 +82,8 @@ def groups(conn: sqlite3.Connection) -> list[dict]:
     """The groups nobody has named, whoever looks like a friend first and then by size."""
     found: dict[int, dict] = {}
     for grp, face, sha256, friend, animal, _ in conn.execute(
-        f"SELECT f.grp, f.id, f.sha256, f.friend, f.animal, f.clear * min(f.h * 8, 1) {_UNNAMED} ORDER BY 6 DESC"
+        f"SELECT f.grp, f.id, f.sha256, f.friend, f.animal, f.clear * CASE WHEN f.animal IS NULL THEN 1 ELSE f.score END "
+        f"* min(f.h * CASE WHEN f.animal IS NULL THEN 8 ELSE 2 END, 1) {_UNNAMED} ORDER BY 6 DESC"
     ):
         one = found.setdefault(grp, {"grp": grp, "friend": False, "animal": animal, "faces": [], "shas": set(), "count": 0})
         one["friend"] |= bool(friend)

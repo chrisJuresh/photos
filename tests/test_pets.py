@@ -61,7 +61,7 @@ def test_an_animal_is_looked_for_once_and_kept_beside_the_faces(conn, tmp_path):
     models = {
         "finder": finder,
         "describer": lambda: lambda squares: np.ones((len(squares), SIZE)) * (1 + squares[:, 0, 0, :1]),
-        "teller": lambda: lambda vectors: np.array([[0, 0.3, 0, 0, 0.7] if one[0] == 1 else [0.1, 0, 0, 0, 0.9] for one in vectors]),
+        "teller": lambda: lambda vectors: np.array([[0, 0.5, 0, 0, 0.5] if one[0] == 1 else [0.1, 0, 0, 0, 0.9] for one in vectors]),
     }
     assert pets.fill(conn, tmp_path, **models) == 2
     assert pets.fill(conn, tmp_path, **models) == 0
