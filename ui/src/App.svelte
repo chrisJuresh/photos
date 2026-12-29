@@ -636,8 +636,10 @@
   const STARTING = 15_000; // ms in which nobody has got far enough to mind the page loading again
   let outdated = false;
 
+  // Only a phone gets it, but wherever it is, however wide the window is now, it needs looking after.
+  const install = phone.current && matchMedia("(pointer: coarse) and (hover: none)").matches;
   const keeper =
-    hosted && phone.current && canKeep()
+    hosted && canKeep() && (install || navigator.serviceWorker.controller)
       ? createKeeper({ onState: (state) => (keeping = state), onSaid, views: viewsKept })
       : null;
 
@@ -687,12 +689,12 @@
   $effect(() => {
     if (kept || !keeper || !facets || sheet.total === null) return;
     kept = true;
-    keeper.start().catch(() => {}); // it is only not kept
+    keeper.start(install).catch(() => {}); // it is only not kept
   });
 
-  function signOut() {
+  async function signOut() {
     keeper?.halt();
-    return guard(api.signOut);
+    if ((await guard(api.signOut)) === null) keeper?.resume();
   }
 
   // --- the sheet ----------------------------------------------------------

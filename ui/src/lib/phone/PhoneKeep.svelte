@@ -26,7 +26,7 @@
     {
       working: keeping.total ? `${far}. Leave this open until it is done.` : "Starting…",
       wifi: `${far}. Goes on when you are on Wi-Fi.`,
-      offline: "No connection. Goes on when there is one.",
+      offline: "No connection. Checks again when there is one.",
       full: "There is not enough free space on this phone.",
       kept: "All here. New photos are added when you open the app.",
     }[keeping.state] ?? "",

@@ -7,8 +7,8 @@
 // the gallery.
 
 import { apart } from "./apart.js";
-import { atOnce, batches, offers, owed } from "./kept.js";
-import { dropSize, openSize, sizesKept, tidy, writeIndex, writePack } from "./packs.js";
+import { LISTED, atOnce, batches, offers, owed } from "./kept.js";
+import { dropSize, openSize, packsIn, remove, sizesKept, writeIndex, writePack } from "./packs.js";
 
 const KEY = "photos.keep";
 const VIEWS_KEY = "photos.keep.views";
@@ -38,6 +38,7 @@ export function createKeeper({ onState, onSaid, views }) {
   let running = Promise.resolve();
   let checked = 0;
   let timer = 0;
+  let waiting = false;
 
   const show = (change) => {
     Object.assign(state, change);
@@ -61,7 +62,9 @@ export function createKeeper({ onState, onSaid, views }) {
     checked = Date.now();
     const said = await ask();
     onSaid(said);
-    if (!said.offline && !said.signedOut) sync(said.mark);
+    if (said.signedOut) return;
+    if (!said.offline) return sync(said.mark);
+    if (wanted() && state.state !== "kept") show({ state: "offline" });
   }
 
   async function read(signal) {
@@ -78,7 +81,10 @@ export function createKeeper({ onState, onSaid, views }) {
     halt = new AbortController();
     clearTimeout(timer);
     const { signal } = halt;
-    running = running.then(() => run(signal, mark)).catch((error) => {
+    waiting = false;
+    // The app and a tab can both be open, and would throw out each other's packs.
+    const alone = () => navigator.locks.request("keep", { signal }, () => run(signal, mark));
+    running = running.then(alone).catch((error) => {
       if (signal.aborted) return;
       const full = error?.name === "QuotaExceededError";
       show({ state: full ? "full" : error instanceof Halted ? "wifi" : "offline" });
@@ -101,9 +107,11 @@ export function createKeeper({ onState, onSaid, views }) {
     for (const edge of Object.keys(bytes).map(Number).sort((a, b) => a - b)) {
       if (edge > level || !photos.length) continue;
       const { folder, packs } = await openSize(edge, { create: true });
-      const { good, missing } = owed(photos, packs);
+      const there = await packsIn(folder);
+      const { good, missing } = owed(photos, packs.filter(({ name }) => there.has(name)));
       if (good.length < packs.length) await writeIndex(folder, good);
-      await tidy(folder, good);
+      for (const { name } of good) there.delete(name);
+      await remove(folder, there); // dropped, or never written down by a page that was closed
       const size = { folder, packs: good };
       const each = bytes[edge] / photos.length;
       total += bytes[edge];
@@ -116,7 +124,11 @@ export function createKeeper({ onState, onSaid, views }) {
     const sizes = new Set(work.map(({ size }) => size));
     let noted = performance.now();
     show({ done, total, state: work.length ? "working" : "kept" });
-    if (metered() && work.length) throw new Halted();
+    if (metered()) {
+      if (work.length) throw new Halted();
+      waiting = listsOwed(mark); // for Wi-Fi, though there is nothing to say about it
+      return;
+    }
     const { quota = Infinity, usage = 0 } = (await navigator.storage?.estimate?.()) ?? {};
     if (left > quota - usage) return show({ state: "full" });
     const lock = left > LONG ? await stayOn() : null;
@@ -135,12 +147,15 @@ export function createKeeper({ onState, onSaid, views }) {
           await write(job.size);
         }
       };
-      try {
-        await Promise.all(Array.from({ length: REQUESTS }, next));
-      } finally {
-        halted.abort(); // the others, when one has failed
-        for (const size of sizes) await write(size).catch(() => {}); // signed out, or no room
-      }
+      // When one fails the others stop, and are waited for: they may be in the middle of a pack.
+      let failed = null;
+      const stop = (error) => {
+        failed ??= error;
+        halted.abort();
+      };
+      await Promise.all(Array.from({ length: REQUESTS }, () => next().catch(stop)));
+      for (const size of sizes) await write(size).catch(() => {}); // signed out, or no room
+      if (failed) throw failed;
     } finally {
       lock?.release().catch(() => {});
     }
@@ -169,15 +184,17 @@ export function createKeeper({ onState, onSaid, views }) {
     size.packs.push({ name, ids: here.map(({ s }) => s), sizes: here.map(({ bytes }) => bytes.length) });
   }
 
+  const listsFor = (mark) => `${mark} ${JSON.stringify(views().map((page) => page(null)))}`;
+  const listsOwed = (mark) => Boolean(mark) && localStorage.getItem(VIEWS_KEY) !== listsFor(mark);
+
   /** Have the lists of photographs too, or there is nothing to show the pictures by. `sw.js` keeps
    * what goes through it. */
   async function listAll(signal, mark) {
-    const all = views();
-    const which = `${mark} ${JSON.stringify(all.map((page) => page(null)))}`;
-    if (!mark || localStorage.getItem(VIEWS_KEY) === which) return;
-    for (const page of all) {
+    if (!listsOwed(mark)) return;
+    const which = listsFor(mark);
+    for (const page of views()) {
       for (let cursor = null; ; ) {
-        const answer = await fetch(page(cursor), { signal, priority: "low" });
+        const answer = await fetch(page(cursor), { signal, priority: "low", headers: { [LISTED]: "1" } });
         if (!answer.ok) throw new Error(`the lists ${answer.status}`);
         cursor = (await answer.json()).next;
         if (!cursor) break;
@@ -196,17 +213,18 @@ export function createKeeper({ onState, onSaid, views }) {
 
   const goOn = () => {
     if (document.hidden || !navigator.onLine) return;
-    if (state.state === "offline" || state.state === "wifi" || Date.now() - checked > STALE) check();
+    if (waiting || state.state === "offline" || state.state === "wifi" || Date.now() - checked > STALE) check();
   };
 
   return {
-    async start() {
+    /** `install` is whether to have `sw.js` here, where it may not be yet. */
+    async start(install) {
       show({});
-      navigator.serviceWorker.addEventListener("message", ({ data }) => onSaid(data));
+      navigator.serviceWorker.addEventListener("message", ({ data }) => data.news && check());
       document.addEventListener("visibilitychange", goOn);
       window.addEventListener("online", goOn);
       /** @type {any} */ (navigator).connection?.addEventListener?.("change", goOn);
-      await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+      if (install) await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
       await navigator.serviceWorker.ready;
       if (!worker()) {
         await new Promise((done) => navigator.serviceWorker.addEventListener("controllerchange", done, { once: true }));
@@ -221,8 +239,10 @@ export function createKeeper({ onState, onSaid, views }) {
       localStorage.removeItem(VIEWS_KEY);
       if (level) navigator.storage?.persist?.(); // or a phone short of room may clear it
       show({ level, state: level ? "working" : "" });
-      return worker() ? check() : sync();
+      return worker() && level ? check() : sync();
     },
+    /** After a sign-out that did not go through. */
+    resume: check,
     /** Before signing out, which clears it all, so that nothing is put back meanwhile. */
     halt: () => halt.abort(),
   };

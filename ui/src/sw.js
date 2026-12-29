@@ -4,13 +4,13 @@
 //
 //   the page itself   from the phone. A new release is fetched beside it and used from the next start.
 //   /api/ answers     from the phone while the server's catalogue is the one they came from, which
-//                     `/api/mark` says; the last ones known where there is no connection.
+//                     `/api/mark` alone says; the last ones known where there is no connection.
 //   pictures          from the phone if they are kept, else from the server.
 //
 // It answers nothing but what a signed-in page was given. Signing out has the browser drop all of
 // it (`Clear-Site-Data`), this included.
 
-import { SHELL, answersIn, instead, places, shellIn } from "./lib/kept.js";
+import { LISTED, SHELL, answersIn, instead, listsIn, places, shellIn } from "./lib/kept.js";
 import { openSize, sizesKept } from "./lib/packs.js";
 
 const PICTURE = /^\/p\/(\d+)\/([0-9a-f]{16})$/;
@@ -25,6 +25,10 @@ const sw = /** @type {any} */ (self);
 let reading = null;
 /** @type {Promise<Map<number, any>> | null} the sizes that are kept, each read when it is first of use */
 let opening = null;
+/** @type {Promise<any> | null} the check that is going on */
+let checking = null;
+let changes = 0; // photographs taken out, before which the server's mark was another
+let news = { changed: false, released: false }; // found by a check and not yet told to a page
 
 const known = () =>
   (reading ??= (async () => {
@@ -84,13 +88,19 @@ async function shell(request, path) {
 
 const tagOf = (answer) => (answer.headers.get("ETag") ?? "").replace(/^W\//, "").replaceAll('"', "");
 
-/** All of a release or none of it. False if the server moved on meanwhile, or signed us out. */
+/** All of a release or none of it. False if the server moved on meanwhile, signed us out or there
+ * is no room. */
 async function fetchShell(build) {
   const got = await Promise.all(SHELL.map((path) => fetch(path, { cache: "no-cache" })));
   if (got.some((answer) => !answer.ok || answer.redirected || tagOf(answer) !== build)) return false;
-  const cache = await caches.open(shellIn(build));
-  await Promise.all(SHELL.map((path, i) => cache.put(path, got[i])));
-  return true;
+  try {
+    const cache = await caches.open(shellIn(build));
+    await Promise.all(SHELL.map((path, i) => cache.put(path, got[i])));
+    return true;
+  } catch {
+    await caches.delete(shellIn(build));
+    return false;
+  }
 }
 
 // --- what the server says ----------------------------------------------------
@@ -101,10 +111,22 @@ async function turn(mark) {
   if (mark === was) return;
   const last = was ?? before;
   await note({ mark, before: last });
-  await dropExcept("answers-", [mark, last].filter(Boolean).map(answersIn));
+  const both = [mark, last].filter(Boolean);
+  await dropExcept("answers-", both.map(answersIn));
+  await dropExcept("lists-", both.map(listsIn));
 }
 
-async function keepAnswer(mark, path, answer) {
+/** What was said about one catalogue. */
+async function said(mark, path) {
+  for (const cacheName of [listsIn(mark), answersIn(mark)]) {
+    const found = await caches.match(path, { cacheName, ignoreVary: true });
+    if (found) return found;
+  }
+  return null;
+}
+
+async function keepAnswer(mark, path, answer, listed) {
+  if (listed) return (await caches.open(listsIn(mark))).put(path, answer);
   const cache = await caches.open(answersIn(mark));
   await cache.put(path, answer);
   const all = await cache.keys();
@@ -113,62 +135,73 @@ async function keepAnswer(mark, path, answer) {
 
 async function answer(event, path) {
   const { mark, before } = await known();
-  const from = (name) => caches.match(path, { cacheName: answersIn(name), ignoreVary: true });
-  const kept = mark && (await from(mark));
-  if (kept) return kept;
+  const listed = event.request.headers.has(LISTED);
+  const here = mark && (await said(mark, path));
+  if (here) {
+    if (listed) event.waitUntil(keepAnswer(mark, path, here.clone(), true));
+    return here;
+  }
   let got;
   try {
     got = await fetch(event.request);
   } catch (error) {
-    const old = before && (await from(before));
+    const old = before && (await said(before, path));
     if (old) return old;
     throw error;
   }
+  // It is filed under the catalogue it is about, which may be one that has just gone. Which one is
+  // the server's now is for `check` to say: answers do not arrive in the order they were given.
   const theirs = got.headers.get("X-Mark");
   if (got.ok && theirs) {
-    const copy = got.clone();
-    event.waitUntil(
-      (async () => {
-        const { mark: was } = await known();
-        await turn(theirs);
-        await keepAnswer(theirs, path, copy);
-        // What is on the screen came from the one before.
-        if (was && was !== theirs) await tell({ changed: true });
-      })(),
-    );
+    event.waitUntil(keepAnswer(theirs, path, got.clone(), listed));
+    if (theirs !== mark) event.waitUntil(checkAndTell());
   }
   return got;
 }
 
-/** Whether the server has another catalogue or another release. */
-async function check() {
+/** Whether the server has another catalogue or another release. One at a time. */
+const check = () => (checking ??= look().finally(() => (checking = null)));
+
+async function look() {
+  const at = changes;
   const got = await fetch("/api/mark", { cache: "no-store" });
   if (got.status === 401) return { signedOut: true };
   if (got.status === 404) {
     // The server went back to a release that has no app, whose page must not be hidden by ours.
-    await dropExcept("shell-", []);
-    await dropExcept("answers-", []);
+    for (const prefix of ["shell-", "answers-", "lists-"]) await dropExcept(prefix, []);
     await caches.delete(NOTES);
     await sw.registration.unregister();
     return {};
   }
   if (!got.ok) return {};
   const { mark, build } = await got.json();
+  if (at !== changes) return look(); // it may be from before
   const { mark: was, build: had } = await known();
-  let released = false;
+  if (was !== null && was !== mark) news.changed = true; // what is on the screen came from that one
+  await turn(mark);
   if (build !== had && (await fetchShell(build))) {
     await note({ build });
     await dropExcept("shell-", [shellIn(build)]);
-    released = had !== null;
+    if (had !== null) news.released = true;
   }
-  await turn(mark);
-  return { mark, changed: was !== null && was !== mark, released };
+  return { mark };
+}
+
+/** A check that no page asked for. Whichever is open hears of it, or is told when it asks. */
+async function checkAndTell() {
+  try {
+    await check();
+  } catch {
+    return; // no connection
+  }
+  if ((news.changed || news.released) && (await sw.clients.matchAll({ type: "window" })).length) await tell({ news: true });
 }
 
 /** Take photographs out. Everything the server said before that is out of date once it has. */
 async function change(request) {
   const got = await fetch(request);
   if (got.ok) {
+    changes++;
     const { mark, before } = await known();
     await note({ mark: null, before: mark ?? before });
   }
@@ -227,13 +260,24 @@ sw.addEventListener("fetch", (event) => {
   else if (list) event.respondWith(cards(request, list[1].split(",")));
   else if (ANSWERS.includes(pathname)) event.respondWith(answer(event, pathname + search));
   else if (SHELL.includes(pathname)) event.respondWith(shell(request, pathname));
+  // Whatever the page does: one that is kept and does not work would otherwise never be replaced.
+  if (request.mode === "navigate" && pathname === "/") event.waitUntil(checkAndTell());
 });
 
-// `{ask: "check"}` is answered on the port it came with; `{kept: true}` is that `keeper.js` has
+// `{ask: "check"}` is answered on the port it came with: `{mark, changed, released}`, `{signedOut}`
+// or `{offline}`. A page is sent `{news: true}` when it had better ask. `{kept: true}` is that `keeper.js` has
 // begun or dropped a size.
 sw.addEventListener("message", (event) => {
   if (event.data.kept) opening = null;
   if (event.data.ask !== "check") return;
   const [port] = event.ports;
-  event.waitUntil(check().then((said) => port.postMessage(said), () => port.postMessage({ offline: true })));
+  event.waitUntil(
+    check().then(
+      (found) => {
+        port.postMessage({ ...found, ...news });
+        news = { changed: false, released: false };
+      },
+      () => port.postMessage({ offline: true }),
+    ),
+  );
 });

@@ -45,11 +45,14 @@ async function write(folder, name, data) {
 export const writePack = write;
 export const writeIndex = (folder, packs) => write(folder, INDEX, JSON.stringify(packs));
 
-/** Remove every file the index does not name: a pack that was dropped, or one that a closed page
- * never got to write down. */
-export async function tidy(folder, packs) {
-  const named = new Set([INDEX, ...packs.map(({ name }) => name)]);
-  const stray = [];
-  for await (const name of folder.keys()) if (!named.has(name)) stray.push(name);
-  for (const name of stray) await folder.removeEntry(name);
+/** The names of the packs that are there, whatever the index says. @returns {Promise<Set<string>>} */
+export async function packsIn(folder) {
+  const names = new Set();
+  for await (const name of folder.keys()) if (name !== INDEX) names.add(name);
+  return names;
+}
+
+/** Remove these. */
+export async function remove(folder, names) {
+  for (const name of names) await folder.removeEntry(name);
 }

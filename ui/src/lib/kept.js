@@ -6,6 +6,11 @@ export const SHELL = ["/", "/bundle.js", "/bundle.css", "/cards.js"];
 
 /** What the server said about one catalogue, by its mark. @param {string} mark */
 export const answersIn = (mark) => `answers-${mark}`;
+/** The same for the lists to be had with no connection. Apart, or the other answers, of which only
+ * so many are kept, would push them out. @param {string} mark */
+export const listsIn = (mark) => `lists-${mark}`;
+/** On the request of one of those. */
+export const LISTED = "X-Keep";
 /** One release's page. @param {string} build */
 export const shellIn = (build) => `shell-${build}`;
 
