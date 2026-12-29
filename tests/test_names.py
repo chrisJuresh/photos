@@ -205,3 +205,62 @@ def test_the_page_names_a_group_or_what_is_left_of_it():
     assert [(part["level"], [face["id"] for face in part["faces"]]) for part in levels] == [
         ("unsure", [3]), ("clothes", [1]), ("said", [2])]
     assert call(PEOPLE, "tidy", "  Ann   Lee ") == "Ann Lee"
+
+
+@pytest.mark.parametrize("sort", ["newest", "oldest"])
+@pytest.mark.parametrize("stack", [True, False])
+def test_somebodys_photographs_come_in_parts_the_surest_first(make_grid, sort, stack):  # noqa: F811
+    grid = make_grid(count=12)
+    conn = db.connect(grid.roots.catalog_db, grid.roots.state_db)
+    ann, bob = (conn.execute("INSERT INTO state.person (name, created_at) VALUES (?, 'now')", (name,)).lastrowid
+                for name in ("Ann", "Bob"))
+    shas = [row[1] for row in grid.rows]
+
+    def face(sha, spot, person, sure):
+        conn.execute("INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, person, sure)"
+                     " VALUES (?, ?, 0, 0, .1, .1, 1, 20, x'', x'', ?, ?)", (sha, spot, person, sure))
+
+    # Two photographs of each level in turn, so that no order by date is the order of the parts.
+    levels = [names.SURE, names.LIKELY, 0, names.UNSURE]
+    for at, sha in enumerate(shas[:8]):
+        face(sha, 1, ann, levels[at % 4])
+    face(shas[3], 2, ann, names.LIKELY)  # there twice: it goes by the surer
+    face(shas[8], 1, bob, names.UNSURE)
+    # The last two of a stack: the unsure one goes where the certain one does.
+    face(shas[9], 1, ann, names.UNSURE)
+    face(shas[10], 1, ann, .9)
+    conn.executemany("INSERT INTO stack (level, sha256, stack, score) VALUES ('row', ?, 's', ?)",
+                     [(shas[9], 1), (shas[10], 0)])
+    conn.close()
+
+    def walk(who, limit):
+        query = f"/api/photos?{who}&sort={sort}{'&stack=on&level=row' if stack else ''}&limit={limit}"
+        got, cursor = [], ""
+        while True:
+            body = get_json(grid.port, query + cursor)
+            if not cursor:
+                parts = body.get("parts")
+            got += body["photos"]
+            if not body["next"]:
+                return got, parts
+            cursor = "".join(f"&{key}={value}" for key, value in body["next"].items())
+
+    whole, parts = walk(f"person={ann}", 100)
+    tiers = [photo.get("t", 0) for photo in whole]
+    assert tiers == sorted(tiers)
+    expected = {0: {shas[0], shas[4], shas[9 if stack else 10]}, 1: {shas[1], shas[5], shas[3]},
+                2: {shas[2], shas[6]}, 3: {shas[7]} if stack else {shas[7], shas[9]}}
+    assert {t: {one["s"] for one in whole if one.get("t", 0) == t} for t in range(4)} == expected
+    assert [(part["t"], part["tiles"]) for part in parts] == [(t, len(expected[t])) for t in range(4)]
+    assert sum(part["photos"] for part in parts) == 10
+    for tier in range(4):
+        dates = [one["d"] for one in whole if one.get("t", 0) == tier]
+        assert dates == sorted(dates, reverse=sort == "newest")
+    for limit in (1, 2, 3):
+        assert walk(f"person={ann}", limit) == (whole, parts)
+
+    # Nothing but doubtful ones still says what they are; a view of anybody has no parts.
+    assert [part["t"] for part in walk(f"person={bob}", 100)[1]] == [3]
+    assert walk("person=friends", 100)[1] is None and walk("kind=image", 100)[1] is None
+    assert http_request(grid.port, "GET", f"/api/photos?person={ann}&before=2020&before_id=1")[0] == 400
+    assert http_request(grid.port, "GET", f"/api/photos?person={ann}&before=2020&before_id=1&before_tier=9")[0] == 400

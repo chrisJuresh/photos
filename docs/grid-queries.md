@@ -24,8 +24,12 @@ screens. Timings are from the real catalog of about 24,500 tiles.
 - The People filter reads `people.subjects`, which `photolib.stacks` counts. Until it has run, a
   photograph is in none of its options.
 - The Who filter is `names.WHOSE`: what the owner said of a face, else who it was matched to unless
-  they said it is not them. The hosted site has no `face` table, so it has no Who filter and
-  refuses `person=`.
+  they said it is not them. The hosted site's `face` has only whose each is and which level of
+  sure, sent as `known`.
+- Asked for somebody by name, a view is in parts, the surest first (`names.TIERS`): every order is
+  within a part, the cursor has `before_tier`, a tile past the first part has `t`, and the first
+  page has `parts`. A stack is in the part of its surest member. The client shows the first part
+  and folds the rest away.
 - **`total` costs 230-400 ms whatever the filter**, so it is memoised per filter set
   (`GridServer.total`) and never recomputed per page.
 - `day=YYYY-MM-DD` is one calendar day, a range on `photo_sort`. `/api/day` gives a day's count

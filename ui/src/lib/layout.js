@@ -102,6 +102,22 @@ const UPRIGHT = 640; // as wide as a sheet is there, at most
 const ALONE = 1.5; // what rows aim for: a 2:3 portrait's
 const ALONE_TALLEST = 3; // in place of `TALLEST`, so that a tall screenshot fills its row too
 
+// Somebody's photographs come in parts, the surest first: a tile's `t` is which it is in, if not
+// the first. Each part has rows to itself under its own heading, a little smaller than those of
+// the one before, as it is more likely to be somebody else.
+const PART_SIZES = [1, 0.9, 0.8, 0.7];
+const PART = 76; // the room for a part's heading, with what sets it apart from the last one
+const PART_HEAD = 48; // the heading itself
+
+/** Which part a tile is in. */
+export const partOf = (item) => item.t ?? 0;
+
+/** Whether a day starts at `at`: it is another than the one before, or in another part. */
+export function startsDay(items, at, order) {
+  if (at === 0 || partOf(items[at]) !== partOf(items[at - 1])) return true;
+  return dayOf(items, at, order) !== dayOf(items, at - 1, order);
+}
+
 // A stack stands where its first photograph does and is dated by its cover, which can be
 // from the other side of midnight. So a tile's day is what the next few agree the sheet
 // has reached.
@@ -112,6 +128,7 @@ export const STRAY = 8;
 export function dayOf(items, at, order) {
   let day = items[at].d ?? "";
   for (let i = at + 1; order && i <= at + STRAY && i < items.length; i++) {
+    if (partOf(items[i]) !== partOf(items[at])) break; // whose days start over
     const next = items[i].d ?? "";
     if (order === "newest" ? next > day : next < day) day = next;
   }
@@ -132,7 +149,8 @@ function measure(source, from, avail, look, order, beside) {
   const sums = new Float64Array(source.length - from + 1);
   const spares = new Float64Array(sums.length);
   const starts = new Int32Array(sums.length);
-  let before = order && from > 0 ? dayOf(source, from - 1, order) : undefined;
+  const fresh = from > 0 && from < source.length && partOf(source[from]) !== partOf(source[from - 1]);
+  let before = order && from > 0 && !fresh ? dayOf(source, from - 1, order) : undefined;
   for (let i = from; i < source.length; i++) {
     const wide = Math.round(aspect(source[i]) * EXACT) / EXACT;
     const day = order ? dayOf(source, i, order) : before;
@@ -245,23 +263,40 @@ function pack(source, from, avail, atEnd, emit, look, order, beside, tall) {
  *
  * A row is `{top, height, from, to, lead, loose, days, beside}`. `top` is its photographs',
  * and `lead` the room above that for the headings of `days`: `{at, day, month}`, `at` being
- * the day's first item and `month` whether it is also the month's.
+ * the day's first item and `month` whether it is also the month's. `part` is which part starts
+ * with it, if one does.
  */
 export function stackRows(
   rows, items, packed, avail, atEnd, look, order = null, beside = false, tall = TARGET_H,
 ) {
+  for (;;) {
+    // A part is packed as a sheet of its own would be, once it is known where it ends.
+    const part = packed < items.length ? partOf(items[packed]) : 0;
+    let end = packed;
+    while (end < items.length && partOf(items[end]) === part) end++;
+    const over = end < items.length;
+    const own = over ? items.slice(0, end) : items;
+    packed = packPart(rows, own, packed, avail, over || atEnd, look, order, beside, tall * PART_SIZES[part]);
+    if (!over) return packed;
+  }
+}
+
+function packPart(rows, items, packed, avail, atEnd, look, order, beside, tall) {
   const last = rows[rows.length - 1];
   let end = last ? last.top + last.height + GAP : 0;
   const push = (from, to, height, loose = false) => {
     const days = [];
     for (let at = from; order && at < to; at++) {
+      if (!startsDay(items, at, order)) continue;
       const day = dayOf(items, at, order);
-      const before = at > 0 ? dayOf(items, at - 1, order) : undefined;
-      if (day === before) continue;
+      const first = at === 0 || partOf(items[at]) !== partOf(items[at - 1]);
+      const before = first ? undefined : dayOf(items, at - 1, order);
       days.push({ at, day, month: before === undefined || day?.slice(0, 7) !== before?.slice(0, 7) });
     }
-    const lead = days.length && !beside ? HEAD + (from > 0 ? APART : 0) : 0;
-    rows.push({ top: end + lead, height, from, to, lead, loose, days, beside });
+    const part = partOf(items[from]);
+    const starts = part > 0 && (from === 0 || partOf(items[from - 1]) !== part);
+    const lead = (days.length && !beside ? HEAD + (from > 0 && !starts ? APART : 0) : 0) + (starts ? PART : 0);
+    rows.push({ top: end + lead, height, from, to, lead, loose, days, beside, part: starts ? part : 0 });
     end += lead + height + GAP;
   };
   return pack(items, packed, avail, atEnd, push, look, order, beside, tall);
@@ -304,6 +339,13 @@ export function rowBoxes(row, items, avail, look) {
  * day's own photographs so that no name runs into the next one's. Beside, as tall as the row,
  * and `leads` is the first in it. */
 export function headings(row, items, avail, look) {
+  const out = dayHeadings(row, items, avail, look);
+  if (!row.part) return out;
+  const top = row.top - row.lead + PART - PART_HEAD;
+  return [{ at: row.from, part: row.part, x: 0, w: avail, top, height: PART_HEAD }, ...out];
+}
+
+function dayHeadings(row, items, avail, look) {
   if (!row.days.length) return [];
   const boxes = rowBoxes(row, items, avail, look);
   if (row.beside) {
