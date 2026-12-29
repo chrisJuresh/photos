@@ -131,7 +131,7 @@
     const most = closest(box, aloneId === fullId ? across : 0, devicePixelRatio);
     view = zoomed(view, by, point, box, room, most);
     // One that failed is asked for again by whoever goes on zooming.
-    if (detail.state === "failed" && performance.now() - failedAt > AGAIN_MS) tries++;
+    if (aloneId === fullId && detail.state === "failed" && performance.now() - failedAt > AGAIN_MS) tries++;
   }
 
   // --- fingers ---
@@ -145,6 +145,8 @@
   let deafUntil = 0; // the click that follows what was no press
   let tapTimer = 0;
   let gliding = 0;
+  let caught = false; // the finger came down to stop a glide, which is no tap
+  let byFinger = false; // the last press, which not every browser says of the click it makes
   let eased = $state(false); // a double tap's change of size is seen to happen
 
   const fingers = createTouch({
@@ -177,8 +179,11 @@
       const go = (now) => {
         const took = Math.min(Math.max(now - then, 0), 32);
         then = now;
+        gliding = 0;
         if (alone < 0 || leaving) return;
+        const was = view;
         view = moved(view, vx * took, vy * took, place(alone), room);
+        if (took && view.x === was.x && view.y === was.y) return; // at its edge
         const less = Math.exp(-took / GLIDE_MS);
         [vx, vy] = [vx * less, vy * less];
         if (Math.hypot(vx, vy) > 0.03) gliding = requestAnimationFrame(go);
@@ -188,7 +193,6 @@
     ontap(at, twice) {
       if (outside) return leave();
       if (!twice || alone < 0 || leaving || pinch > 1.01) return;
-      clearTimeout(tapTimer);
       deafUntil = performance.now() + TAP_MS;
       settle();
       eased = !calm();
@@ -197,9 +201,17 @@
     },
   });
 
+  // What a finger had set going is over.
+  function unhand() {
+    cancelAnimationFrame(gliding);
+    gliding = 0;
+    clearTimeout(tapTimer);
+  }
+
   function touched(event) {
     if (event.target.closest(".lane, .actions, .tools")) return;
-    cancelAnimationFrame(gliding);
+    caught = gliding !== 0;
+    unhand();
     eased = false;
     spread = 1;
     pinched = null;
@@ -210,14 +222,14 @@
   function lifted(event) {
     if (event.pointerType !== "touch") return release();
     fingers.up(event);
-    if (fingers.moved()) deafUntil = performance.now() + TAP_MS;
+    if (fingers.moved() || caught) deafUntil = performance.now() + TAP_MS;
   }
 
   function pressed(index, event) {
     const now = performance.now();
     if (now < deafUntil) return;
     if (index !== largeAt) enlarge(index, event.detail === 0);
-    else if (event.pointerType === "touch") {
+    else if (byFinger && event.detail !== 0) {
       clearTimeout(tapTimer);
       tapTimer = setTimeout(() => largeAt >= 0 && !leaving && shrink(), TAP_MS);
     } else shrink();
@@ -253,8 +265,7 @@
     view = WHOLE;
     grip = null;
     eased = false;
-    cancelAnimationFrame(gliding);
-    clearTimeout(tapTimer);
+    unhand();
     // And one still on its way is given up, which somebody may be paying for.
     if (untrack(() => detail.state) === "loading") fullId = null;
   });
@@ -595,8 +606,9 @@
   // pane itself: a message lying over it is not outside the pictures.
   function onpointerdown(event) {
     if (event.button !== 0 || !pane.contains(event.target)) return;
+    byFinger = event.pointerType === "touch";
     // Two fingers are often either side of a photograph, so for them it waits until they lift.
-    if (event.pointerType === "touch") return touched(event);
+    if (byFinger) return touched(event);
     if (event.target.closest(".frame.near")) grab(event);
     if (!event.target.closest(".frame, .lane, .actions")) leave();
   }
@@ -610,8 +622,7 @@
     stir();
     return () => {
       growth?.cancel();
-      cancelAnimationFrame(gliding);
-      clearTimeout(tapTimer);
+      unhand();
       clearTimeout(restTimer);
       clearTimeout(leaveTimer);
     };
