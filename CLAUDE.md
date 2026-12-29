@@ -197,6 +197,27 @@ Updating the main checkout is the session's job, never the owner's: do not hand 
 for it. `update_main.py` clears files that differ only in line endings, and pulls. If it stops on a real edit, find out whose it is and leave it. A running site needs a
 restart to pick up changed Python.
 
+### Leave `development` ready to release
+
+Whoever lands on `development` checks then that it can be released, so that a release is only
+waiting for CI and merging. Give a tricky judgment like this one to an Opus 5.6 agent
+(`model: "opus"`): the question and the code, not your own answer.
+
+Before landing a change to what the server runs or is built from (`photolib/`, `ui/`,
+`deploy/hosted/`, `.github/workflows/release.yml`), have it judge `git diff origin/main` in the
+worktree, which includes what else is waiting to be released:
+
+- Does the new code run on the data already on the server? `publish` may not have renewed it, so a
+  new table or column can be missing there.
+- Does it import anything the server's image lacks?
+- Can anything private (names, faces, paths, anything unencrypted) now reach the server or a
+  stranger?
+- Does the hosted page show a control that cannot work there?
+- Is there a step for the owner, such as `python -m photolib.publish site`?
+
+Fix what it finds, and put any step for the owner in the PR. After landing, wait for
+`development`'s run to pass; if it fails, fix that too.
+
 ## Releasing
 
 A merge into `main` puts the gallery's code on https://gallery.chrisj.uk. Release only when the
