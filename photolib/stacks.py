@@ -46,6 +46,7 @@ import functools
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from datetime import datetime
 from typing import NamedTuple
 
@@ -81,8 +82,8 @@ FOUND = (2.2670, 3.2023)
 # could be the same subject (`LOW`) or might look alike or not (`NEAR`), the likeliest few of each.
 TIGHT, LOW, NEAR, ASKED = 2.5, -3.0, 2.0, 3
 # What a pair scores then, from what was measured, what was answered, and a start.
-SAME_HEARD = (0.42, 0.38, -0.10)
-SIMILAR_HEARD = (0.35, 0.38, 0.35)
+SAME_HEARD = (0.4225, 0.3709, -0.1432)
+SIMILAR_HEARD = (0.3766, 0.3750, 0.3437)
 
 SESSION_GAP = 600  # seconds; an import looks no further than this for a photograph's twin
 COPY_ALIKE = 0.95  # vectors this close...
@@ -734,10 +735,10 @@ def run(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)
         ).fetchall()
         labels = verdicts.path(config)
-        judged = judge.Judged(conn, config.substrate_root, judge_loader)
-        assigned = assign(
-            photos, verdicts.beaten(conn, verdicts.read(labels)), details.read(conn),
-            together.pairs(conn, together.read(labels)), edits.read(conn), matches.Found(conn), judged)
+        with closing(judge.Judged(conn, config.substrate_root, judge_loader)) as judged:
+            assigned = assign(
+                photos, verdicts.beaten(conn, verdicts.read(labels)), details.read(conn),
+                together.pairs(conn, together.read(labels)), edits.read(conn), matches.Found(conn), judged)
         print(f"asked the vision model about {judged.asked:,} pairs"
               + (f", and {judged.missed:,} are left for the next run" if judged.missed else ""))
         store(conn, assigned)

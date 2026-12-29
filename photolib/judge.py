@@ -10,14 +10,18 @@ Asking about every two photographs of a day would take weeks. `stacks` asks abou
 decide whether two groups join, and one answer goes for the rest of both groups. Answers are kept
 in `judged`, so only new photographs take any time. Where the weights are missing or the graphics
 card has no room, nobody is asked: the stacks go by what was measured, and the next run asks.
+
+The network has a process of its own. When the graphics driver gives up, every later use of the
+card in that process fails too, and it may never end, so it is ended and another one started.
 """
 
 from __future__ import annotations
 
+import multiprocessing
 import sqlite3
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +46,8 @@ PAIRS = 12  # and pairs
 WORKERS = 6
 ROOM = 7 << 30  # of the card's memory, free
 PROGRESS_SECONDS = 30
+PATIENCE = 900  # seconds for one day's pairs; the longest day takes a few minutes
+TRIES = 3  # networks lost before a run goes on without one
 
 
 def prepare(path: Path) -> np.ndarray | None:
@@ -231,25 +237,79 @@ class Judge:
         return out
 
 
-def load_judge() -> Judge | None:
+def compare(net: Judge, paths: list[Path], pairs: list[tuple[int, int]]) -> np.ndarray:
+    """The three answers for each pair of positions in `paths`, NaN where a preview is missing."""
+    wanted = sorted({at for pair in pairs for at in pair})
+    with ThreadPoolExecutor(WORKERS) as pool:
+        frames = {at: frame for at, frame in zip(wanted, pool.map(lambda at: prepare(paths[at]), wanted))
+                  if frame is not None}
+    shapes: dict[tuple, list[int]] = {}
+    for at, frame in frames.items():
+        shapes.setdefault(frame.shape, []).append(at)
+    seen: list = [None] * len(paths)
+    for group in shapes.values():
+        for start in range(0, len(group), PHOTOS):
+            here = group[start:start + PHOTOS]
+            for at, tokens in zip(here, net.look(np.stack([frames[at] for at in here]))):
+                seen[at] = tokens
+    step = PATCH * MERGE
+    sizes = [(frames[at].shape[0] // step, frames[at].shape[1] // step) if at in frames else (0, 0)
+             for at in range(len(paths))]
+    out = np.full((len(pairs), 3), np.nan)
+    whole = [at for at, pair in enumerate(pairs) if all(one in frames for one in pair)]
+    if whole:
+        out[whole] = net.ask(seen, sizes, [pairs[at] for at in whole])
+    return out
+
+
+_net: Judge | None = None  # in the process that has it
+
+
+def _compare(paths: list[Path], pairs: list[tuple[int, int]]) -> np.ndarray:
+    global _net
+    try:
+        _net = _net or Judge()
+        return compare(_net, paths, pairs)
+    except RuntimeError as problem:  # torch's own errors do not all survive the way back
+        raise RuntimeError(str(problem).splitlines()[0]) from None
+
+
+class Apart:
+    """The network, in a process of its own."""
+
+    def __init__(self) -> None:
+        self.pool = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"))
+
+    def compare(self, paths: list[Path], pairs: list[tuple[int, int]]) -> np.ndarray:
+        return self.pool.submit(_compare, paths, pairs).result(timeout=PATIENCE)
+
+    def close(self) -> None:
+        self.pool.kill_workers()
+
+
+def load_judge() -> Apart | None:
     """The network, or None where its weights or the room for it are missing."""
     if not taste.model_file().with_name(MODEL_FILE).is_file():
         return None
     import torch
 
-    if not torch.cuda.is_available() or torch.cuda.mem_get_info()[0] < ROOM:
+    try:
+        if not torch.cuda.is_available() or torch.cuda.mem_get_info()[0] < ROOM:
+            return None
+    except RuntimeError:  # the card is lost to this process
         return None
-    return Judge()
+    return Apart()
 
 
 class Judged:
     """Every answer there is, and the network for those there are not, loaded when first needed."""
 
     def __init__(
-        self, conn: sqlite3.Connection, substrate_root: Path, judge: Callable[[], Judge | None] = load_judge
+        self, conn: sqlite3.Connection, substrate_root: Path, judge: Callable[[], Apart | None] = load_judge
     ) -> None:
         self.conn, self.root, self.load = conn, substrate_root, judge
-        self.net: Judge | None = None
+        self.net: Apart | None = None
+        self.lost = 0
         self.silent = False  # nobody can be asked any more in this run
         self.asked = self.missed = 0
         self.said_at = time.perf_counter()
@@ -267,37 +327,31 @@ class Judged:
         self.missed += sum(key not in self.answers for key in keys)
         return np.array([self.answers.get(key, unknown) for key in keys], float).reshape(-1, 2)
 
+    def close(self) -> None:
+        if self.net:
+            self.net.close()
+            self.net = None
+
     def _ask(self, names: list[str], pairs: list[tuple[int, int]]) -> None:
-        self.net = self.net or self.load()
-        if self.net is None:
-            self.silent = True
-            return
-        with ThreadPoolExecutor(WORKERS) as pool:
-            wanted = sorted({at for pair in pairs for at in pair})
-            frames = dict(zip(wanted, pool.map(
-                lambda at: prepare(substrate_path(self.root, names[at])), wanted)))
-        shapes: dict[tuple, list[int]] = {}
-        for at, frame in frames.items():
-            if frame is not None:
-                shapes.setdefault(frame.shape, []).append(at)
-        pairs = [pair for pair in pairs if all(frames[at] is not None for at in pair)]
-        if not pairs:
-            return
-        seen: list = [None] * len(names)
-        try:
-            for group in shapes.values():
-                for start in range(0, len(group), PHOTOS):
-                    here = group[start:start + PHOTOS]
-                    for at, tokens in zip(here, self.net.look(np.stack([frames[at] for at in here]))):
-                        seen[at] = tokens
-            step = PATCH * MERGE
-            sizes = [frames[at].shape if frames.get(at) is not None else (0, 0) for at in range(len(names))]
-            answers = self.net.ask(seen, [(size[0] // step, size[1] // step) for size in sizes], pairs)
-        except RuntimeError as problem:  # the card ran out of memory, or its driver was restarted
-            print(f"  the vision model stopped: {str(problem).splitlines()[0]}", flush=True)
-            self.silent, self.net = True, None
-            return
-        very, kind, neither = answers.astype(float).T
+        paths = [substrate_path(self.root, name) for name in names]
+        while True:
+            self.net = self.net or self.load()
+            if self.net is None:
+                self.silent = True
+                return
+            try:
+                answers = self.net.compare(paths, pairs)
+                break
+            except (RuntimeError, TimeoutError) as problem:  # no memory, or the driver was restarted
+                print(f"  the vision model stopped: {problem or 'it took too long'}", flush=True)
+                self.close()
+                self.lost += 1
+                if self.lost == TRIES:
+                    self.silent = True
+                    return
+        known = ~np.isnan(answers).any(1)
+        pairs = [pair for pair, good in zip(pairs, known) if good]
+        very, kind, neither = answers[known].astype(float).T
         same, alike = very - np.logaddexp(kind, neither), np.logaddexp(very, kind) - neither
         rows = [(*sorted((names[one], names[other])), VERSION, float(a), float(b))
                 for (one, other), a, b in zip(pairs, same, alike)]

@@ -16,7 +16,7 @@ from conftest import file_version, table_names
 
 from photolib import db, migrate
 
-LATEST = 26
+LATEST = 27
 STATE_TABLES = {"schema_version", "triage_rule", "triage_override", "stack_fix", "stack_cover", "import_choice",
                 "person", "face_said", "face_not", "face_friend", "sqlite_sequence"}
 

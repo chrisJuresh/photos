@@ -17,6 +17,12 @@ class Net:
     def __init__(self, broken=False):
         self.seen, self.asked, self.broken = 0, [], broken
 
+    def compare(self, paths, pairs):
+        return judge.compare(self, paths, pairs)
+
+    def close(self):
+        self.closed = True
+
     def look(self, frames):
         self.seen += len(frames)
         return [frame.mean() for frame in frames]
@@ -64,6 +70,16 @@ def test_when_nobody_can_be_asked_the_next_run_does(conn, previews, load):
     assert np.isnan(judged.between(NAMES, [(0, 2)])).all()
     assert judged.missed == 2
     assert not np.isnan(judge.Judged(conn, previews, Net).between(NAMES, [(0, 1), (0, 2)])).any()
+
+
+def test_a_network_that_dies_is_ended_and_another_goes_on(conn, previews):
+    nets = [Net(broken=True), Net()]
+    left = list(nets)
+    judged = judge.Judged(conn, previews, lambda: left.pop(0))
+    assert not np.isnan(judged.between(NAMES, [(0, 1)])).any()
+    assert nets[0].closed and not left
+    judged.close()
+    assert nets[1].closed
 
 
 def test_a_preview_keeps_its_proportions_in_whole_tokens(tmp_path):
