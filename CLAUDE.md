@@ -33,7 +33,8 @@ read or to write.
 - `photolib/faces.py` finds and groups every face, and matches them to whoever the owner named on
   `/people` (`names.py`, `ui/src/people/`). The names and answers are in `state.sqlite3`. The owner
   would rather take a wrong face out than miss one, so it leans towards tagging. `pets.py` does the
-  same for animals, as rows of the same table. Names and faces are never published to the hosted site.
+  same for animals, as rows of the same table. The hosted site gets the names and which photographs each is in, to
+  filter by, inside the encrypted catalogue; never a face, where one is, or anything about a stranger.
 - `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
   the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means
   unknown, never bad.

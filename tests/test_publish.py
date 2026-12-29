@@ -251,6 +251,60 @@ def test_the_site_has_the_sliders_and_one_published_before_them_does_without(lib
     assert browse.facets(open_catalog(before))["mix"] is None
 
 
+def test_the_site_filters_by_who_is_named_as_home_does_and_is_sent_no_face(library, monkeypatch):
+    config, shas = library
+    conn = db.connect(config.catalog_db, config.state_db)
+    ann, bob, cat, gone = (conn.execute(
+        "INSERT INTO state.person (name, created_at) VALUES (?, 'now')", (name,)).lastrowid
+        for name in ("Ann", "Bob", "Cat", "Nowhere"))
+
+    def face(sha, spot, person=None, friend=0, animal=None):
+        conn.execute(
+            "INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, person, sure, friend, animal)"
+            " VALUES (?, ?, .1, .1, .1, .1, 1, 20, x'0102', x'0304', ?, .5, ?, ?)", (sha, spot, person, friend, animal))
+
+    face(shas[0], 1, ann)
+    face(shas[0], 2, bob)  # who the owner says it is not
+    face(shas[0], 3, animal="cat")  # who the owner says it is
+    face(shas[1], 1, bob)
+    face(shas[1], 2, friend=1)  # who the owner says is nobody
+    face(shas[2], 1, friend=1)
+    face(shas[2], 2)  # a stranger
+    face("f" * 64, 1, gone)  # not in the gallery
+    conn.execute("INSERT INTO state.face_not VALUES (?, 2, ?, 'now')", (shas[0], bob))
+    conn.execute("INSERT INTO state.face_said VALUES (?, 3, ?, 1, 'now')", (shas[0], cat))
+    conn.execute("INSERT INTO state.face_said VALUES (?, 2, NULL, 1, 'now')", (shas[1],))
+
+    database = publish.catalogue(conn)
+    site = open_catalog(database)
+
+    def who(at):
+        return next(d["options"] for d in browse.facets(at)["dimensions"] if d["name"] == "person")
+
+    def found(at, *people):
+        view = browse.parse({"person": [str(one) for one in people]}, kinds=("image", "raw_image", "video"))
+        sql, params = browse.page_sql(view, None)
+        return {row[1][:publish.SHORT] for row in at.execute(sql, [*params, 10])}
+
+    assert who(site) == who(conn)
+    assert {one["label"]: one["count"] for one in who(site)} == {
+        "Anyone you know": 3, "Any pet": 1, "Ann": 1, "Bob": 1, "Cat": 1}
+    for asked in ([ann], [bob], [cat], [ann, bob], [browse.FRIENDS], [browse.PETS]):
+        assert found(site, *asked) == found(conn, *asked)
+    assert found(site, bob) == {shas[1][:publish.SHORT]}
+
+    columns = [row[1] for row in site.execute("PRAGMA main.table_info(face)")]
+    assert columns == ["id", "sha256", "spot", "person", "sure", "friend", "animal"]
+    assert site.execute("SELECT count(*) FROM main.face").fetchone()[0] == 4  # no stranger, nobody or `gone`
+    assert b"Nowhere" not in database
+
+    # A site published before there were names offers none, and still opens.
+    monkeypatch.setattr(publish, "_TABLES", [t for t in publish._TABLES if t[0].split()[0] not in ("known", "person")])
+    before = open_catalog(publish.catalogue(conn))
+    conn.close()
+    assert who(before) == []
+
+
 def _crash(name: str) -> None:
     import os
 

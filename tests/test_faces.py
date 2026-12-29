@@ -68,9 +68,9 @@ def test_each_photograph_is_looked_at_once_and_nobody_is_an_answer(conn, tmp_pat
 
     def finder():
         def find(rgb):
-            seen.append(int(rgb[0, 0, 0]) // 60)
+            seen.append(photo := int(rgb[0, 0, 0]) // 60)  # several threads do this at once
             square = np.zeros((112, 112, 3), np.uint8)
-            return [faces.Found((0.1 * at, 0.2, 0.1, 0.1), 0.9, square, b"crop") for at in range(seen[-1] - 1)]
+            return [faces.Found((0.1 * at, 0.2, 0.1, 0.1), 0.9, square, b"crop") for at in range(photo - 1)]
         return find
 
     def describer():

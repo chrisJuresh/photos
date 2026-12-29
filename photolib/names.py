@@ -52,7 +52,7 @@ class BadName(ValueError):
 
 
 def ready(conn: sqlite3.Connection) -> bool:
-    """Whether there are faces to name: the hosted site has none, nor has a library never looked at."""
+    """Whether anybody was found: not in a library never looked at, nor on a site published before they were."""
     table = conn.execute("SELECT 1 FROM main.sqlite_master WHERE name = 'face'").fetchone()
     return bool(table and conn.execute("SELECT 1 FROM main.face LIMIT 1").fetchone())
 
@@ -63,6 +63,15 @@ def ready(conn: sqlite3.Connection) -> bool:
 _SHOWS = """CASE WHEN f.animal IS NULL THEN f.clear * min(f.h * 8, 1)
   ELSE f.score * f.clear * min(f.h * 2, 1) * CASE
     WHEN min(f.x, f.y, 1 - f.x - f.w, 1 - f.y - f.h) > 0.02 THEN 1 ELSE 0.8 END END"""
+
+
+def counted(conn: sqlite3.Connection) -> list[tuple[int, str, int]]:
+    """Everybody named who is in a photograph: id, name and how many, the most first."""
+    rows = conn.execute(f"""
+        SELECT n.id, n.name, count(DISTINCT w.sha256) FROM ({WHOSE}) AS w
+        JOIN main.photo AS p ON p.rep_sha256 = w.sha256
+        JOIN state.person AS n ON n.id = w.person GROUP BY n.id""")
+    return sorted(rows, key=lambda one: (-one[2], one[1].casefold()))
 
 
 def everybody(conn: sqlite3.Connection) -> list[dict]:
