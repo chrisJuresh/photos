@@ -89,6 +89,11 @@ def test_what_was_wrongly_taken_for_somebody_is_kept_to_look_at_and_can_be_put_b
     answer(library, action="yes", person=ann, faces=library.ann[1:2])
     assert [face["id"] for face in names.not_them(library, ann)] == library.ann[2:]
     assert whose(library)["Ann"] == library.ann[:2]
+    # Not Bob, but Ann: once the two are one person, it is theirs.
+    answer(library, action="not", person=bob, faces=library.ann[:1])
+    answer(library, action="rename", person=bob, name="Ann")
+    assert [face["id"] for face in names.not_them(library, ann)] == library.ann[2:]
+    assert library.ann[0] in whose(library)["Ann"]
 
 
 def test_nobody_is_offered_again_and_does_not_count_as_known(library):
