@@ -28,7 +28,7 @@ MAX_ID = 2**63 - 1
 # Whose each face is: what the owner said, else who it was matched to unless they said it is not
 # them. Joined to `person`, as somebody forgotten can still be in the catalog until it is matched again.
 WHOSE = """
-SELECT f.id, f.sha256, n.id AS person, s.one AS one, CASE WHEN s.spot IS NULL THEN f.sure END AS sure
+SELECT f.id, f.sha256, f.animal, n.id AS person, s.one AS one, CASE WHEN s.spot IS NULL THEN f.sure END AS sure
 FROM main.face AS f
 LEFT JOIN state.face_said AS s ON s.sha256 = f.sha256 AND s.spot = f.spot
 JOIN state.person AS n ON n.id = CASE WHEN s.spot IS NULL THEN f.person ELSE s.person END
@@ -81,17 +81,18 @@ def everybody(conn: sqlite3.Connection) -> list[dict]:
 def groups(conn: sqlite3.Connection) -> list[dict]:
     """The groups nobody has named, whoever looks like a friend first and then by size."""
     found: dict[int, dict] = {}
-    for grp, face, sha256, friend, clear in conn.execute(
-        f"SELECT f.grp, f.id, f.sha256, f.friend, f.clear * min(f.h * 8, 1) {_UNNAMED} ORDER BY 5 DESC"
+    for grp, face, sha256, friend, animal, _ in conn.execute(
+        f"SELECT f.grp, f.id, f.sha256, f.friend, f.animal, f.clear * CASE WHEN f.animal IS NULL THEN 1 ELSE f.score END "
+        f"* min(f.h * CASE WHEN f.animal IS NULL THEN 8 ELSE 2 END, 1) {_UNNAMED} ORDER BY 6 DESC"
     ):
-        one = found.setdefault(grp, {"grp": grp, "friend": False, "faces": [], "shas": set(), "count": 0})
+        one = found.setdefault(grp, {"grp": grp, "friend": False, "animal": animal, "faces": [], "shas": set(), "count": 0})
         one["friend"] |= bool(friend)
         one["count"] += 1
         # One face to a photograph, the clearest first.
         if len(one["faces"]) < SHOWN and sha256 not in one["shas"]:
             one["faces"].append(face)
         one["shas"].add(sha256)
-    out = [{"grp": one["grp"], "friend": one["friend"], "faces": one["faces"], "count": one["count"],
+    out = [{"grp": one["grp"], "friend": one["friend"], "animal": one["animal"], "faces": one["faces"], "count": one["count"],
             "photos": len(one["shas"])} for one in found.values()]
     return sorted(out, key=lambda one: (not one["friend"], -one["photos"], one["grp"]))
 

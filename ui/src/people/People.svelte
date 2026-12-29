@@ -8,6 +8,8 @@
   import { PAGE, split } from "./people.js";
   import Person from "./Person.svelte";
 
+  const FEW = 4; // pets offered before the people
+
   let data = $state.raw(null);
   let failed = $state("");
   let busy = $state(false);
@@ -15,6 +17,7 @@
   let at = $state(Number(new URLSearchParams(location.search).get("who")) || null);
   let shown = $state(PAGE);
   let strangers = $state(false);
+  let morePets = $state(false);
 
   const person = $derived(data?.people.find((one) => one.id === at) ?? null);
   const parts = $derived(split(data?.groups ?? []));
@@ -104,6 +107,19 @@
             {#if one.unsure}<span class="unsure">{count(one.unsure)} to check</span>{/if}
           </button>
         {/each}
+      </section>
+    {/if}
+
+    {#if parts.pets.length}
+      <section class="pets">
+        <h1>Pets</h1>
+        <p>Animals are harder to tell apart than people, so look these over before naming one.</p>
+        {#each parts.pets.slice(0, morePets ? undefined : FEW) as group (group.grp)}
+          <Group {group} {busy} onanswer={answer} onfail={fail} />
+        {/each}
+        {#if parts.pets.length > FEW && !morePets}
+          <div class="end"><button onclick={() => (morePets = true)}>Show all {count(parts.pets.length)}</button></div>
+        {/if}
       </section>
     {/if}
 
@@ -201,6 +217,10 @@
 
   .named .unsure {
     color: var(--accent);
+  }
+
+  .pets {
+    margin-bottom: var(--s-7);
   }
 
   .back {

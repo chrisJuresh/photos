@@ -16,7 +16,7 @@ from conftest import file_version, table_names
 
 from photolib import db, migrate
 
-LATEST = 25
+LATEST = 26
 STATE_TABLES = {"schema_version", "triage_rule", "triage_override", "stack_fix", "stack_cover", "import_choice",
                 "person", "face_said", "face_not", "face_friend", "sqlite_sequence"}
 
@@ -61,6 +61,7 @@ def test_applies_from_empty(pair):
         "stack",
         "face",
         "face_seen",
+        "pet_seen",
         "sqlite_sequence",
     }
     assert table_names(state) == STATE_TABLES
