@@ -14,6 +14,9 @@ const LINE = 33; // pixels, for a browser that counts the wheel in lines
 export const closest = (box, long, density) =>
   Math.max(CLOSEST, (DOTS * long) / (Math.max(box.w, box.h, 1) * density));
 
+/** How much larger a double tap makes it. */
+export const TAPPED = 2.5;
+
 /** What one turn of the wheel multiplies the size by. @param {WheelEvent} event */
 export const turned = ({ deltaY, deltaMode, ctrlKey }) =>
   Math.exp(-deltaY * (deltaMode === 1 ? LINE : 1) * (ctrlKey && Math.abs(deltaY) < 50 ? PER_PINCH : PER_PIXEL));
