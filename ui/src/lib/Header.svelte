@@ -351,6 +351,9 @@
             <button class="item" data-item onclick={() => ontriage()}>
               <span class="name">Triage</span>
             </button>
+            <button class="item" data-item onclick={() => location.assign("/out")}>
+              <span class="name">Triaged out</span>
+            </button>
           {/if}
         </div>
       </Popover>

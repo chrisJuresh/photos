@@ -8,7 +8,8 @@ regenerated, so it is a typed command, and refuses when
   * the database will not take an exclusive lock;
   * the snapshot does not open or lacks the decision tables.
 
-The current state is snapshotted first, so a restore can itself be undone.
+The current state is snapshotted first, so a restore can itself be undone. The photographs marked
+as never for Claude to look at stay marked, whatever the snapshot says.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from photolib import hidden
 from photolib.config import load
 from photolib.grid import DEFAULT_PORT
 from photolib.rebuild import REPO_ROOT
@@ -152,6 +154,8 @@ def restore(
 
     incoming = state_db.with_name(state_db.name + ".incoming")
     shutil.copy2(snapshot, incoming)
+    if state_db.is_file():
+        hidden.carry(state_db, incoming)
     incoming.replace(state_db)
     for suffix in ("-wal", "-shm"):
         state_db.with_name(state_db.name + suffix).unlink(missing_ok=True)

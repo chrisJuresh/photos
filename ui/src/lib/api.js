@@ -109,6 +109,10 @@ export const api = {
   faces: (params) => get("/api/people/faces", params),
   name: (answer) => post("/api/people", answer),
 
+  // What was triaged out, a page at a time, and which of it Claude may never look at.
+  out: (params) => get("/api/out", params),
+  hide: (photos, hidden) => post("/api/out", { photos, hidden }),
+
   /** Correct a stack; the bodies are built in `fixes.js`. */
   fixStack: (fix) => post("/api/stack", fix),
 
