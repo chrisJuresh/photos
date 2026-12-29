@@ -324,19 +324,29 @@ def same_person(found: np.ndarray) -> np.ndarray:
     )
 
 
-def recognise(photos: list[np.ndarray], known: list[np.ndarray | None] | None = None) -> list[Cast]:
+def recognise(
+    photos: list[np.ndarray], known: list[np.ndarray | None] | None = None, answers: list[str | None] | None = None
+) -> list[Cast]:
     """Who is in each photograph of one stack.
 
     The likest two are taken for one person until none are likely to be, and two people
     in one photograph never are. `known` has `faces.known` of each photograph, or None where
     nobody looked at its faces, and then everybody in it counts. A stranger does not, and somebody
     whose face says nothing counts only where they are one of those known in another photograph.
+    What a reviewer said of one photograph holds in any stack: that there is nobody in it, or only
+    passers-by, who count if they have a name.
     """
     photos = [once(found) for found in photos]
     known = [
         np.array([(FRIEND, 0)] * len(found), int).reshape(-1, 2) if one is None else one
         for found, one in zip(photos, known or [None] * len(photos))
     ]
+    for at, answer in enumerate(answers or ()):
+        if answer is not None and not any(map(str.isupper, answer.split(":")[1])):
+            known[at] = known[at].copy()
+            known[at][known[at][:, 1] <= 0, 0] = UNSURE
+            if answer.endswith(":"):
+                known[at][:, 0] = STRANGER
     kind, name = np.concatenate(known).T
     everyone = np.concatenate(photos)
     photo = np.repeat(np.arange(len(photos)), [len(found) for found in photos])
@@ -365,14 +375,20 @@ def recognise(photos: list[np.ndarray], known: list[np.ndarray | None] | None = 
     ]
 
 
-def told(answers: list[str | None]) -> list[Cast] | None:
-    """The same from `people.who`, where one reviewer has seen the whole stack."""
+def told(answers: list[str | None], known: list[np.ndarray | None] | None = None) -> list[Cast] | None:
+    """The same from `people.who`, where one reviewer has seen the whole stack.
+
+    They could tell people apart, but not who the owner knows. So a letter is a stranger if one of its
+    photographs shows nobody who could be known, and counts only if one shows somebody who is."""
     if any(answer is None for answer in answers) or len({a.split(":")[0] for a in answers}) != 1:
         return None
     letters = [answer.split(":")[1] for answer in answers]
-    return [
-        Cast(frozenset(filter(str.isupper, here)), frozenset(here.upper())) for here in letters
-    ]
+    kinds = [{FRIEND} if one is None else set(one[:, 0].tolist()) for one in known or [None] * len(answers)]
+    shown = {one: [kind for kind, here in zip(kinds, letters) if one in here.upper()]
+             for one in "".join(letters).upper()}
+    here = {one for one, where in shown.items() if all(kind & {FRIEND, UNSURE} for kind in where)}
+    friends = {one for one in here if any(FRIEND in kind for kind in shown[one])}
+    return [Cast(friends.intersection(one), here.intersection(one.upper())) for one in letters]
 
 
 def originals(pairs: list[tuple[int, int]], when: np.ndarray) -> np.ndarray:
@@ -561,10 +577,8 @@ def by_people(
     looked = [index for index in stack if found[index] is not None]
     casts = []
     if len(stack) > 1 and looked:
-        # A reviewer could tell people apart, but not who the owner knows.
-        if all(known[index] is None for index in looked):
-            casts = told([answers[index] for index in looked])
-        casts = casts or recognise([found[index] for index in looked], [known[index] for index in looked])
+        said, whom = [answers[index] for index in looked], [known[index] for index in looked]
+        casts = told(said, whom) or recognise([found[index] for index in looked], whom, said)
     if not any(one.seen for one in casts):
         return [(stack, [0] * len(stack))]
     tops = divide(casts)

@@ -26,7 +26,7 @@ read or to write.
   pairs, once each. It learned from the agents' answers; its training is in `E:\photolib\archive\stack-judge-2026-12`.
   It has three rules: `subject`, `row` and `day`. The stackings before it are in `archive/`. The
   owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
-  and only people the owner knows count (`faces.known`: named, or looks like a friend), never strangers.
+  and only people the owner knows count (`faces.known`: named, or called a friend), never strangers.
   `edits` finds what was made from another photograph (Lightroom, Snapseed, a white frame, back from
   Instagram or the web): it always stacks under its original, whatever its date, and is never on top. `stack_fixes` holds the owner's corrections, which always
   win.

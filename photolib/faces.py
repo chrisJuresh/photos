@@ -661,9 +661,13 @@ def known(conn: sqlite3.Connection) -> dict[str, np.ndarray]:
     """Whether the owner knows each body `stacks.once` keeps of each photograph looked at, and who it is.
 
     `(FRIEND, STRANGER or UNSURE, name)`: the name is a person, or minus a group, or 0 for neither.
-    Somebody is known who has a name or looks like a friend. A stranger has a plain face that nobody
-    knows, or the owner said they are nobody to be named."""
-    friends, said = _friends(conn), said_of(conn)
+    Somebody is known who has a name, or whose group the owner called a friend. Only having been seen
+    often is not enough: of twenty the owner looked at, six were nobody they knew. A stranger has a plain
+    face that nobody seems to know, or the owner said they are nobody to be named."""
+    likely, said = _friends(conn), said_of(conn)
+    friends = {grp for grp, in conn.execute(
+        "SELECT DISTINCT f.grp FROM face AS f JOIN state.face_friend AS s ON s.sha256 = f.sha256 AND s.spot = f.spot "
+        "WHERE s.friend = 1 AND f.grp IS NOT NULL")}
     named = {face: person for face, _, animal, person, *_ in conn.execute(names.WHOSE) if animal is None}
     about = {row[0]: row[1:] for row in conn.execute(
         "SELECT id, sha256, spot, grp, friend, clear >= ? AND score >= ? FROM face WHERE animal IS NULL",
@@ -682,10 +686,11 @@ def known(conn: sqlite3.Connection) -> dict[str, np.ndarray]:
                 rows.append((stacks.FRIEND, named[face]))
             elif said.get((sha256, place), 0) is None:
                 rows.append((stacks.STRANGER, name))
-            elif friend or grp in friends:
+            elif grp in friends:
                 rows.append((stacks.FRIEND, name))
             else:
-                rows.append((stacks.STRANGER if plain and grp is not None else stacks.UNSURE, name))
+                stranger = plain and grp is not None and not friend and grp not in likely
+                rows.append((stacks.STRANGER if stranger else stacks.UNSURE, name))
         out[sha256] = np.array(rows, int).reshape(-1, 2)
     return out
 

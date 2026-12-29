@@ -427,7 +427,18 @@ def test_a_reviewer_who_saw_the_whole_stack_is_believed_over_the_detector():
         frozenset({"p0", "p1", "p2"}), frozenset({"p3"})}
     joined = [*photos, photo("p4", 4, near(a, 0.05), who="A")]  # taken since, so not reviewed
     assert set(map(frozenset, covers(joined).values())) == {
-        frozenset({"p0", "p1", "p4"}), frozenset({"p2"}), frozenset({"p3"})}
+        frozenset({"p0", "p1", "p4"}), frozenset({"p2", "p3"})}  # that nobody is in p3 holds all the same
+
+
+def test_a_stranger_the_reviewer_saw_does_not_count():
+    a = scene(1)
+    photos = [photo("ann", 0, near(a, 0.05), told="s1:A", taste=0.0), photo("him", 1, near(a, 0.05), told="s1:B"),
+              photo("none", 2, near(a, 0.05), told="s1:", taste=2.0)]
+    friend, stranger, unsure = (np.array([(kind, 0)]) for kind in (stacks.FRIEND, stacks.STRANGER, stacks.UNSURE))
+    for him, stacked in ((friend, 3), (stranger, 2), (unsure, 2)):
+        known = {"ann": friend, "him": him, "none": np.zeros((0, 2), int)}
+        rows = stacks.assign(photos, known=known)["subject"]
+        assert len({stack for _, stack, _ in rows}) == stacked
 
 
 def test_only_people_the_owner_knows_have_to_be_in_the_photograph_on_top():
