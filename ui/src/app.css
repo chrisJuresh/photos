@@ -1041,6 +1041,13 @@ button.day-name:hover:not(:disabled) {
   font-size: var(--fs-300);
 }
 
+/* There is no room for it, and the button that brought the part out has said it. */
+@media (max-width: 640px) {
+  .part .day-name span {
+    display: none;
+  }
+}
+
 /* The tick that takes the whole day, there only while selecting. Drawn like a tile's. */
 .day-all {
   position: relative;
