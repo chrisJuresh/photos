@@ -130,8 +130,8 @@ export function createKeeper({ onState, onSaid, views }) {
       waiting = listsOwed(mark); // for Wi-Fi, though there is nothing to say about it
       return;
     }
-    const { quota = Infinity, usage = 0 } = (await navigator.storage?.estimate?.()) ?? {};
-    if (left > quota - usage) return show({ state: "full" });
+    // Not asked first whether it fits: Chrome's `estimate()` says 10 GiB are left on any phone, so that
+    // nobody is told apart by it. A write that does not fit says so.
     const lock = left > LONG ? await stayOn() : null;
     try {
       await listAll(signal, mark);
