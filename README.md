@@ -9,13 +9,16 @@ has no backup.**
 
 ## Opening it
 
-Double-click **`Open Photo Vault.cmd`**, which opens the page if the vault is already running, or run:
+Double-click **`Open Photo Vault.pyw`**. It opens in a window of its own, and closing that window
+stops the server and whatever it was running. Its log is `app\server.log` beside the catalog.
+
+For the server alone, in a browser tab:
 
 ```bash
 python -m photolib.grid --open
 ```
 
-It serves `http://127.0.0.1:8770/`, bound to loopback. Closing the console window stops it.
+It serves `http://127.0.0.1:8770/`, bound to loopback.
 There are two modes: the grid, and the triage screens, which decide what the grid shows.
 
 ## Setting up
