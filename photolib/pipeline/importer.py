@@ -753,14 +753,14 @@ def add(
     return summary
 
 
-def after_adding(conn: sqlite3.Connection, config: Config, *, facer=faces.run, **fill) -> None:
-    """What follows once the new tiles exist: their stacks, faces, day folders and textures."""
+def after_adding(conn: sqlite3.Connection, config: Config, *, facer=faces.everything, **fill) -> None:
+    """What follows once the new tiles exist: their stacks, faces and pets, day folders and textures."""
     stacks.run(config, **fill)
     try:
         facer(conn, config.substrate_root)
     except (ImportError, OSError, RuntimeError, sqlite3.Error) as exc:
         # The next rebuild, or `python -m photolib.faces`, looks at whatever this did not.
-        print(f"The faces were not looked at: {exc}", flush=True)
+        print(f"The faces and pets were not all looked at: {exc}", flush=True)
     try:
         days.run(conn, config.catalog_db.parent / days.LEDGER, config.vault_root, config.days_root)
     except (days.DaysRefused, OSError) as exc:
