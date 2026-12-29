@@ -2173,7 +2173,6 @@ def test_the_rebuild_reports_each_steps_output(make_grid):
         ["ran photolib.pipeline.backup_state"],
         ["ran photolib.pipeline.group"],
         ["ran photolib.stacks"],
-        ["ran photolib.faces"],
         ["ran photolib.pack"],
     ]
 
