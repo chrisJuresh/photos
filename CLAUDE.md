@@ -105,8 +105,9 @@ powershell -NoProfile -File scripts\run-tests.ps1        # all of it, several fi
 
 Always run the full suite with the script, never as one `python -m pytest tests`, which takes ten
 minutes. It outlasts a tool call's console, which then kills it, so the script runs it detached
-and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Tests use temporary
-databases and synthetic media only, never a path from `config.toml`, and never load a model.
+and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Whole suites on this
+computer take turns, so yours may first wait for another session's; `pytest.out` says so. Tests use
+temporary databases and synthetic media only, never a path from `config.toml`, and never load a model.
 
 ## Sharing the computer
 
