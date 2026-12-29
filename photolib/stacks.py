@@ -77,6 +77,9 @@ MUTUAL = (0.6161, -0.0451)
 # The same for what `matches` says of two that it has not compared.
 KNOWN = (0.8419, -0.0163)
 FOUND = (2.2670, 3.2023)
+# What a pair scores extra when the camera was turned between them, because the measurements know a
+# thing less well sideways: they missed one in four of these, and joined almost none wrongly.
+TURNED = 0.5
 
 # Which pairs `judge` is asked about: of the groups that are surely one (`TIGHT`), every two that
 # could be the same subject (`LOW`) or might look alike or not (`NEAR`), the likeliest few of each.
@@ -111,7 +114,8 @@ UNSCORED = -20.0  # a photograph `taste` has not seen goes under every one it ha
 _PHOTOS = """
 SELECT p.rep_sha256, p.sort_key, f.taken_src, f.phash, v.vector, l.colour, l.layout,
        l.focus, l.brightness, l.contrast, l.blown, l.crushed, l.vivid,
-       l.faces, l.frontal, l.face_focus, w.found, w.who, t.score
+       l.faces, l.frontal, l.face_focus, w.found, w.who, t.score,
+       CASE WHEN f.width <> f.height THEN f.width > f.height END
 FROM photo AS p  -- CROSS JOIN keeps `photo` outermost, since `rep_sha256` has no index
 CROSS JOIN file AS f ON f.sha256 = p.rep_sha256
 CROSS JOIN fingerprint AS v ON v.sha256 = f.sha256 AND v.model = ? AND v.version = ?
@@ -480,11 +484,12 @@ def heed(
 
 def look_alike(
     names: list[str], days: np.ndarray, times: np.ndarray, vectors, colours, layouts,
-    parts: list[np.ndarray | None], said: dict[tuple[str, str], tuple[bool | None, bool | None]],
+    parts: list[np.ndarray | None], wide: np.ndarray,
+    said: dict[tuple[str, str], tuple[bool | None, bool | None]],
     matched: matches.Found | None = None, judged: judge.Judged | None = None,
 ) -> dict[str, np.ndarray]:
     """A label for every photograph at each level, by looks alone. `days` is -1 for one that has
-    no date, or is a copy, and is left on its own."""
+    no date, or is a copy, and is left on its own. `wide` is 1, 0, or NaN for a square."""
     labels = {level: np.arange(len(names)) for level in LEVELS}
     dated = np.flatnonzero(days >= 0)
     dated = dated[np.lexsort((dated, times[dated]))]
@@ -497,7 +502,8 @@ def look_alike(
             continue
         measures = measure(vectors[shots], colours[shots], layouts[shots], [parts[i] for i in shots],
                            matched and matched.among([names[i] for i in shots]))
-        thing, look = same(measures, times[shots]), similar(measures)
+        turned = TURNED * (np.abs(wide[shots][:, None] - wide[shots]) == 1)
+        thing, look = same(measures, times[shots]) + turned, similar(measures) + turned
         if judged:
             asked = questions(thing, look)
             pairs = [pair for *_, some in asked for pair in some]
@@ -629,6 +635,7 @@ def assign(
     # None before anybody has looked: that photograph stays with the nearest one that was.
     found = [None if row[16] is None else people.unpack(row[16]) for row in photos]
     answers = [row[17] for row in photos]
+    wide = np.array([np.nan if row[19] is None else row[19] for row in photos], dtype=float)
     detail = [None if (blob := (parts or {}).get(name)) is None else details.unpack(blob) for name in names]
 
     hashed = np.array([row[3] is not None for row in photos])
@@ -664,8 +671,8 @@ def assign(
     behind[list(made)] = EVERYBODY / 2
     behind[list(under)] = MADE
     looks_alike = look_alike(
-        names, np.where(alone, -1, days), times, vectors, colours, layouts, detail, said or {}, matched,
-        judged)
+        names, np.where(alone, -1, days), times, vectors, colours, layouts, detail, wide, said or {},
+        matched, judged)
 
     result = {}
     held, shown_before = np.arange(len(photos)), np.zeros(len(photos))
