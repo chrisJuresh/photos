@@ -103,6 +103,29 @@ def test_one_already_triaged_out_here_can_be_brought_back_here(library):
     assert decided(writer) == {}
 
 
+def test_taking_it_out_again_after_it_has_gone_does_not_outlast_bringing_it_back_here(library):
+    conn, writer, shas, _ = library
+    taken_out.bring(writer, conn, out(shas[1]))
+    [(photo,)] = conn.execute("SELECT photo_id FROM photo_member WHERE sha256 = ?", (shas[1],)).fetchall()
+    conn.execute("DELETE FROM photo_member WHERE sha256 = ?", (shas[1],))
+    # Put back there and taken out again, which is all the next one here sees.
+    again = out(shas[1], "again")
+    assert taken_out.bring(writer, conn, again) == (0, 0)
+    writer.execute("UPDATE triage_override SET decision = 'include'")
+    conn.execute("INSERT INTO photo_member VALUES (?, ?)", (shas[1], photo))
+    assert taken_out.bring(writer, conn, again) == (0, 0)
+    assert decided(writer) == {shas[1]: "include"}
+
+
+def test_one_taken_out_twice_can_still_be_put_back(library):
+    conn, writer, shas, _ = library
+    taken_out.bring(writer, conn, out(shas[1]))
+    leave_the_grid(conn, shas[1])
+    taken_out.bring(writer, conn, out(shas[1], "again"))
+    assert taken_out.bring(writer, conn, back(shas[1])) == (0, 1)
+    assert decided(writer) == {shas[1]: "include"}
+
+
 def test_a_decision_made_here_since_is_not_put_back(library):
     conn, writer, shas, _ = library
     taken_out.bring(writer, conn, out(shas[1]))

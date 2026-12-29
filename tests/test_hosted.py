@@ -444,6 +444,12 @@ def test_it_is_not_held_against_one_the_library_let_go_of_and_has_back(site):
     assert site.sha in listed(site, cookie)
 
 
+def test_one_that_is_not_here_is_not_written_down(site):
+    cookie = site.cookie()
+    assert take_out(site, cookie, ["0" * 16, site.sha]).status == 204
+    assert taken_out.read(site.out, site.key).keys() == {site.sha}
+
+
 def test_without_a_place_to_keep_it_nothing_can_be_taken_out(site):
     cookie = site.cookie()
     assert b'data-hosted="out"' in site.ask("GET", "/", cookie=cookie).body

@@ -241,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nrestored at {stamp}")
     print("the grid still holds the tile set built from the state you just replaced.")
     print("start it and press Apply to grid, or run `python -m photolib.pipeline.group`.")
+    print("what was taken out on the website stays out there until it is put back there.")
     return 0
 
 

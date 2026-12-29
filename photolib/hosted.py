@@ -250,9 +250,11 @@ class HostedServer(grid.GridServer):
 
     def take_out(self, key: bytes, photos: list[str], out: bool) -> None:
         """Take these out, or put them back. The next request has the catalogue read again."""
+        self.ready(key)
         with self._loading:
             marks = taken_out.read(self.out, key)
-            for sha in photos:
+            here = {sha for (sha,) in self._conn.execute("SELECT sha256 FROM file")}
+            for sha in here.intersection(photos):
                 # Only what changes. One put back is said to be, as home may have acted on it already.
                 if (marks.get(sha, ("",))[0] == taken_out.OUT) != out:
                     marks[sha] = (taken_out.OUT if out else taken_out.BACK, taken_out.now())
@@ -555,6 +557,9 @@ class HostedHandler(grid.GridHandler):
             return
         try:
             self.server.take_out(key, photos, out)
+        except InvalidTag:
+            self._fail(500, "library")
+            return
         except OSError:
             self._fail(503, "out")
             return

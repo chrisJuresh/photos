@@ -128,11 +128,11 @@ def bring(
             )
             state.execute(f"DELETE FROM {TABLE} WHERE mark = ?", (short,))
             state.executemany(f"INSERT INTO {TABLE} VALUES (?, ?, ?, ?)", [(short, sha, when, at) for sha in files])
-        # One triaged out here already is acted on too, or bringing it back here would not last.
-        state.executemany(
-            f"INSERT OR REPLACE INTO {TABLE} VALUES (?, '', ?, ?)",
-            [(short, when, at) for short, when in new if short not in gallery],
-        )
+        # One triaged out here already is acted on too, or bringing it back here would not last. What
+        # is known of its files stays, for putting it back.
+        seen = [(short, when) for short, when in new if short not in gallery]
+        state.executemany(f"UPDATE {TABLE} SET marked_at = ? WHERE mark = ?", [(when, short) for short, when in seen])
+        state.executemany(f"INSERT OR IGNORE INTO {TABLE} VALUES (?, '', ?, ?)", [(*one, at) for one in seen])
         kept = 0
         for short in back:
             # Only what this did: a decision made here since then stands.
