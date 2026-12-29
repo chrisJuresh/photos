@@ -1577,8 +1577,8 @@ h1 {
   left: var(--side);
 }
 
-/* `photolib.grid` puts this on a server that is on a copy of the owner's state. Everything
-   fixed to the top of the window starts under it; lib/glass.js writes that inline. */
+/* `photolib.grid` puts this on a server that is on a copy of the owner's state. What is at
+   the top of the window starts under it; lib/glass.js writes the header's margin inline. */
 .copy {
   position: fixed;
   inset: 0 0 auto;
@@ -1588,11 +1588,18 @@ h1 {
   text-align: center;
   font-weight: 600;
   line-height: 20px;
+  white-space: nowrap;
   color: var(--copy-ink);
   background: var(--copy);
 }
 :root:has(> body > .copy) {
   --header-top: 44px !important;
+}
+:root:has(> body > .copy) .side {
+  top: 30px;
+}
+:root:has(> body > .copy) .shell:not(.bare) {
+  padding-top: 30px;
 }
 
 /* Signing out of the hosted site: nothing of the library is on the screen while it does. */
