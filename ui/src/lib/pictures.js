@@ -43,9 +43,12 @@ export const edgeFor = (px) => EDGES.find((edge) => px * SOFT <= edge) ?? EDGES[
 export const large = (s, px = Infinity, online = hosted) =>
   online ? `/p/${edgeFor(px)}/${s}` : home(edgeFor(px) === EDGES[0] ? "m" : "d", s);
 
+/** The longer side of the largest of those. */
+export const LARGEST = EDGES[EDGES.length - 1];
+
 /** Whether one drawn that large would show more than the largest of those does.
  * @param {number} px */
-export const wantsFull = (px) => px * SOFT > EDGES[EDGES.length - 1];
+export const wantsFull = (px) => px * SOFT > LARGEST;
 
 /** The photograph at its own size. There may be none: it is made after the others.
  * @param {string} s */

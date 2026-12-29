@@ -7,18 +7,21 @@
   // arrive where they belong. The arrows ask to step to the next tile and App decides.
   //
   // Pressing a photograph of a stack makes it large, in place, and then the arrows step
-  // through the stack instead. The wheel zooms into the one being looked at and a drag moves it;
-  // on a phone the browser's own pinch does. Then it is drawn from the photograph at its own size.
-  import { onMount, tick } from "svelte";
+  // through the stack instead. The wheel, a pinch or a double tap zooms into the one being looked
+  // at and a drag moves it. Then it is drawn from the photograph at its own size.
+  import { onMount, tick, untrack } from "svelte";
   import { flip } from "svelte/animate";
   import { count } from "./api.js";
   import { onBack } from "./back.js";
   import { dayLabel } from "./day.js";
+  import Detail from "./Detail.svelte";
+  import { arrived, read, unmetered } from "./detail.js";
   import { takenOut } from "./fixes.js";
   import { refract } from "./glass.js";
   import { largeIn, onto, sheetOf } from "./frames.js";
-  import { WHOLE, closest, moved, turned, zoomed } from "./magnify.js";
-  import { full, hosted, large as larger, thumb, wantsFull } from "./pictures.js";
+  import { TAPPED, WHOLE, closest, moved, turned, zoomed } from "./magnify.js";
+  import { LARGEST, full, hosted, large as larger, thumb, wantsFull } from "./pictures.js";
+  import { createTouch } from "./touch.js";
 
   let {
     frames = [],
@@ -96,15 +99,20 @@
   // --- zoomed into ----------------------------------------------------------
 
   const FULL_MS = 200; // held this long before the photograph at its own size is asked for
+  const EARLY_MS = 500; // and looked at this long before it is fetched for somebody who may zoom in
 
   // The one that is alone in the window, or -1.
   const alone = $derived(!stacked ? 0 : largeAt);
   let view = $state.raw(WHOLE);
-  let pinch = $state(1); // the browser's own zoom, which a touch screen has
-  let looking = $state(""); // and where in the page that is, which a finger moves
+  let pinch = $state(1); // the browser's own zoom, of the whole page: a touchpad's, or from before this opened
+  let looking = $state.raw({ x: 0, y: 0 }); // and where in the page that is, which a finger moves
   let across = $state(0); // the longer side of the photograph at its own size, once it is here
   let grip = $state(null); // the drag: `{x, y}` where the pointer was, and whether it has `gone` anywhere
   let fullId = $state(null);
+  /** @type {{ state: string | null, share?: number | null, pixels?: number }} */
+  let detail = $state.raw({ state: null }); // what has become of that one, for `Detail`
+  let fullUrl = $state(null);
+  let drawnId = $state(null); // and the frame it is drawn in: decoding it is work, so not before it shows
 
   const room = $derived({ w: width, h: height });
   const place = (at) => ({ ...boxes[at], x: boxes[at].x + SIDE, y: boxes[at].y + TOP });
@@ -114,13 +122,109 @@
     event.preventDefault();
     if (grip) return;
     settle();
+    stir();
+    zoomBy(turned(event), { x: event.clientX, y: event.clientY });
+  }
+
+  function zoomBy(by, point) {
     const box = place(alone);
     const most = closest(box, aloneId === fullId ? across : 0, devicePixelRatio);
-    view = zoomed(view, turned(event), { x: event.clientX, y: event.clientY }, box, room, most);
+    view = zoomed(view, by, point, box, room, most);
+    // One that failed is asked for again by whoever goes on zooming.
+    if (detail.state === "failed" && performance.now() - failedAt > AGAIN_MS) tries++;
+  }
+
+  // --- fingers ---
+
+  const TAP_MS = 300; // as in touch.js: a tap waits this long to see if it is the first of two
+  const GLIDE_MS = 300; // how soon a throw has slowed to about a third
+
+  let spread = 1; // how far a pinch over a whole stack has gone
+  let pinched = null; // and where in the photograph it was, from its middle: that is what it goes into
+  let outside = false; // the finger came down beside the photographs
+  let deafUntil = 0; // the click that follows what was no press
+  let tapTimer = 0;
+  let gliding = 0;
+  let eased = $state(false); // a double tap's change of size is seen to happen
+
+  const fingers = createTouch({
+    onpinch(by, at, dx, dy) {
+      if (leaving || pinch > 1.01) return;
+      if (alone >= 0) {
+        const box = place(alone);
+        const into = pinched && {
+          x: box.x + box.w / 2 + view.x + pinched.x * box.w * view.scale,
+          y: box.y + box.h / 2 + view.y + pinched.y * box.h * view.scale,
+        };
+        zoomBy(by, into ?? at);
+        view = moved(view, dx, dy, box, room);
+        return;
+      }
+      // Of a whole stack, the one the fingers are over is made large, and then zoomed into.
+      spread *= by;
+      if (spread < 1.06) return;
+      const over = nearest(at);
+      const box = place(over);
+      pinched = { x: (at.x - box.x) / box.w - 0.5, y: (at.y - box.y) / box.h - 0.5 };
+      enlarge(over, false);
+    },
+    onpan(dx, dy) {
+      if (alone >= 0 && pinch <= 1.01) view = moved(view, dx, dy, place(alone), room);
+    },
+    onthrow(vx, vy) {
+      if (alone < 0 || view.scale <= 1 || calm()) return;
+      let then = performance.now();
+      const go = (now) => {
+        const took = Math.min(Math.max(now - then, 0), 32);
+        then = now;
+        if (alone < 0 || leaving) return;
+        view = moved(view, vx * took, vy * took, place(alone), room);
+        const less = Math.exp(-took / GLIDE_MS);
+        [vx, vy] = [vx * less, vy * less];
+        if (Math.hypot(vx, vy) > 0.03) gliding = requestAnimationFrame(go);
+      };
+      gliding = requestAnimationFrame(go);
+    },
+    ontap(at, twice) {
+      if (outside) return leave();
+      if (!twice || alone < 0 || leaving || pinch > 1.01) return;
+      clearTimeout(tapTimer);
+      deafUntil = performance.now() + TAP_MS;
+      settle();
+      eased = !calm();
+      if (view.scale > 1) view = WHOLE;
+      else zoomBy(TAPPED, at);
+    },
+  });
+
+  function touched(event) {
+    if (event.target.closest(".lane, .actions, .tools")) return;
+    cancelAnimationFrame(gliding);
+    eased = false;
+    spread = 1;
+    pinched = null;
+    outside = !event.target.closest(".frame");
+    fingers.down(event);
+  }
+
+  function lifted(event) {
+    if (event.pointerType !== "touch") return release();
+    fingers.up(event);
+    if (fingers.moved()) deafUntil = performance.now() + TAP_MS;
+  }
+
+  function pressed(index, event) {
+    const now = performance.now();
+    if (now < deafUntil) return;
+    if (index !== largeAt) enlarge(index, event.detail === 0);
+    else if (event.pointerType === "touch") {
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => largeAt >= 0 && !leaving && shrink(), TAP_MS);
+    } else shrink();
   }
 
   function grab(event) {
-    if (view.scale <= 1 || event.pointerType === "touch") return;
+    if (view.scale <= 1) return;
     grip = { x: event.clientX, y: event.clientY, gone: false };
   }
 
@@ -148,13 +252,15 @@
     void aloneId;
     view = WHOLE;
     grip = null;
+    eased = false;
+    cancelAnimationFrame(gliding);
+    clearTimeout(tapTimer);
+    // And one still on its way is given up, which somebody may be paying for.
+    if (untrack(() => detail.state) === "loading") fullId = null;
   });
 
-  // Of a whole stack, the one a pinch went into.
-  function pinchedInto() {
-    const seen = window.visualViewport;
-    const x = seen.offsetLeft + seen.width / 2;
-    const y = seen.offsetTop + seen.height / 2;
+  // Of a whole stack, the one nearest to a place.
+  function nearest({ x, y }) {
     const away = (at) => {
       const box = place(at);
       return Math.hypot(box.x + box.w / 2 - x, box.y + box.h / 2 - y);
@@ -162,27 +268,73 @@
     return frames.reduce((best, _, at) => (away(at) < away(best) ? at : best), 0);
   }
 
-  // Over the internet only for somebody who has zoomed in, and at home for a large screen too.
-  $effect(() => {
+  // At home, or on a connection nobody pays for by the photograph.
+  const free = () =>
+    !hosted || unmetered(/** @type {any} */ (navigator).connection, matchMedia("(pointer: fine)").matches);
+
+  // The frame drawn so large that the photograph at its own size shows more. Where fetching it
+  // costs somebody, only once they have zoomed in.
+  const sharper = $derived.by(() => {
     const zoom = view.scale * pinch;
-    if (alone < 0) void looking;
-    if (leaving || (alone < 0 || hosted ? zoom <= 1.01 : false)) return;
-    const timer = setTimeout(() => {
-      const at = alone < 0 ? pinchedInto() : alone;
-      if (!boxes[at]) return;
-      const long = Math.max(boxes[at].w, boxes[at].h) * devicePixelRatio * zoom;
-      if (!wantsFull(long) || fullId === frames[at].id) return;
-      across = 0;
-      fullId = frames[at].id;
-    }, FULL_MS);
+    if (leaving || (zoom <= 1.01 && (alone < 0 || !free()))) return null;
+    const { x, y } = looking;
+    const seen = window.visualViewport;
+    const at = alone < 0 ? nearest({ x: x + seen.width / 2, y: y + seen.height / 2 }) : alone;
+    if (!boxes[at]) return null;
+    return wantsFull(Math.max(boxes[at].w, boxes[at].h) * devicePixelRatio * zoom) ? frames[at].id : null;
+  });
+
+  // Where it costs nothing it is fetched before anybody zooms in, and is there when they do.
+  $effect(() => {
+    const id = sharper ?? (alone >= 0 && !leaving && free() ? aloneId : null);
+    if (!id) return;
+    const timer = setTimeout(() => (fullId = id), sharper ? FULL_MS : EARLY_MS);
     return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (sharper) drawnId = sharper;
+  });
+
+  const AGAIN_MS = 1000;
+  let tries = $state(0);
+  let failedAt = 0;
+
+  function fail() {
+    failedAt = performance.now();
+    detail = { state: "failed" };
+  }
+
+  $effect(() => {
+    void tries;
+    const id = fullId;
+    const s = untrack(() => frames.find((frame) => frame.id === id)?.s);
+    across = 0;
+    detail = { state: null };
+    if (!s) return;
+    const stop = new AbortController();
+    let url = null;
+    detail = { state: "loading", share: null };
+    read(full(s), (share) => !stop.signal.aborted && (detail = { state: "loading", share }), stop.signal)
+      .then((blob) => {
+        if (stop.signal.aborted) return;
+        if (blob) fullUrl = url = URL.createObjectURL(blob);
+        else detail = { state: "most" };
+      })
+      .catch(() => stop.signal.aborted || fail());
+    return () => {
+      stop.abort();
+      fullUrl = null;
+      if (url) URL.revokeObjectURL(url);
+    };
   });
 
   onMount(() => {
     const seen = window.visualViewport;
     const pinched = () => {
+      if (pinch !== seen.scale) stir();
       pinch = seen.scale;
-      looking = `${seen.offsetLeft} ${seen.offsetTop}`;
+      looking = { x: seen.offsetLeft, y: seen.offsetTop };
     };
     pinched();
     for (const kind of ["resize", "scroll"]) seen.addEventListener(kind, pinched);
@@ -349,6 +501,26 @@
   let leaving = $state(false);
   let leaveTimer = 0;
 
+  // Said for as long as it is loading, for a moment once it is not, and then while the arrows are there.
+  const SAID_MS = 2400;
+  const settled = $derived(detail.state !== null && detail.state !== "loading");
+  let fresh = $state(false);
+
+  $effect(() => {
+    if (!settled) return;
+    fresh = true;
+    const timer = setTimeout(() => (fresh = false), SAID_MS);
+    return () => {
+      clearTimeout(timer);
+      fresh = false;
+    };
+  });
+
+  const telling = $derived(
+    detail.state !== null && view.scale * pinch > 1.01 && !leaving &&
+      (alone < 0 || aloneId === fullId) && (!settled || fresh || !resting),
+  );
+
   // Closing is the flight backwards, so the pane cannot simply be unmounted:
   // `onclose` is what unmounts it, and it is held until the cover has landed
   // back in its tile. Once, and after that every press is ignored — a second
@@ -423,6 +595,8 @@
   // pane itself: a message lying over it is not outside the pictures.
   function onpointerdown(event) {
     if (event.button !== 0 || !pane.contains(event.target)) return;
+    // Two fingers are often either side of a photograph, so for them it waits until they lift.
+    if (event.pointerType === "touch") return touched(event);
     if (event.target.closest(".frame.near")) grab(event);
     if (!event.target.closest(".frame, .lane, .actions")) leave();
   }
@@ -436,13 +610,15 @@
     stir();
     return () => {
       growth?.cancel();
+      cancelAnimationFrame(gliding);
+      clearTimeout(tapTimer);
       clearTimeout(restTimer);
       clearTimeout(leaveTimer);
     };
   });
 </script>
 
-<svelte:window {onkeydown} {onpointerdown} onpointermove={(event) => (stir(), drag(event))} onpointerup={release} onpointercancel={release} />
+<svelte:window {onkeydown} {onpointerdown} onpointermove={(event) => (stir(), event.pointerType === "touch" ? fingers.move(event) : drag(event))} onpointerup={lifted} onpointercancel={(event) => (fingers.cancel(event), release())} />
 
 {#snippet star()}
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z" /></svg>
@@ -462,10 +638,10 @@
     decoding={largeAt >= 0 ? "sync" : "async"}
     onload={() => (loaded = new Set(loaded).add(frame.id))}
   />
-  {#if frame.id === fullId}
+  {#if frame.id === fullId && fullUrl && drawnId === fullId}
     <img
       class="full"
-      src={full(frame.s)}
+      src={fullUrl}
       alt=""
       draggable="false"
       decoding="async"
@@ -473,7 +649,9 @@
         const img = /** @type {HTMLImageElement} */ (event.currentTarget);
         img.classList.add("loaded");
         across = Math.max(img.naturalWidth, img.naturalHeight);
+        detail = arrived(img.naturalWidth, img.naturalHeight, LARGEST);
       }}
+      onerror={fail}
     />
   {/if}
 {/snippet}
@@ -490,6 +668,7 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
   style:--leave="{LEAVE_MS}ms"
+  style:touch-action={pinch > 1.01 ? "auto" : "none"}
   role="dialog"
   aria-modal="true"
   aria-label={label}
@@ -509,6 +688,7 @@
         class:large={index === largeAt}
         class:top={frame.id === moving}
         class:near={index === alone && view.scale > 1}
+        class:eased={index === alone && eased}
         class:held={index === alone && grip !== null}
         style:left="{boxes[index].x}px"
         style:top="{boxes[index].y}px"
@@ -527,7 +707,7 @@
             aria-label={index === largeAt
               ? "Back to the whole stack"
               : `Enlarge photo ${index + 1} of ${frames.length}${index === coverAt ? ", the cover" : ""}`}
-            onclick={(event) => (index === largeAt ? shrink() : enlarge(index, event.detail === 0))}
+            onclick={(event) => pressed(index, event)}
           >
             {@render picture(frame, boxes[index], index === coverAt)}
           </button>
@@ -603,6 +783,8 @@
       </button>
     {/if}
   </div>
+
+  <Detail {...detail} shown={telling} corner={looking} {pinch} />
 
   <!-- The lanes take the press a disabled arrow would let through to the pane, which
        would close it. -->
@@ -726,6 +908,12 @@
   .frame.near button.picture {
     cursor: grab;
     border-radius: 0;
+  }
+
+  .frame.eased {
+    transition:
+      scale 240ms var(--ease),
+      translate 240ms var(--ease);
   }
 
   .frame.held,

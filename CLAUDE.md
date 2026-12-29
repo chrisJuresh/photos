@@ -46,6 +46,8 @@ read or to write.
   zoomed into, here and on the hosted site. It comes from the JPEG, which is also what stands
   for a photograph with both, and from a RAW only when there is nothing else: the RAW's detail over the
   colours of the preview the camera put inside it. `publish` makes them from `G:`, encrypted, in `full_root` on `C:`.
+  `ui/src/lib/Overlay.svelte` fetches it early where the connection costs nothing (`detail.js`), and on
+  mobile data only for somebody who zooms in: the owner minds their data there and not on Wi-Fi.
 - `photolib/hidden.py` is `/out` (`ui/src/out/`): what was triaged out, and the owner's marks on what
   Claude may never look at. See hard rule 10. The marks are in `state.sqlite3`. An ID the owner copies
   there is a sha256: `python -m photolib.hidden why <id>` says why it went out, without looking at it.

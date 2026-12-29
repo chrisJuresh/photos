@@ -208,10 +208,11 @@ SECURITY_HEADERS = (
     ("X-Frame-Options", "DENY"),
     (
         "Content-Security-Policy",
-        # data: is for decoded ThumbHash placeholders and nothing else; every
+        # data: is for decoded ThumbHash placeholders and blob: for a photograph at
+        # its own size, which a script fetches to say how much of it is here. Every
         # other source is 'none' or 'self', and script/style are separate files
         # so no 'unsafe-inline' is needed anywhere.
-        "default-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self'; "
+        "default-src 'none'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; "
         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     ),
 )
