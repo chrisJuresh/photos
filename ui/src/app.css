@@ -45,6 +45,9 @@
   --keep: #4caf7d;
   --drop: #e0644a;
   --error: #e0644a;
+  /* The same on either page, as it is not part of the site. */
+  --copy: #f2b632;
+  --copy-ink: #1c1300;
 
   /* ------------------------------------------------------------------ type */
   /* The interface is a sans, and the mono is kept for the things that are
@@ -1572,6 +1575,24 @@ h1 {
 
 .status.beside {
   left: var(--side);
+}
+
+/* `photolib.grid` puts this on a server that is on a copy of the owner's state. Everything
+   fixed to the top of the window starts under it; lib/glass.js writes that inline. */
+.copy {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 29;
+  margin: 0;
+  padding: 5px var(--s-3);
+  text-align: center;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--copy-ink);
+  background: var(--copy);
+}
+:root:has(> body > .copy) {
+  --header-top: 44px !important;
 }
 
 /* Signing out of the hosted site: nothing of the library is on the screen while it does. */
