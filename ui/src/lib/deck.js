@@ -118,10 +118,16 @@ export function createDecks({ address, online, seen, most }) {
     for (const deck of decks ?? []) deck.came(s);
   }
 
-  // The worker, or null if there is none to be had.
+  // The worker, or null if there is none to be had. At home the pictures are near enough, and
+  // only the page knows which are hidden from Claude.
   function helper() {
-    if (worker || broken) return worker;
-    worker = new Worker(online ? "/cards.js" : "/cards.js?home");
+    if (worker || broken || !online) return worker;
+    try {
+      worker = new Worker("/cards.js");
+    } catch {
+      broken = true;
+      return null;
+    }
     worker.onmessage = ({ data }) => {
       for (const [s, picture] of data) {
         if (picture) keep(s, picture);
@@ -381,8 +387,10 @@ export function createDecks({ address, online, seen, most }) {
      * @param {{ list: string[], close: boolean }[]} lists */
     ahead(lists, first = false) {
       if (!lists.length && !worker) return;
-      const needs = lists.flatMap(({ list, close }) => (close ? list.filter((s) => !has(s)) : []));
-      helper()?.postMessage({ lists: lists.map(({ list }) => list), needs, first });
+      const close = lists.flatMap((one) => (one.close ? one.list : [])).slice(0, most / 2);
+      // The nearest is touched last, so that it is the last to be let go of.
+      const needs = close.reverse().filter((s) => !has(s)).reverse();
+      helper()?.postMessage({ lists: lists.map(({ list }) => list), needs, waiting: [...wanted.keys()], first });
     },
     /** Resolves when all of these are in, or are not to be had. */
     ready(list) {

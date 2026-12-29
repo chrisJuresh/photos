@@ -1,4 +1,4 @@
-function B(e) {
+function A(e) {
   const t = [];
   for (let n = 0; n + 4 <= e.length; ) {
     const o = e[n] * 16777216 + e[n + 1] * 65536 + e[n + 2] * 256 + e[n + 3];
@@ -6,75 +6,73 @@ function B(e) {
   }
   return t;
 }
-const C = 6e3, M = 8, b = 6, k = !new URLSearchParams(self.location.search).has("home"), a = /* @__PURE__ */ new Map(), i = /* @__PURE__ */ new Map(), w = /* @__PURE__ */ new Set(), l = /* @__PURE__ */ new Set(), f = /* @__PURE__ */ new Set();
-let h = [], g = [], y = !1, d = 0, u = [];
+const C = 6e3, M = 8, q = 6, i = /* @__PURE__ */ new Map(), a = /* @__PURE__ */ new Map(), u = /* @__PURE__ */ new Set();
+let f = /* @__PURE__ */ new Set();
+const l = /* @__PURE__ */ new Set();
+let w = /* @__PURE__ */ new Set(), h = [], m = !1, g = 0, r = [];
 function S(e, t) {
-  l.delete(e), u.length || setTimeout(q), u.push([e, t]);
+  f.delete(e), r.length || setTimeout(v), r.push([e, t]);
 }
-function q() {
-  const e = u;
-  u = [], self.postMessage(e, { transfer: e.flatMap(([, t]) => t ?? []) });
+function v() {
+  const e = r;
+  r = [], self.postMessage(e, { transfer: e.flatMap(([, t]) => t ?? []) });
 }
-async function m(e) {
-  f.add(e);
+async function p(e) {
+  w.delete(e), l.add(e);
   let t = null;
   try {
-    t = await createImageBitmap(new Blob([a.get(e)], { type: k ? "image/avif" : "image/webp" }));
+    t = await createImageBitmap(new Blob([i.get(e)], { type: "image/avif" }));
   } catch {
   }
-  f.delete(e), S(e, t), p();
+  l.delete(e), S(e, t), d();
 }
-async function v(e, t, n) {
-  if (!k)
-    return Promise.all(e.map(async (s) => {
-      const r = await fetch(`/t/${s}.webp`, { priority: n, signal: t });
-      return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
-    }));
+async function z(e, t, n) {
   const o = await fetch("/cards/" + e.join(","), { priority: n, signal: t });
   if (!o.ok) return [];
   const c = new Uint8Array(await o.arrayBuffer());
-  return B(c).map((s) => s && c.subarray(...s));
+  return A(c).map((s) => s && c.subarray(...s));
 }
-async function A(e, t) {
+async function k(e, t) {
   const n = new AbortController(), o = { list: e, halt: n };
-  for (const s of e) i.has(s) || i.set(s, o);
-  d++;
+  for (const s of e) a.has(s) || a.set(s, o);
+  g++;
   let c = [];
   try {
-    c = await v(e, n.signal, t);
+    c = await z(e, n.signal, t);
   } catch {
   }
-  d--;
-  for (const s of e) i.get(s) === o && i.delete(s);
-  n.signal.aborted || e.forEach((s, r) => z(s, c[r])), p();
+  g--;
+  for (const s of e) a.get(s) === o && a.delete(s);
+  n.signal.aborted || e.forEach((s, E) => B(s, c[E])), d();
 }
-function z(e, t) {
-  t ? (w.delete(e), a.set(e, t), a.size > C && a.delete(a.keys().next().value)) : (w.add(e), l.has(e) && S(e, null));
+function B(e, t) {
+  t ? (u.delete(e), i.set(e, t), i.size > C && i.delete(i.keys().next().value)) : (u.add(e), f.has(e) && S(e, null));
 }
-const E = (e) => !a.has(e) && !i.has(e);
-function p() {
-  for (const e of l) a.has(e) && !f.has(e) && m(e);
-  for (let e = 0; e < h.length && f.size < b; e++) {
-    const t = h[e];
-    !a.has(t) || f.has(t) || (h.splice(e--, 1), m(t));
+const y = (e) => !i.has(e) && !a.has(e);
+function d() {
+  for (const e of f) i.has(e) && !l.has(e) && p(e);
+  for (const e of w) {
+    if (l.size >= q) break;
+    i.has(e) && !l.has(e) && p(e);
   }
-  for (; g.length && d < M; ) {
-    const e = g.shift();
-    e.some((t) => E(t) && !w.has(t)) && A(e, y ? "high" : "low");
+  for (; h.length && g < M; ) {
+    const e = h.shift();
+    e.some((t) => y(t) && !u.has(t)) && k(e, m ? "high" : "low");
   }
 }
 self.onmessage = ({ data: e }) => {
   if (e.need) {
-    for (const t of e.need) l.add(t);
-    e.need.some(E) && A(e.list, "high");
+    for (const t of e.need) f.add(t);
+    e.need.some(y) && k(e.list, "high");
   } else {
+    f = new Set(e.waiting);
     const t = new Set(e.lists.flat());
-    for (const n of new Set(i.values()))
-      if (!n.list.some((o) => t.has(o) || l.has(o))) {
-        for (const o of n.list) i.get(o) === n && i.delete(o);
+    for (const n of new Set(a.values()))
+      if (!n.list.some((o) => t.has(o) || f.has(o))) {
+        for (const o of n.list) a.get(o) === n && a.delete(o);
         n.halt.abort();
       }
-    g = e.lists, h = e.needs, y = e.first;
+    h = e.lists, w = new Set(e.needs), m = e.first;
   }
-  p();
+  d();
 };

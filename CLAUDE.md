@@ -177,6 +177,8 @@ literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `st
    frames or sheets for Claude leaves out `hidden.marked(conn)`, or uses `python -m photolib.hidden blur`.
    Only the owner adds a mark or takes one off. Look at `/out` itself only with blurred copies, as
    what the owner has yet to mark is there too.
+   The marks are only on what was triaged out. The gallery, at home and hosted, has none of it: look
+   at the grid, and at pictures made from it, without checking.
 
 Keep changes small and do only what was asked. Validate at the boundaries (user input, files,
 subprocesses, HTTP) and not for things that cannot happen.

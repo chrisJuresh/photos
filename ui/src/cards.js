@@ -1,28 +1,26 @@
 // The pictures of the cards behind the stacks, fetched and decoded beside the page. It builds to
-// `photolib/static/cards.js`, a worker that `lib/deck.js` starts where there is no painter.
+// `photolib/static/cards.js`, a worker that `lib/deck.js` starts on the hosted site.
 //
 // A fast scroll on a phone goes past hundreds of these a second. Asked for one by one, or decoded
 // where the scrolling is, they come after the covers they stand behind, which is seen.
 //
-// It is told `{ lists, needs, first }`: what to fetch, each list in one request and the nearest
-// first, which of them to decode, and whether they go before the covers. The last one told is all
-// that counts. `{ list, need }` is for a deck that is up already. It answers with
+// It is told `{ lists, needs, waiting, first }`: what to fetch, each list in one request and the
+// nearest first, which of them to decode, which a deck is waiting for, and whether they go before
+// the covers. The last one told is all that counts. `{ list, need }` is for a deck that is up already. It answers with
 // `[[hash, picture]]`, and null for a picture that is not to be had.
 
 import { apart } from "./lib/apart.js";
 
-const PACKED = 6000; // pictures as they came, 1.8 KB each on the hosted site
+const PACKED = 6000; // pictures as they came, 1.8 KB each
 const AT_ONCE = 8; // requests
 const DECODERS = 6;
-
-const online = !new URLSearchParams(self.location.search).has("home");
 
 const packed = new Map(); // hash -> its bytes, the longest here first
 const coming = new Map(); // hash -> the request that brings it
 const failed = new Set(); // hashes not to ask for again unless a deck is waiting
-const waited = new Set(); // hashes that a deck is waiting for
+let waited = new Set(); // hashes that a deck is waiting for
 const decoding = new Set();
-let owed = []; // hashes to decode, the nearest first
+let owed = new Set(); // hashes to decode, the nearest first
 let queue = []; // lists to fetch
 let first = false;
 let asking = 0;
@@ -41,10 +39,11 @@ function send() {
 }
 
 async function decode(s) {
+  owed.delete(s);
   decoding.add(s);
   let picture = null;
   try {
-    picture = await createImageBitmap(new Blob([packed.get(s)], { type: online ? "image/avif" : "image/webp" }));
+    picture = await createImageBitmap(new Blob([packed.get(s)], { type: "image/avif" }));
   } catch {
     // The page tries it as an image.
   }
@@ -55,12 +54,6 @@ async function decode(s) {
 
 /** @returns {Promise<(Uint8Array | null)[]>} */
 async function load(list, signal, priority) {
-  if (!online) {
-    return Promise.all(list.map(async (s) => {
-      const got = await fetch(`/t/${s}.webp`, { priority, signal });
-      return got.ok ? new Uint8Array(await got.arrayBuffer()) : null;
-    }));
-  }
   const got = await fetch("/cards/" + list.join(","), { priority, signal });
   if (!got.ok) return [];
   const bytes = new Uint8Array(await got.arrayBuffer());
@@ -99,11 +92,9 @@ const lacks = (s) => !packed.has(s) && !coming.has(s);
 
 function goOn() {
   for (const s of waited) if (packed.has(s) && !decoding.has(s)) decode(s);
-  for (let i = 0; i < owed.length && decoding.size < DECODERS; i++) {
-    const s = owed[i];
-    if (!packed.has(s) || decoding.has(s)) continue;
-    owed.splice(i--, 1);
-    decode(s);
+  for (const s of owed) {
+    if (decoding.size >= DECODERS) break;
+    if (packed.has(s) && !decoding.has(s)) decode(s);
   }
   while (queue.length && asking < AT_ONCE) {
     const list = queue.shift();
@@ -116,6 +107,7 @@ self.onmessage = ({ data }) => {
     for (const s of data.need) waited.add(s);
     if (data.need.some(lacks)) bring(data.list, "high");
   } else {
+    waited = new Set(data.waiting);
     const near = new Set(data.lists.flat());
     for (const request of new Set(coming.values())) {
       if (request.list.some((s) => near.has(s) || waited.has(s))) continue;
@@ -123,7 +115,7 @@ self.onmessage = ({ data }) => {
       request.halt.abort();
     }
     queue = data.lists;
-    owed = data.needs;
+    owed = new Set(data.needs);
     first = data.first;
   }
   goOn();
