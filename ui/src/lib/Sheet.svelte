@@ -289,9 +289,25 @@
     name.classList.toggle("leads", leads);
   }
 
-  function fillHead(el, { day, month, w, beside, leads }, held) {
+  let folded = $state(null); // the next part that is folded away
+  let parts = $state.raw([]); // of somebody's photographs: `{t, title, about, photos}`
+
+  function fillPart(name, part) {
+    const says = parts.find((one) => one.t === part);
+    const title = document.createElement("strong");
+    title.textContent = says?.title ?? "";
+    const about = document.createElement("span");
+    about.textContent = says?.about ?? "";
+    name.replaceChildren(title, ` ${says?.photos.toLocaleString() ?? ""}`, about);
+    name.title = "";
+  }
+
+  function fillHead(el, { day, month, w, beside, leads, part = 0 }, held) {
     el.classList.toggle("beside", beside === true);
+    el.classList.toggle("part", part > 0);
     const [name, all] = el.children;
+    name.disabled = part > 0;
+    if (part) return fillPart(name, part);
     if (beside) fillBeside(name, day, month, leads);
     else name.replaceChildren(
       ...heading(day, month, w).flatMap(([word, after], at) => {
@@ -324,10 +340,14 @@
       tall: untrack(() => tall),
       order: untrack(() => order),
       beside: untrack(() => beside),
+      folded: (part, all) => {
+        folded = part;
+        parts = all ?? [];
+      },
       makeHead,
       fillHead,
-      head: ({ day, at }, event) => {
-        if (event.target.closest(".day-all, .day-name")) onDay(day, at);
+      head: ({ day, at, part }, event) => {
+        if (!part && event.target.closest(".day-all, .day-name")) onDay(day, at);
       },
       laid: survey,
       menu: onMenu
@@ -512,7 +532,31 @@
   <div class="sentinel" bind:this={sentinel}></div>
 </main>
 
+{#if folded !== null && active}
+  {@const next = parts.find((one) => one.t === folded)}
+  {@const rest = parts.filter((one) => one.t > folded)}
+  <div class="fold">
+    <button onclick={() => instance.unfold()}>
+      Show {next?.photos.toLocaleString()} more: <strong>{next?.title.toLowerCase()}</strong>
+    </button>
+    <span>{next?.about}</span>
+    {#if rest.length}
+      <small>Then {rest.map((one) => `${one.photos.toLocaleString()} ${one.title.toLowerCase()}`).join(", ")}</small>
+    {/if}
+  </div>
+{/if}
+
 <style>
+  .fold {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--s-2);
+    padding: 40px var(--s-4) 64px;
+    text-align: center;
+    color: var(--dim);
+  }
+
   /* Fixed, so that focusing it scrolls nothing. */
   .entry {
     position: fixed;

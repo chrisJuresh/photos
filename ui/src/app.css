@@ -1022,6 +1022,32 @@ button.day-name:hover:not(:disabled) {
   color: var(--text);
 }
 
+/* What a part of somebody's photographs is, over the first of its days. */
+.day.part {
+  align-items: baseline;
+}
+
+.part .day-all {
+  display: none;
+}
+
+.part .day-name:disabled {
+  opacity: 1;
+  font-size: var(--fs-400);
+}
+
+.part .day-name span {
+  margin-left: var(--s-3);
+  font-size: var(--fs-300);
+}
+
+/* There is no room for it, and the button that brought the part out has said it. */
+@media (max-width: 640px) {
+  .part .day-name span {
+    display: none;
+  }
+}
+
 /* The tick that takes the whole day, there only while selecting. Drawn like a tile's. */
 .day-all {
   position: relative;

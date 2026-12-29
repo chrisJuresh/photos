@@ -34,8 +34,10 @@ import {
   dayOf,
   headings,
   outgrows,
+  partOf,
   rowBoxes,
   stackRows,
+  startsDay,
   STRAY,
   tilesIn,
   visibleRows,
@@ -195,6 +197,9 @@ export function createSheet(canvas, sentinel, options) {
   });
 
   let packed = 0; // items consumed into rows
+  const waiting = []; // what has been read of the parts that are folded away
+  let upto = 0; // the last part that is not: the first there is, until more is asked for
+  let folds = null; // what the first page says of each: `{t, title, about, photos, tiles}`
   let look = options.look ?? "plain";
   let worn = look; // the one the tiles that are up were made for
   let order = options.order ?? null; // "newest" or "oldest" where rows are laid out by day
@@ -228,6 +233,17 @@ export function createSheet(canvas, sentinel, options) {
 
   // ------------------------------------------------------------- layout
 
+  // Whether the last there is to show has been read. The parts folded away are read no further
+  // than that there are some.
+  const ended = () => exhausted || waiting.length > 0;
+
+  // Onto the sheet, but for what is in a part that is folded away.
+  function admit(list) {
+    if (list.length && !items.length) upto = Math.max(upto, partOf(list[0]));
+    for (const one of list) (partOf(one) <= upto ? items : waiting).push(one);
+    options.folded?.(waiting.length ? partOf(waiting[0]) : null, folds);
+  }
+
   function pack(atEnd) {
     // A tab that loads while hidden reports clientWidth 0. Packing against that
     // produces one tile per row at a height of a few pixels, and nothing later
@@ -258,12 +274,15 @@ export function createSheet(canvas, sentinel, options) {
   function reserve() {
     // Same guard as `pack`: with no width there is no row to average and no
     // sensible per-row occupancy, and guessing one asks for a 278M px canvas.
-    if (total === null || exhausted || width <= 0 || packed >= total) return 0;
+    const due = folds
+      ? folds.reduce((sum, part) => sum + (part.t <= upto ? part.tiles : 0), 0)
+      : total;
+    if (due === null || ended() || width <= 0 || packed >= due) return 0;
     const perRow = rows.length ? packed / rows.length : Math.max(1, width / tall);
     const rowHeight = rows.length
       ? nextTop / rows.length
       : tall + GAP;
-    const wanted = Math.round(((total - packed) / perRow) * rowHeight);
+    const wanted = Math.round(((due - packed) / perRow) * rowHeight);
     return Math.max(0, Math.min(wanted, MAX_CANVAS_PX - nextTop));
   }
 
@@ -739,7 +758,7 @@ export function createSheet(canvas, sentinel, options) {
     el.style.width = head.w + "px";
     el.style.height = head.height + "px";
     el.style.transform = "translate(" + head.x + "px," + head.top + "px)";
-    options.fillHead(el, head, dayItems(head.at));
+    options.fillHead(el, head, head.part ? [] : dayItems(head.at));
   }
 
   function dropHeads() {
@@ -754,9 +773,8 @@ export function createSheet(canvas, sentinel, options) {
 
   // What has been read of the day that starts at `at`.
   function dayItems(at) {
-    const day = dayOf(items, at, order);
     let end = at + 1;
-    while (end < items.length && dayOf(items, end, order) === day) end++;
+    while (end < items.length && !startsDay(items, end, order)) end++;
     return items.slice(at, end);
   }
 
@@ -955,7 +973,7 @@ export function createSheet(canvas, sentinel, options) {
   }
 
   function wantsRest() {
-    return options.readAhead && active && width > 0 && !exhausted && items.length < READ_AHEAD_ROWS;
+    return options.readAhead && active && width > 0 && !ended() && items.length < READ_AHEAD_ROWS;
   }
 
   // What is done with nothing asked for: the rest of the pages, and once those are in, the
@@ -980,7 +998,7 @@ export function createSheet(canvas, sentinel, options) {
   let reading = Promise.resolve();
 
   function loadNext(quiet = false) {
-    if (inflight || exhausted || regrouping) return reading;
+    if (inflight || ended() || regrouping) return reading;
     inflight = true;
     reading = readPages(quiet);
     return reading;
@@ -1000,15 +1018,16 @@ export function createSheet(canvas, sentinel, options) {
 
   // Put one page of the view on the sheet.
   function take(body, quiet) {
-    for (const photo of body.photos) items.push(photo);
+    if (cursor === null) folds = body.parts ?? null;
+    admit(body.photos);
     cursor = body.next;
     exhausted = cursor === null; // an explicit end, not len < limit
     size(body);
-    pack(exhausted);
+    pack(ended());
     painter?.spoil();
     render();
     painter?.load(); // what is around the reader, before the rest of the pages
-    onState({ loading: !quiet, count: items.length, exhausted, total, tiles, stacked });
+    onState({ loading: !quiet, count: items.length, exhausted: ended(), total, tiles, stacked });
   }
 
   // The first page of another view, and the pictures of its first window, before anything of the
@@ -1037,8 +1056,8 @@ export function createSheet(canvas, sentinel, options) {
     } finally {
       if (mine === generation) {
         inflight = false;
-        onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
-        if (!failed && !exhausted && needsMore()) loadNext();
+        onState({ loading: false, count: items.length, exhausted: ended(), total, tiles, stacked });
+        if (!failed && !ended() && needsMore()) loadNext();
         else if (!failed) goOn();
       }
     }
@@ -1068,6 +1087,10 @@ export function createSheet(canvas, sentinel, options) {
     decks.ahead([]);
     ranTo = -1;
     items.length = 0;
+    waiting.length = 0;
+    upto = 0;
+    folds = null;
+    options.folded?.(null, null);
     rows.length = 0;
     dropHeads();
     pending.length = 0;
@@ -1091,7 +1114,7 @@ export function createSheet(canvas, sentinel, options) {
   async function readPages(quiet) {
     const mine = generation;
     let failed = false;
-    onState({ loading: !quiet, count: items.length, exhausted, total, tiles, stacked });
+    onState({ loading: !quiet, count: items.length, exhausted: ended(), total, tiles, stacked });
     try {
       do {
         const body = await options.fetchPage(cursor);
@@ -1099,17 +1122,31 @@ export function createSheet(canvas, sentinel, options) {
         // predicate nobody is looking at any more.
         if (mine !== generation) return;
         take(body, quiet);
-      } while (!exhausted && needsMore());
+      } while (!ended() && needsMore());
     } catch (err) {
       failed = true; // the next scroll asks again; a loop would hammer a server that is down
       if (mine === generation) onState({ error: String(err) });
     } finally {
       if (mine === generation) {
         inflight = false;
-        onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
+        onState({ loading: false, count: items.length, exhausted: ended(), total, tiles, stacked });
         if (!failed) goOn();
       }
     }
+  }
+
+  /** Bring out the next part that is folded away. */
+  function unfold() {
+    if (!waiting.length) return;
+    finishZoom();
+    upto = partOf(waiting[0]);
+    admit(waiting.splice(0));
+    pack(ended());
+    painter?.spoil();
+    render();
+    onState({ count: items.length, exhausted: ended() });
+    if (needsMore()) loadNext();
+    else goOn();
   }
 
   // ------------------------------------------------------------- warming
@@ -1247,7 +1284,7 @@ export function createSheet(canvas, sentinel, options) {
         .map((one) => ({ ...one, at: now.get(one.id), by: Math.abs(now.get(one.id) - one.at) }));
       anchor = moved.reduce((a, b) => (b.by < a.by ? b : a), moved[0]);
     }
-    pack(exhausted);
+    pack(ended());
     const target = anchor && rows.find((row) => row.to > anchor.at);
     // At the top of the page there is nothing to hold still, and the lead changes.
     if (target && window.scrollY > 0) {
@@ -1296,7 +1333,7 @@ export function createSheet(canvas, sentinel, options) {
     let view = zoom.views.get(size);
     if (view) return view;
     view = size === zoom.began ? { rows, packed } : { rows: [] };
-    view.packed ??= stackRows(view.rows, items, 0, width, exhausted, look, order, beside, size);
+    view.packed ??= stackRows(view.rows, items, 0, width, ended(), look, order, beside, size);
     const last = view.rows[view.rows.length - 1];
     Object.assign(view, { size, items, width, look, whole: last.top + last.height + GAP });
     zoom.views.set(size, hold(view, zoom.anchor));
@@ -1343,7 +1380,7 @@ export function createSheet(canvas, sentinel, options) {
   // Where the top of an arrangement is, below the window's.
   const panOf = (view) => pan({
     middle: view.middle, y: zoom.anchor.y, whole: view.whole,
-    head: zoom.head, foot: exhausted ? zoom.foot : Infinity, vh: window.innerHeight,
+    head: zoom.head, foot: ended() ? zoom.foot : Infinity, vh: window.innerHeight,
   });
 
   // Move the size on, and say which two arrangements it is between and how far.
@@ -1476,6 +1513,7 @@ export function createSheet(canvas, sentinel, options) {
       el.classList.add("adrift");
       setHead(el, head);
       const own = which ? box.b : box.a;
+      if (head.part) el.style.width = head.w + "px";
       signs.push({ el, box, right: head.x - own.x, down: head.top - own.top });
     }
     return signs;
@@ -1519,7 +1557,7 @@ export function createSheet(canvas, sentinel, options) {
       }
       packed = view.packed;
       nextTop = view.whole;
-      pack(exhausted); // pages that came meanwhile
+      pack(ended()); // pages that came meanwhile
     }
     held = null;
     if (!active) {
@@ -1576,6 +1614,7 @@ export function createSheet(canvas, sentinel, options) {
       do {
         const body = await options.fetchPage(next);
         if (mine !== generation) return;
+        if (next === null) folds = body.parts ?? null;
         for (const item of body.photos) {
           if (regrouping) for (const one of item.m ?? [item]) places.set(one.id, fresh.length);
           fresh.push(item);
@@ -1590,7 +1629,8 @@ export function createSheet(canvas, sentinel, options) {
       exhausted = next === null;
       repack(() => {
         items.length = 0;
-        for (const item of fresh) items.push(item);
+        waiting.length = 0;
+        admit(fresh);
       }, keep);
     } catch (err) {
       failed = true;
@@ -1598,7 +1638,7 @@ export function createSheet(canvas, sentinel, options) {
     } finally {
       if (mine === generation) {
         if (failed) inflight = false; // otherwise `repack` may have a page on its way already
-        onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
+        onState({ loading: false, count: items.length, exhausted: ended(), total, tiles, stacked });
         if (!failed) goOn();
       }
     }
@@ -1947,6 +1987,10 @@ export function createSheet(canvas, sentinel, options) {
       let from = 0;
       for (;;) {
         for (; from < items.length; from++) if (holds(items[from])) return from;
+        if (waiting.length) {
+          unfold();
+          continue;
+        }
         if (exhausted) return -1;
         const before = items.length;
         await loadNext();
@@ -1969,7 +2013,7 @@ export function createSheet(canvas, sentinel, options) {
     // `items.length`, because a trailing partial row is held back until the next page.
     async walkTo(index) {
       finishZoom();
-      while (index >= packed && !exhausted) {
+      while (index >= packed && !ended()) {
         const before = packed;
         await loadNext();
         if (packed === before) break;
@@ -1984,6 +2028,7 @@ export function createSheet(canvas, sentinel, options) {
     },
     /** Be done with a zoom that is on its way, before asking where anything is. */
     finishZoom,
+    unfold,
     // Put the keyboard back on a tile. The overlay hands focus back on the way
     // out, and after a walk that is a different tile from the one it opened on.
     focus(index) {
@@ -2001,12 +2046,12 @@ export function createSheet(canvas, sentinel, options) {
       const mine = generation;
       const day = dayOf(items, at, order);
       let from = at;
-      while (from > 0 && dayOf(items, from - 1, order) === day) from--;
+      while (!startsDay(items, from, order)) from--;
       for (;;) {
         const found = dayItems(from);
         const before = items.length;
         // The days of the last few wait on the next page: see `dayOf`.
-        if (exhausted || from + found.length < before - STRAY) return { from, day, items: found };
+        if (ended() || from + found.length < before - STRAY) return { from, day, items: found };
         await loadNext();
         if (mine !== generation || items.length === before) return { from: at, day: null, items: [] };
       }
