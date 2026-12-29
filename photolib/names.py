@@ -141,6 +141,18 @@ def of(conn: sqlite3.Connection, *, person: int | None = None, grp: int | None =
     return [{"id": face, "s": sha256} for face, sha256 in rows]
 
 
+def not_them(conn: sqlite3.Connection, person: int) -> list[dict]:
+    """The faces taken for somebody that the owner said are not theirs, the latest first."""
+    rows = conn.execute("""
+        SELECT f.id, f.sha256 FROM state.face_not AS x
+        JOIN main.face AS f ON f.sha256 = x.sha256 AND f.spot = x.spot
+        JOIN main.photo AS p ON p.rep_sha256 = f.sha256
+        WHERE x.person = ? AND NOT EXISTS (  -- both can be there once two names are joined
+          SELECT 1 FROM state.face_said AS s WHERE s.sha256 = x.sha256 AND s.spot = x.spot AND s.person = x.person)
+        ORDER BY x.created_at DESC, f.id""", (person,))
+    return [{"id": face, "s": sha256} for face, sha256 in rows]
+
+
 def crop(conn: sqlite3.Connection, face: int) -> bytes | None:
     row = conn.execute("SELECT crop FROM main.face WHERE id = ?", (face,)).fetchone()
     return row and row[0]
