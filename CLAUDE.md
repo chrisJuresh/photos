@@ -22,6 +22,8 @@ read or to write.
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
   `looks`, `details` and `matches` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
+  Where that leaves it open whether two groups join, `judge` asks a vision model on the graphics card about a few
+  pairs, once each. It learned from the agents' answers; its training is in `E:\photolib\archive\stack-judge-2026-12`.
   It has three rules: `subject`, `row` and `day`. The stackings before it are in `archive/`. The
   owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
   and passers-by do not count. `edits` finds what was made from another photograph (Lightroom,

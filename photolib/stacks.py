@@ -480,7 +480,7 @@ def heed(
 
 def look_alike(
     names: list[str], days: np.ndarray, times: np.ndarray, vectors, colours, layouts,
-    parts: list[np.ndarray | None], said: dict[tuple[str, str], tuple[bool, bool]],
+    parts: list[np.ndarray | None], said: dict[tuple[str, str], tuple[bool | None, bool | None]],
     matched: matches.Found | None = None, judged: judge.Judged | None = None,
 ) -> dict[str, np.ndarray]:
     """A label for every photograph at each level, by looks alone. `days` is -1 for one that has
@@ -488,7 +488,7 @@ def look_alike(
     labels = {level: np.arange(len(names)) for level in LEVELS}
     dated = np.flatnonzero(days >= 0)
     dated = dated[np.lexsort((dated, times[dated]))]
-    heard: dict[str, list[tuple[str, tuple[bool, bool]]]] = {}
+    heard: dict[str, list[tuple[str, tuple[bool | None, bool | None]]]] = {}
     for (one, other), answer in said.items():
         heard.setdefault(one, []).append((other, answer))
     for day in np.unique(days[dated]):
@@ -513,7 +513,8 @@ def look_alike(
         ]
         if pairs:
             thing, look = (
-                believe(table, [(one, other, answer[which]) for one, other, answer in pairs])
+                believe(table, [(one, other, answer[which]) for one, other, answer in pairs
+                                if answer[which] is not None])
                 for which, table in enumerate((thing, look)))
         subject = group(thing, LEVELS["subject"], AVERAGE["subject"])
         row = runs(look, LEVELS["row"], AVERAGE["row"])
@@ -601,7 +602,7 @@ def assign(
     photos: list[tuple],
     lost: dict[str, list[frozenset[str]]] | None = None,
     parts: dict[str, bytes] | None = None,
-    said: dict[tuple[str, str], tuple[bool, bool]] | None = None,
+    said: dict[tuple[str, str], tuple[bool | None, bool | None]] | None = None,
     made: dict[str, str | None] | None = None,
     matched: matches.Found | None = None,
     judged: judge.Judged | None = None,
