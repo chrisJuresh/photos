@@ -9,7 +9,8 @@ regenerated, so it is a typed command, and refuses when
   * the snapshot does not open or lacks the decision tables.
 
 The current state is snapshotted first, so a restore can itself be undone. The photographs marked
-as never for Claude to look at stay marked, whatever the snapshot says.
+as never for Claude to look at stay marked, whatever the snapshot says, and what was taken out on the
+website is not taken out again by the next Apply to grid.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from photolib import hidden
+from photolib import hidden, taken_out
 from photolib.config import load
 from photolib.grid import DEFAULT_PORT
 from photolib.rebuild import REPO_ROOT
@@ -156,6 +157,7 @@ def restore(
     shutil.copy2(snapshot, incoming)
     if state_db.is_file():
         hidden.carry(state_db, incoming)
+        taken_out.carry(state_db, incoming)
     try:
         incoming.replace(state_db)
     except PermissionError as exc:  # Windows, while anything has it open to read

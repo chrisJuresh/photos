@@ -224,12 +224,15 @@ class HostedServer(grid.GridServer):
                 return
             blob = path.read_bytes()
             marks = taken_out.read(self.out, key) if self.out else {}
-            conn = open_catalog(zlib.decompress(sealed.unseal(key, CATALOG_FILE, blob)), marks)
+            out = {sha for sha, (what, _) in marks.items() if what == taken_out.OUT}
+            conn = open_catalog(zlib.decompress(sealed.unseal(key, CATALOG_FILE, blob)), out)
             here = {sha for (sha,) in conn.execute("SELECT sha256 FROM file WHERE kind = ?", (browse.OUT,))}
-            if here != marks.keys():
-                # The rest have been triaged out at home. One brought back there comes back here.
+            if gone := out - here:
+                # Triaged out at home, so one brought back there is shown again here.
                 with contextlib.suppress(OSError):
-                    taken_out.write(self.out, key, {sha: at for sha, at in marks.items() if sha in here})
+                    taken_out.write(self.out, key, {
+                        sha: (taken_out.GONE if sha in gone else what, when) for sha, (what, when) in marks.items()
+                    })
                 stamp = (stamp[0], self._out_stamp())
             # In this order, or an answer from the old one could be remembered as the new one's.
             self._conn, self._stamp = conn, stamp
@@ -250,10 +253,9 @@ class HostedServer(grid.GridServer):
         with self._loading:
             marks = taken_out.read(self.out, key)
             for sha in photos:
-                if not out:
-                    marks.pop(sha, None)
-                elif sha not in marks:
-                    marks[sha] = taken_out.now()
+                # Only what changes. One put back is said to be, as home may have acted on it already.
+                if (marks.get(sha, ("",))[0] == taken_out.OUT) != out:
+                    marks[sha] = (taken_out.OUT if out else taken_out.BACK, taken_out.now())
             taken_out.write(self.out, key, marks)
 
     def _warm(self, conn) -> None:

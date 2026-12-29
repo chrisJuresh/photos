@@ -399,6 +399,10 @@ def test_what_is_taken_out_leaves_every_view_but_its_own_and_can_be_put_back(sit
     assert listed(site, site.cookie()) == everyone - {first, second}
     assert take_out(site, cookie, [first, second], out=False).status == 204
     assert listed(site, cookie) == everyone and not listed(site, cookie, "&kind=out")
+    # Home may have acted on it, so it is told. Of one that was never out there is nothing to tell.
+    take_out(site, cookie, [sorted(everyone)[2]], out=False)
+    assert {one: what for one, (what, _) in taken_out.read(site.out, site.key).items()} == {
+        first: taken_out.BACK, second: taken_out.BACK}
 
 
 def test_what_is_taken_out_is_kept_encrypted(site):
@@ -422,7 +426,7 @@ def test_only_somebody_signed_in_on_the_site_itself_takes_anything_out(site):
     assert not list(site.out.iterdir())
 
 
-def test_it_is_forgotten_once_the_library_has_let_go_of_it(site):
+def test_it_is_not_held_against_one_the_library_let_go_of_and_has_back(site):
     cookie = site.cookie()
     other = site.rows[1][1][: publish.SHORT]
     take_out(site, cookie, [site.sha, other])
@@ -431,7 +435,8 @@ def test_it_is_forgotten_once_the_library_has_let_go_of_it(site):
     conn.execute("DELETE FROM photo WHERE id = ?", (photo,))
     site.publish()
     assert listed(site, cookie, "&kind=out") == {other}
-    assert list(taken_out.read(site.out, site.key)) == [other]
+    held = taken_out.read(site.out, site.key)
+    assert [held[one][0] for one in (site.sha, other)] == [taken_out.GONE, taken_out.OUT]
     # So one brought back at home is shown again.
     conn.execute("INSERT INTO photo VALUES (?, ?, ?)", (photo, site.rows[0][1], site.rows[0][3]))
     conn.close()
