@@ -1,0 +1,229 @@
+// Keeps the photographs on a phone, as many of them as were asked for, and starts `sw.js`, which
+// shows them from there.
+//
+// What is asked for is a size in pixels: every photograph at that size and at every smaller one,
+// or 0 for none. It is brought in only while the page is open and never over mobile data, and it
+// goes on from where it stopped. Afterwards each start fetches what is new and drops what has left
+// the gallery.
+
+import { apart } from "./apart.js";
+import { atOnce, batches, offers, owed } from "./kept.js";
+import { dropSize, openSize, sizesKept, tidy, writeIndex, writePack } from "./packs.js";
+
+const KEY = "photos.keep";
+const VIEWS_KEY = "photos.keep.views";
+const REQUESTS = 4;
+const AGAIN = 30_000; // ms before another try, once the connection has failed
+const STALE = 5 * 60_000; // ms after which coming back to the page asks the server again
+const NOTED = 3000; // ms between writing down what has come; what comes in between is fetched again
+const LONG = 30e6; // bytes worth keeping the screen on for
+
+const wanted = () => Math.max(0, Number(localStorage.getItem(KEY)) || 0);
+
+/** Whether this browser can keep anything: not on http, nor in some private windows. */
+export const canKeep = () => 
+  "serviceWorker" in navigator && "caches" in window && "createWritable" in (window.FileSystemFileHandle?.prototype ?? {});
+
+class Halted extends Error {}
+
+/**
+ * `onState` is told what to show: `{level, offers, state, done, total}`, `state` being "" |
+ * "working" | "wifi" | "offline" | "full" | "kept".
+ * `onSaid` is told what `sw.js` found: `{changed, released, signedOut}`.
+ * `views` gives the requests whose answers are kept too, as lists that lead to one another.
+ */
+export function createKeeper({ onState, onSaid, views }) {
+  const state = { level: wanted(), offers: null, state: "", done: 0, total: 0 };
+  let halt = new AbortController();
+  let running = Promise.resolve();
+  let checked = 0;
+  let timer = 0;
+
+  const show = (change) => {
+    Object.assign(state, change);
+    onState({ ...state });
+  };
+
+  const metered = () => /** @type {any} */ (navigator).connection?.type === "cellular";
+  const worker = () => navigator.serviceWorker.controller;
+  const resized = () => worker()?.postMessage({ kept: true });
+
+  function ask() {
+    return new Promise((done) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = ({ data }) => done(data);
+      worker().postMessage({ ask: "check" }, [port2]);
+    });
+  }
+
+  async function check() {
+    if (!worker()) return;
+    checked = Date.now();
+    const said = await ask();
+    onSaid(said);
+    if (!said.offline && !said.signedOut) sync(said.mark);
+  }
+
+  async function read(signal) {
+    const answer = await fetch("/api/pictures", { signal });
+    if (!answer.ok) throw new Error(`/api/pictures ${answer.status}`);
+    const told = await answer.json();
+    show({ offers: offers(told.bytes) });
+    return told;
+  }
+
+  /** Bring what is kept in step with the server. One at a time: a later one replaces it. */
+  function sync(mark = null) {
+    halt.abort();
+    halt = new AbortController();
+    clearTimeout(timer);
+    const { signal } = halt;
+    running = running.then(() => run(signal, mark)).catch((error) => {
+      if (signal.aborted) return;
+      const full = error?.name === "QuotaExceededError";
+      show({ state: full ? "full" : error instanceof Halted ? "wifi" : "offline" });
+      if (!full && !(error instanceof Halted)) timer = setTimeout(() => sync(mark), AGAIN);
+    });
+    return running;
+  }
+
+  async function run(signal, mark) {
+    if (signal.aborted) return;
+    const level = wanted();
+    show({ level });
+    for (const edge of await sizesKept()) if (edge > level) await dropSize(edge);
+    resized();
+    if (!level) return show({ state: "", done: 0, total: 0 });
+    const { photos, bytes } = await read(signal);
+    const work = [];
+    let done = 0;
+    let total = 0;
+    for (const edge of Object.keys(bytes).map(Number).sort((a, b) => a - b)) {
+      if (edge > level || !photos.length) continue;
+      const { folder, packs } = await openSize(edge, { create: true });
+      const { good, missing } = owed(photos, packs);
+      if (good.length < packs.length) await writeIndex(folder, good);
+      await tidy(folder, good);
+      const size = { folder, packs: good };
+      const each = bytes[edge] / photos.length;
+      total += bytes[edge];
+      done += each * (photos.length - missing.length);
+      for (const list of batches(missing, atOnce(edge))) work.push({ size, edge, list, each });
+    }
+    resized();
+    if (signal.aborted) return;
+    const left = total - done;
+    const sizes = new Set(work.map(({ size }) => size));
+    let noted = performance.now();
+    show({ done, total, state: work.length ? "working" : "kept" });
+    if (metered() && work.length) throw new Halted();
+    const { quota = Infinity, usage = 0 } = (await navigator.storage?.estimate?.()) ?? {};
+    if (left > quota - usage) return show({ state: "full" });
+    const lock = left > LONG ? await stayOn() : null;
+    try {
+      await listAll(signal, mark);
+      const halted = new AbortController();
+      const until = AbortSignal.any([signal, halted.signal]);
+      const next = async () => {
+        for (let job; !until.aborted && (job = work.shift()); ) {
+          if (metered()) throw new Halted();
+          await bring(job, until);
+          done += job.each * job.list.length;
+          if (!until.aborted) show({ done });
+          if (performance.now() - noted < NOTED) continue;
+          noted = performance.now();
+          await write(job.size);
+        }
+      };
+      try {
+        await Promise.all(Array.from({ length: REQUESTS }, next));
+      } finally {
+        halted.abort(); // the others, when one has failed
+        for (const size of sizes) await write(size).catch(() => {}); // signed out, or no room
+      }
+    } finally {
+      lock?.release().catch(() => {});
+    }
+    if (!signal.aborted) show({ state: "kept", done: total });
+  }
+
+  async function write({ folder, packs }) {
+    await writeIndex(folder, packs);
+    resized();
+  }
+
+  let packed = 0;
+
+  async function bring({ edge, size, list }, signal) {
+    const answer = await fetch(`/many/${edge}/${list.join(",")}`, { signal });
+    if (!answer.ok) throw new Error(`/many ${answer.status}`);
+    const body = new Uint8Array(await answer.arrayBuffer());
+    const found = apart(body);
+    // One cut short would be taken for photographs that are not there.
+    if (found.length !== list.length) throw new Error("/many was cut short");
+    // One that is not to be had is asked for again next time: the next backup may bring it.
+    const here = found.flatMap((at, i) => (at ? [{ s: list[i], bytes: body.subarray(...at) }] : []));
+    if (!here.length || signal.aborted) return;
+    const name = `${Date.now().toString(36)}-${packed++}`;
+    await writePack(size.folder, name, new Blob(here.map(({ bytes }) => bytes)));
+    size.packs.push({ name, ids: here.map(({ s }) => s), sizes: here.map(({ bytes }) => bytes.length) });
+  }
+
+  /** Have the lists of photographs too, or there is nothing to show the pictures by. `sw.js` keeps
+   * what goes through it. */
+  async function listAll(signal, mark) {
+    const all = views();
+    const which = `${mark} ${JSON.stringify(all.map((page) => page(null)))}`;
+    if (!mark || localStorage.getItem(VIEWS_KEY) === which) return;
+    for (const page of all) {
+      for (let cursor = null; ; ) {
+        const answer = await fetch(page(cursor), { signal, priority: "low" });
+        if (!answer.ok) throw new Error(`the lists ${answer.status}`);
+        cursor = (await answer.json()).next;
+        if (!cursor) break;
+      }
+    }
+    localStorage.setItem(VIEWS_KEY, which);
+  }
+
+  async function stayOn() {
+    try {
+      return await navigator.wakeLock?.request("screen");
+    } catch {
+      return null; // the battery is low
+    }
+  }
+
+  const goOn = () => {
+    if (document.hidden || !navigator.onLine) return;
+    if (state.state === "offline" || state.state === "wifi" || Date.now() - checked > STALE) check();
+  };
+
+  return {
+    async start() {
+      show({});
+      navigator.serviceWorker.addEventListener("message", ({ data }) => onSaid(data));
+      document.addEventListener("visibilitychange", goOn);
+      window.addEventListener("online", goOn);
+      /** @type {any} */ (navigator).connection?.addEventListener?.("change", goOn);
+      await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+      await navigator.serviceWorker.ready;
+      if (!worker()) {
+        await new Promise((done) => navigator.serviceWorker.addEventListener("controllerchange", done, { once: true }));
+      }
+      await check();
+    },
+    /** For the sizes, which are asked for when somebody looks. */
+    look: () => (state.offers ? null : read().catch(() => {})),
+    /** Keep this size and everything smaller, or 0 for nothing. */
+    keep(level) {
+      localStorage.setItem(KEY, String(level));
+      localStorage.removeItem(VIEWS_KEY);
+      if (level) navigator.storage?.persist?.(); // or a phone short of room may clear it
+      show({ level, state: level ? "working" : "" });
+      return worker() ? check() : sync();
+    },
+    /** Before signing out, which clears it all, so that nothing is put back meanwhile. */
+    halt: () => halt.abort(),
+  };
+}

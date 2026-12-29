@@ -53,6 +53,10 @@ read or to write.
   and must stay that way: nothing decrypted, no password and no key is ever written or logged there.
   `deploy/hosted/` is its container, and `update.sh` there runs each release of `main` (see
   Releasing). The library key is `E:\photolib\hosted\key`.
+- On a phone the hosted site installs as an app. `ui/src/sw.js` answers from what the phone keeps and
+  `ui/src/lib/keeper.js` keeps it: the page, the lists, and as many sizes of the pictures as the owner
+  chose under the phone icon, packed by `packs.js`. `/api/mark` says when that is out of date, so whatever changes an
+  answer without changing the catalogue or the code has to change the mark. Signing out clears it all.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
@@ -152,7 +156,7 @@ Screenshots stay in the scratchpad: never in git, a PR, an artifact or anything 
 cd ui && npm run check && npm run build
 ```
 
-`photolib/static/bundle.{js,css}` and `cards.js` are build output and are committed, so the server runs without
+`photolib/static/bundle.{js,css}`, `cards.js` and `sw.js` are build output and are committed, so the server runs without
 node. Edit `ui/src`, rebuild, and commit both. The build refuses to run in the main checkout. No
 literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `style:` directives.
 

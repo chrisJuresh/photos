@@ -14,6 +14,15 @@
 const KEY = "photos.theme";
 const DEFAULT = "dark";
 
+// Behind an installed app's clock and battery. Only the hosted page has the tag.
+const GROUND = { dark: "#000000", light: "#ffffff" };
+
+function put(theme) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", GROUND[theme]);
+  return theme;
+}
+
 /** The theme now on the document. */
 export function current() {
   return document.documentElement.dataset.theme === "light" ? "light" : DEFAULT;
@@ -26,14 +35,11 @@ export function current() {
  */
 export function restore() {
   const stored = localStorage.getItem(KEY);
-  const theme = stored === "dark" || stored === "light" ? stored : DEFAULT;
-  document.documentElement.dataset.theme = theme;
-  return theme;
+  return put(stored === "dark" || stored === "light" ? stored : DEFAULT);
 }
 
 /** Switch, and remember. */
 export function set(theme) {
-  document.documentElement.dataset.theme = theme;
   localStorage.setItem(KEY, theme);
-  return theme;
+  return put(theme);
 }

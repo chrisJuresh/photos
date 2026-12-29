@@ -12,10 +12,15 @@ if (statSync(new URL("../.git", import.meta.url), { throwIfNoEntry: false })?.is
 // fixed unhashed names, and never empties it -- index.html lives there and is
 // hand-written, not generated.
 //
-// The three outputs are committed. They are the only build artefacts in the
+// The outputs are committed. They are the only build artefacts in the
 // repository and they are here so that `python -m photolib.grid` works from a
 // clean checkout without a node toolchain; the source of truth is ui/src.
-export default defineConfig({
+//
+// `--mode cards` and `--mode sw` build the two workers, each by itself: together the entries
+// would share a chunk, which nothing serves and a worker cannot import.
+const ENTRIES = { cards: { cards: "src/cards.js" }, sw: { sw: "src/sw.js" } };
+
+export default defineConfig(({ mode }) => ({
   plugins: [svelte()],
   build: {
     outDir: "../photolib/static",
@@ -23,7 +28,7 @@ export default defineConfig({
     target: "es2022",
     cssCodeSplit: false,
     lib: {
-      entry: { bundle: "src/main.js", cards: "src/cards.js" },
+      entry: ENTRIES[mode] ?? { bundle: "src/main.js" },
       formats: ["es"],
       fileName: (_, name) => name + ".js",
     },
@@ -36,4 +41,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

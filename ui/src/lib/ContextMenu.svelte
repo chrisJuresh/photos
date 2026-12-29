@@ -1,6 +1,7 @@
 <script>
   // What can be done with one photograph, at the pointer.
   import { onMount } from "svelte";
+  import { onBack } from "./back.js";
   import { refract } from "./glass.js";
   import { pop, rove } from "./menu.js";
 
@@ -23,6 +24,8 @@
       if (node?.contains(document.activeElement)) before?.focus({ preventScroll: true });
     };
   });
+
+  onMount(() => onBack(() => onclose()));
 
   function choose(item) {
     onclose();
