@@ -246,7 +246,11 @@ export function createKeeper({ onState, onSaid, views }) {
     },
     /** After a sign-out that did not go through. */
     resume: check,
-    /** Before signing out, which clears it all, so that nothing is put back meanwhile. */
-    halt: () => halt.abort(),
+    /** Before signing out, so that nothing is put back meanwhile. Whether pictures stay here, which
+     * they do if `sw.js` is there to lock them. */
+    halt() {
+      halt.abort();
+      return wanted() > 0 && Boolean(worker());
+    },
   };
 }

@@ -693,8 +693,8 @@
   });
 
   async function signOut() {
-    keeper?.halt();
-    if ((await guard(api.signOut)) === null) keeper?.resume();
+    const stay = Boolean(keeper?.halt());
+    if ((await guard(() => api.signOut(stay))) === null) keeper?.resume();
   }
 
   // --- the sheet ----------------------------------------------------------

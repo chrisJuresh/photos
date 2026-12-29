@@ -11,6 +11,8 @@ export const answersIn = (mark) => `answers-${mark}`;
 export const listsIn = (mark) => `lists-${mark}`;
 /** On the request of one of those. */
 export const LISTED = "X-Keep";
+/** On signing out of a phone that keeps pictures, which then stay on it. */
+export const STAY = "X-Stay";
 /** One release's page. @param {string} build */
 export const shellIn = (build) => `shell-${build}`;
 

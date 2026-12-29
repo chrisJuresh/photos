@@ -8,9 +8,10 @@
 //   pictures          from the phone if they are kept, else from the server.
 //
 // It answers nothing but what a signed-in page was given. Signing out has the browser drop all of
-// it (`Clear-Site-Data`), this included.
+// it (`Clear-Site-Data`), this included. Where pictures are kept it all stays instead, locked:
+// everything is the server's to answer until it says that somebody is signed in.
 
-import { LISTED, SHELL, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
+import { LISTED, SHELL, STAY, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
 import { openSize, sizesKept } from "./lib/packs.js";
 
 const PICTURE = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/;
@@ -21,24 +22,31 @@ const NOTES = "notes"; // the cache that remembers `known` between one start of 
 
 const sw = /** @type {any} */ (self);
 
-/** @type {Promise<{mark: string | null, before: string | null, build: string | null}> | null} */
+/** @type {Promise<{mark: string | null, before: string | null, build: string | null, locked: boolean}> | null} */
 let reading = null;
 /** @type {Promise<Map<number, any>> | null} the sizes that are kept, each read when it is first of use */
 let opening = null;
 /** @type {Promise<any> | null} the check that is going on */
 let checking = null;
-let changes = 0; // photographs taken out, before which the server's mark was another
+let changes = 0; // photographs taken out and sign-outs, before which the server said something else
+let leaving = 0; // sign-outs that have not been answered
 let news = { changed: false, released: false }; // found by a check and not yet told to a page
 
 const known = () =>
   (reading ??= (async () => {
     const kept = await (await caches.open(NOTES)).match("/known");
-    return { mark: null, before: null, build: null, ...(kept ? await kept.json() : {}) };
+    // With no notes it is locked, until the server says otherwise.
+    return { mark: null, before: null, build: null, locked: !kept, ...(kept ? await kept.json() : {}) };
   })());
 
 async function note(change) {
   const now = Object.assign(await known(), change);
-  await (await caches.open(NOTES)).put("/known", Response.json(now));
+  try {
+    await (await caches.open(NOTES)).put("/known", Response.json(now));
+  } catch (error) {
+    if (!change.locked) throw error;
+    await caches.delete(NOTES); // no room to say it is locked, which it is when nothing is said
+  }
 }
 
 const sizes = () =>
@@ -55,7 +63,7 @@ async function read(edge) {
 /** A picture from the phone, or null. Only the part of its pack that it is gets read. */
 async function kept(edge, s) {
   const all = await sizes();
-  if (!all.has(edge)) return null;
+  if (!all.has(edge) || (await known()).locked) return null;
   if (!all.get(edge)) all.set(edge, read(edge));
   try {
     const { folder, at, files } = await all.get(edge);
@@ -80,11 +88,44 @@ async function dropExcept(prefix, names) {
   }
 }
 
+// --- signing out -------------------------------------------------------------
+
+/** Nobody is signed in: nothing is shown from here, and every page goes to the password. */
+async function lock(but = "") {
+  changes++;
+  if (!(await known()).locked) await note({ locked: true });
+  await tell({ signedOut: true }, but);
+}
+
+/** Locked before it is asked for, as the app may be closed before the answer. Unless told otherwise
+ * it stays so, since the session may be over: the next check says. */
+async function leave(request, but) {
+  changes++;
+  leaving++;
+  try {
+    await note({ locked: true });
+    const got = await fetch(request);
+    if (got.ok) await lock(but);
+    return got;
+  } finally {
+    changes++; // a check that asked meanwhile has to ask again
+    leaving--;
+  }
+}
+
+/** From the server, which may say that the session has ended. */
+async function ask(request) {
+  const got = await fetch(request);
+  if (got.status === 401) await lock();
+  return got;
+}
+
 // --- the page ----------------------------------------------------------------
 
 async function shell(request, path) {
-  const { build } = await known();
-  const kept = build && (await caches.match(path, { cacheName: shellIn(build), ignoreVary: true }));
+  const { build, locked } = await known();
+  // The rest of it says nothing of the library, and a page that has begun needs it to find the password.
+  const kept = build && !(locked && path === "/") && (await caches.match(path, { cacheName: shellIn(build), ignoreVary: true }));
   return kept || fetch(request);
 }
 
@@ -136,18 +177,18 @@ async function keepAnswer(mark, path, answer, listed) {
 }
 
 async function answer(event, path) {
-  const { mark, before } = await known();
+  const { mark, before, locked } = await known();
   const listed = event.request.headers.has(LISTED);
-  const here = mark && (await said(mark, path));
+  const here = !locked && mark && (await said(mark, path));
   if (here) {
     if (listed) event.waitUntil(keepAnswer(mark, path, here.clone(), true));
     return here;
   }
   let got;
   try {
-    got = await fetch(event.request);
+    got = await ask(event.request);
   } catch (error) {
-    const old = before && (await said(before, path));
+    const old = !(await known()).locked && before && (await said(before, path));
     if (old) return old;
     throw error;
   }
@@ -167,7 +208,10 @@ const check = () => (checking ??= look().finally(() => (checking = null)));
 async function look() {
   const at = changes;
   const got = await fetch("/api/mark", { cache: "no-store" });
-  if (got.status === 401) return { signedOut: true };
+  if (got.status === 401) {
+    await lock();
+    return { signedOut: true };
+  }
   if (got.status === 404) {
     // The server went back to a release that has no app, whose page must not be hidden by ours.
     for (const prefix of ["shell-", "answers-", "lists-"]) await dropExcept(prefix, []);
@@ -178,8 +222,11 @@ async function look() {
   if (!got.ok) return {};
   const { mark, build } = await got.json();
   if (at !== changes) return look(); // it may be from before
-  const { mark: was, build: had } = await known();
-  if (was !== null && was !== mark) news.changed = true; // what is on the screen came from that one
+  const { mark: was, build: had, locked } = await known();
+  if (locked && leaving) return {}; // that will say
+  if (locked) await note({ locked: false });
+  // What is on the screen came from that one, unless it was the server's answer.
+  if (!locked && was !== null && was !== mark) news.changed = true;
   await turn(mark);
   if (build !== had && (await fetchShell(build))) {
     await note({ build });
@@ -201,7 +248,7 @@ async function checkAndTell() {
 
 /** Take photographs out. Everything the server said before that is out of date once it has. */
 async function change(request) {
-  const got = await fetch(request);
+  const got = await ask(request);
   if (got.ok) {
     changes++;
     const { mark, before } = await known();
@@ -255,6 +302,7 @@ sw.addEventListener("fetch", (event) => {
   const { origin, pathname, search } = new URL(request.url);
   if (origin !== sw.location.origin) return;
   if (request.method === "POST" && pathname === "/api/take-out") event.respondWith(change(request));
+  if (request.method === "POST" && request.headers.has(STAY)) event.respondWith(leave(request, event.clientId));
   if (request.method !== "GET") return;
   const asked = PICTURE.exec(pathname);
   const list = CARDS.exec(pathname);
@@ -268,7 +316,7 @@ sw.addEventListener("fetch", (event) => {
 
 // `{ask: "check"}` is answered on the port it came with: `{mark, changed, released}`, `{signedOut}`
 // or `{offline}`. A page is sent `{news: true}` when it had better ask, and
-// `{changed, released}` when another one has. `{kept: true}` is that `keeper.js` has
+// `{changed, released}` when another one has, and `{signedOut}`. `{kept: true}` is that `keeper.js` has
 // begun or dropped a size.
 sw.addEventListener("message", (event) => {
   if (event.data.kept) opening = null;
