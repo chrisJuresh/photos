@@ -246,18 +246,11 @@ export function createKeeper({ onState, onSaid, views }) {
     },
     /** After a sign-out that did not go through. */
     resume: check,
-    /** Before signing out, so that nothing is put back meanwhile. Whether pictures are kept here. */
+    /** Before signing out, so that nothing is put back meanwhile. Whether pictures stay here, which
+     * they do if `sw.js` is there to lock them. */
     halt() {
       halt.abort();
-      return wanted() > 0;
-    },
-    /** Once signed out. The pictures stay for the next time, and what shows them goes: with no
-     * `sw.js` and no page of it here, there is only the server's, which asks for the password. */
-    async lock() {
-      halt.abort();
-      localStorage.removeItem(VIEWS_KEY);
-      await (await navigator.serviceWorker.getRegistration())?.unregister();
-      for (const name of await caches.keys()) await caches.delete(name);
+      return wanted() > 0 && Boolean(worker());
     },
   };
 }

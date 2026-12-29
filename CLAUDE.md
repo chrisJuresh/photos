@@ -63,7 +63,7 @@ read or to write.
   `ui/src/lib/keeper.js` keeps it: the page, the lists, and as many sizes of the pictures as the owner
   chose under the phone icon, packed by `packs.js`. `/api/mark` says when that is out of date, so whatever changes an
   answer without changing the catalogue or the code has to change the mark. Signing out
-  leaves only the pictures, which nothing shows until somebody signs in again.
+  leaves it there where pictures are kept, locked: `sw.js` shows none of it until somebody signs in again.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 

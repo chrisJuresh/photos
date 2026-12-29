@@ -1,205 +1,223 @@
-const p = ["/", "/bundle.js", "/bundle.css", "/cards.js"], m = (t) => `answers-${t}`, k = (t) => `lists-${t}`, N = "X-Keep", w = (t) => `shell-${t}`;
-const z = (t) => t === 1 / 0 ? "full" : String(t), M = (t) => t === "full" ? 1 / 0 : Number(t);
-function D(t) {
-  const a = /* @__PURE__ */ Object.create(null);
-  for (const { name: e, ids: n, sizes: s } of t) {
-    let i = 0;
-    n.forEach((c, r) => a[c] = [e, i, i += s[r]]);
+const k = ["/", "/bundle.js", "/bundle.css", "/cards.js"], L = (t) => `answers-${t}`, S = (t) => `lists-${t}`, $ = "X-Keep", P = "X-Stay", d = (t) => `shell-${t}`;
+const X = (t) => t === 1 / 0 ? "full" : String(t), F = (t) => t === "full" ? 1 / 0 : Number(t);
+function B(t) {
+  const e = /* @__PURE__ */ Object.create(null);
+  for (const { name: a, ids: n, sizes: s } of t) {
+    let c = 0;
+    n.forEach((i, o) => e[i] = [a, c, c += s[o]]);
   }
-  return a;
+  return e;
 }
-const I = (t, a) => t === 1 / 0 ? [] : [...a.filter((e) => e > t).sort((e, n) => e - n), ...a.filter((e) => e < t).sort((e, n) => n - e)], $ = "index.json", P = /^pictures-(\d+|full)$/, W = () => navigator.storage.getDirectory();
-async function B() {
+const H = (t, e) => t === 1 / 0 ? [] : [...e.filter((a) => a > t).sort((a, n) => a - n), ...e.filter((a) => a < t).sort((a, n) => n - a)], C = "index.json", V = /^pictures-(\d+|full)$/, R = () => navigator.storage.getDirectory();
+async function q() {
   const t = [];
   for await (
-    const a of
+    const e of
     /** @type {any} */
-    (await W()).keys()
+    (await R()).keys()
   ) {
-    const e = P.exec(a)?.[1];
-    e && t.push(M(e));
+    const a = V.exec(e)?.[1];
+    a && t.push(F(a));
   }
   return t;
 }
-async function H(t, { create: a = !1 } = {}) {
-  const e = await (await W()).getDirectoryHandle(`pictures-${z(t)}`, { create: a });
+async function K(t, { create: e = !1 } = {}) {
+  const a = await (await R()).getDirectoryHandle(`pictures-${X(t)}`, { create: e });
   let n = [];
   try {
-    n = JSON.parse(await (await (await e.getFileHandle($)).getFile()).text());
+    n = JSON.parse(await (await (await a.getFileHandle(C)).getFile()).text());
   } catch {
   }
-  return { folder: e, packs: n };
+  return { folder: a, packs: n };
 }
-const X = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/, C = /^\/cards\/([0-9a-f,]+)$/, V = ["/api/photos", "/api/facets", "/api/day"], q = 200, L = "notes", o = (
+const G = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/, J = /^\/cards\/([0-9a-f,]+)$/, Y = ["/api/photos", "/api/facets", "/api/day"], _ = 200, E = "notes", r = (
   /** @type {any} */
   self
 );
-let K = null, A = null, b = null, g = 0, l = { changed: !1, released: !1 };
-const f = () => K ??= (async () => {
-  const t = await (await caches.open(L)).match("/known");
-  return { mark: null, before: null, build: null, ...t ? await t.json() : {} };
+let Q = null, j = null, T = null, h = 0, g = 0, f = { changed: !1, released: !1 };
+const l = () => Q ??= (async () => {
+  const t = await (await caches.open(E)).match("/known");
+  return { mark: null, before: null, build: null, locked: !1, ...t ? await t.json() : {} };
 })();
-async function E(t) {
-  const a = Object.assign(await f(), t);
-  await (await caches.open(L)).put("/known", Response.json(a));
+async function u(t) {
+  const e = Object.assign(await l(), t);
+  await (await caches.open(E)).put("/known", Response.json(e));
 }
-const F = () => A ??= B().then(
-  (t) => new Map(t.map((a) => [a, null])),
+const x = () => j ??= q().then(
+  (t) => new Map(t.map((e) => [e, null])),
   () => /* @__PURE__ */ new Map()
 );
-async function G(t) {
-  const { folder: a, packs: e } = await H(t);
-  return { folder: a, at: D(e), files: /* @__PURE__ */ new Map() };
+async function Z(t) {
+  const { folder: e, packs: a } = await K(t);
+  return { folder: e, at: B(a), files: /* @__PURE__ */ new Map() };
 }
-async function y(t, a) {
-  const e = await F();
-  if (!e.has(t)) return null;
-  e.get(t) || e.set(t, G(t));
+async function m(t, e) {
+  const a = await x();
+  if (!a.has(t) || (await l()).locked) return null;
+  a.get(t) || a.set(t, Z(t));
   try {
-    const { folder: n, at: s, files: i } = await e.get(t);
-    if (!s[a]) return null;
-    const [c, r, d] = s[a];
-    return i.has(c) || i.set(c, n.getFileHandle(c).then((u) => u.getFile())), (await i.get(c)).slice(r, d, "image/avif");
+    const { folder: n, at: s, files: c } = await a.get(t);
+    if (!s[e]) return null;
+    const [i, o, w] = s[e];
+    return c.has(i) || c.set(i, n.getFileHandle(i).then((y) => y.getFile())), (await c.get(i)).slice(o, w, "image/avif");
   } catch {
     return null;
   }
 }
-async function R(t, a = "") {
-  for (const e of await o.clients.matchAll({ type: "window" }))
-    e.id !== a && e.postMessage(t);
+async function b(t, e = "") {
+  for (const a of await r.clients.matchAll({ type: "window" }))
+    a.id !== e && a.postMessage(t);
 }
-async function h(t, a) {
-  for (const e of await caches.keys())
-    e.startsWith(t) && !a.includes(e) && await caches.delete(e);
+async function p(t, e) {
+  for (const a of await caches.keys())
+    a.startsWith(t) && !e.includes(a) && await caches.delete(a);
 }
-async function J(t, a) {
-  const { build: e } = await f();
-  return e && await caches.match(a, { cacheName: w(e), ignoreVary: !0 }) || fetch(t);
+async function O(t = "") {
+  (await l()).locked || await u({ locked: !0 }), await b({ signedOut: !0 }, t);
 }
-const _ = (t) => (t.headers.get("ETag") ?? "").replace(/^W\//, "").replaceAll('"', "");
-async function Q(t) {
-  const a = await Promise.all(p.map((e) => fetch(e, { cache: "no-cache" })));
-  if (a.some((e) => !e.ok || e.redirected || _(e) !== t)) return !1;
+async function v(t, e) {
+  h++, g++;
   try {
-    const e = await caches.open(w(t));
-    return await Promise.all(p.map((n, s) => e.put(n, a[s]))), !0;
-  } catch {
-    return await caches.delete(w(t)), !1;
+    await u({ locked: !0 });
+    const a = await fetch(t);
+    return a.ok ? await O(e) : await u({ locked: !1 }), a;
+  } finally {
+    g--;
   }
 }
-async function Y(t) {
-  const { mark: a, before: e } = await f();
-  if (t === a) return;
-  const n = a ?? e;
-  await E({ mark: t, before: n });
-  const s = [t, n].filter(Boolean);
-  await h("answers-", s.map(m)), await h("lists-", s.map(k));
+async function I(t) {
+  const e = await fetch(t);
+  return e.status === 401 && await O(), e;
 }
-async function S(t, a) {
-  for (const e of [k(t), m(t)]) {
-    const n = await caches.match(a, { cacheName: e, ignoreVary: !0 });
+async function tt(t, e) {
+  const { build: a, locked: n } = await l();
+  return a && !(n && e === "/") && await caches.match(e, { cacheName: d(a), ignoreVary: !0 }) || fetch(t);
+}
+const et = (t) => (t.headers.get("ETag") ?? "").replace(/^W\//, "").replaceAll('"', "");
+async function at(t) {
+  const e = await Promise.all(k.map((a) => fetch(a, { cache: "no-cache" })));
+  if (e.some((a) => !a.ok || a.redirected || et(a) !== t)) return !1;
+  try {
+    const a = await caches.open(d(t));
+    return await Promise.all(k.map((n, s) => a.put(n, e[s]))), !0;
+  } catch {
+    return await caches.delete(d(t)), !1;
+  }
+}
+async function nt(t) {
+  const { mark: e, before: a } = await l();
+  if (t === e) return;
+  const n = e ?? a;
+  await u({ mark: t, before: n });
+  const s = [t, n].filter(Boolean);
+  await p("answers-", s.map(L)), await p("lists-", s.map(S));
+}
+async function W(t, e) {
+  for (const a of [S(t), L(t)]) {
+    const n = await caches.match(e, { cacheName: a, ignoreVary: !0 });
     if (n) return n;
   }
   return null;
 }
-async function U(t, a, e, n) {
-  if (n) return (await caches.open(k(t))).put(a, e);
-  const s = await caches.open(m(t));
-  await s.put(a, e);
-  const i = await s.keys();
-  for (const c of i.slice(0, Math.max(0, i.length - q))) await s.delete(c);
+async function A(t, e, a, n) {
+  if (n) return (await caches.open(S(t))).put(e, a);
+  const s = await caches.open(L(t));
+  await s.put(e, a);
+  const c = await s.keys();
+  for (const i of c.slice(0, Math.max(0, c.length - _))) await s.delete(i);
 }
-async function Z(t, a) {
-  const { mark: e, before: n } = await f(), s = t.request.headers.has(N), i = e && await S(e, a);
+async function st(t, e) {
+  const { mark: a, before: n, locked: s } = await l(), c = t.request.headers.has($), i = !s && a && await W(a, e);
   if (i)
-    return s && t.waitUntil(U(e, a, i.clone(), !0)), i;
-  let c;
+    return c && t.waitUntil(A(a, e, i.clone(), !0)), i;
+  let o;
   try {
-    c = await fetch(t.request);
-  } catch (d) {
-    const u = n && await S(n, a);
-    if (u) return u;
-    throw d;
+    o = await I(t.request);
+  } catch (y) {
+    const U = !(await l()).locked && n && await W(n, e);
+    if (U) return U;
+    throw y;
   }
-  const r = c.headers.get("X-Mark");
-  return c.ok && r && (t.waitUntil(U(r, a, c.clone(), s)), r !== e && t.waitUntil(x())), c;
+  const w = o.headers.get("X-Mark");
+  return o.ok && w && (t.waitUntil(A(w, e, o.clone(), c)), w !== a && t.waitUntil(D())), o;
 }
-const T = () => b ??= j().finally(() => b = null);
-async function j() {
-  const t = g, a = await fetch("/api/mark", { cache: "no-store" });
-  if (a.status === 401) return { signedOut: !0 };
-  if (a.status === 404) {
-    for (const c of ["shell-", "answers-", "lists-"]) await h(c, []);
-    return await caches.delete(L), await o.registration.unregister(), {};
+const N = () => T ??= z().finally(() => T = null);
+async function z() {
+  const t = h, e = await fetch("/api/mark", { cache: "no-store" });
+  if (e.status === 401)
+    return await O(), { signedOut: !0 };
+  if (e.status === 404) {
+    for (const o of ["shell-", "answers-", "lists-"]) await p(o, []);
+    return await caches.delete(E), await r.registration.unregister(), {};
   }
-  if (!a.ok) return {};
-  const { mark: e, build: n } = await a.json();
-  if (t !== g) return j();
-  const { mark: s, build: i } = await f();
-  return s !== null && s !== e && (l.changed = !0), await Y(e), n !== i && await Q(n) && (await E({ build: n }), await h("shell-", [w(n)]), i !== null && (l.released = !0)), { mark: e };
+  if (!e.ok) return {};
+  const { mark: a, build: n } = await e.json();
+  if (t !== h) return z();
+  const { mark: s, build: c, locked: i } = await l();
+  return i && g ? {} : (i && await u({ locked: !1 }), !i && s !== null && s !== a && (f.changed = !0), await nt(a), n !== c && await at(n) && (await u({ build: n }), await p("shell-", [d(n)]), !i && c !== null && (f.released = !0)), { mark: a });
 }
-async function x() {
+async function D() {
   try {
-    await T();
+    await N();
   } catch {
     return;
   }
-  (l.changed || l.released) && (await o.clients.matchAll({ type: "window" })).length && await R({ news: !0 });
+  (f.changed || f.released) && (await r.clients.matchAll({ type: "window" })).length && await b({ news: !0 });
 }
-async function v(t) {
-  const a = await fetch(t);
-  if (a.ok) {
-    g++;
-    const { mark: e, before: n } = await f();
-    await E({ mark: null, before: e ?? n });
+async function it(t) {
+  const e = await I(t);
+  if (e.ok) {
+    h++;
+    const { mark: a, before: n } = await l();
+    await u({ mark: null, before: a ?? n });
   }
-  return a;
+  return e;
 }
-const O = (t) => new Response(t, { headers: { "X-Content-Type-Options": "nosniff" } });
-async function tt(t, a, e) {
-  const n = await y(a, e);
-  if (n) return O(n);
+const M = (t) => new Response(t, { headers: { "X-Content-Type-Options": "nosniff" } });
+async function ct(t, e, a) {
+  const n = await m(e, a);
+  if (n) return M(n);
   try {
     return await fetch(t);
   } catch (s) {
     if (!t.signal.aborted)
-      for (const i of I(a, [...(await F()).keys()])) {
-        const c = await y(i, e);
-        if (c) return O(c);
+      for (const c of H(e, [...(await x()).keys()])) {
+        const i = await m(c, a);
+        if (i) return M(i);
       }
     throw s;
   }
 }
-async function et(t, a) {
-  const e = await Promise.all(a.map((n) => y(160, n)));
-  return e.every(Boolean) ? new Response(
+async function ot(t, e) {
+  const a = await Promise.all(e.map((n) => m(160, n)));
+  return a.every(Boolean) ? new Response(
     new Blob(
-      e.flatMap((n) => {
+      a.flatMap((n) => {
         const s = new DataView(new ArrayBuffer(4));
         return s.setUint32(0, n.size), [s.buffer, n];
       })
     )
   ) : fetch(t);
 }
-o.addEventListener("install", () => o.skipWaiting());
-o.addEventListener("activate", (t) => t.waitUntil(o.clients.claim()));
-o.addEventListener("fetch", (t) => {
-  const { request: a } = t, { origin: e, pathname: n, search: s } = new URL(a.url);
-  if (e !== o.location.origin || (a.method === "POST" && n === "/api/take-out" && t.respondWith(v(a)), a.method !== "GET")) return;
-  const i = X.exec(n), c = C.exec(n);
-  i ? t.respondWith(tt(a, M(i[1]), i[2])) : c ? t.respondWith(et(a, c[1].split(","))) : V.includes(n) ? t.respondWith(Z(t, n + s)) : p.includes(n) && t.respondWith(J(a, n)), a.mode === "navigate" && n === "/" && t.waitUntil(x());
+r.addEventListener("install", () => r.skipWaiting());
+r.addEventListener("activate", (t) => t.waitUntil(r.clients.claim()));
+r.addEventListener("fetch", (t) => {
+  const { request: e } = t, { origin: a, pathname: n, search: s } = new URL(e.url);
+  if (a !== r.location.origin || (e.method === "POST" && n === "/api/take-out" && t.respondWith(it(e)), e.method === "POST" && e.headers.has(P) && t.respondWith(v(e, t.clientId)), e.method !== "GET")) return;
+  const c = G.exec(n), i = J.exec(n);
+  c ? t.respondWith(ct(e, F(c[1]), c[2])) : i ? t.respondWith(ot(e, i[1].split(","))) : Y.includes(n) ? t.respondWith(st(t, n + s)) : k.includes(n) && t.respondWith(tt(e, n)), e.mode === "navigate" && n === "/" && t.waitUntil(D());
 });
-o.addEventListener("message", (t) => {
-  if (t.data.kept && (A = null), t.data.ask !== "check") return;
-  const [a] = t.ports;
+r.addEventListener("message", (t) => {
+  if (t.data.kept && (j = null), t.data.ask !== "check") return;
+  const [e] = t.ports;
   t.waitUntil(
-    T().then(
-      (e) => {
-        a.postMessage({ ...e, ...l });
-        const n = l;
-        if (l = { changed: !1, released: !1 }, n.changed || n.released) return R(n, t.source?.id);
+    N().then(
+      (a) => {
+        e.postMessage({ ...a, ...f });
+        const n = f;
+        if (f = { changed: !1, released: !1 }, n.changed || n.released) return b(n, t.source?.id);
       },
-      () => a.postMessage({ offline: !0 })
+      () => e.postMessage({ offline: !0 })
     )
   );
 });

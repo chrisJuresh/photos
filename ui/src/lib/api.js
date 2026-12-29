@@ -1,6 +1,7 @@
 // Every call the client makes, in one place, plus the two guards that keep a
 // 250 ms endpoint usable behind a text field.
 
+import { STAY } from "./kept.js";
 import { holdBack } from "./pictures.js";
 
 // Only undefined and null are dropped, never the empty string. `ext = ''` is a
@@ -128,16 +129,16 @@ export const api = {
   // The hosted site's: leave these photographs out of everything, or put them back.
   takeOut: (photos, out) => post("/api/take-out", { photos, out }),
 
-  // The hosted site's. Its answer has the browser drop every picture it has, unless there is
-  // `lock`, for a phone that keeps them: that puts them out of reach, and is done after it.
-  /** @param {(() => Promise<void>) | null} lock */
-  signOut: async (lock) => {
+  // The hosted site's. Its answer has the browser drop every picture it has. On a phone that keeps
+  // some they stay, and `sw.js` locks them.
+  /** @param {boolean} stay */
+  signOut: async (stay) => {
+    if (!navigator.onLine) throw new TypeError("Failed to fetch"); // and nothing is locked for it
     const page = document.documentElement;
     page.classList.add("leaving"); // at once: a browser can take seconds to clear its cache before it answers
     try {
-      const response = await fetch("/logout", { method: "POST", headers: lock ? { "X-Stay": "1" } : {} });
+      const response = await fetch("/logout", { method: "POST", headers: stay ? { [STAY]: "1" } : {} });
       if (!response.ok) throw new Error(`/logout ${response.status}`);
-      await lock?.().catch(() => {}); // the next check finds nobody signed in, and does it then
       location.replace("/login");
     } catch (error) {
       page.classList.remove("leaving");

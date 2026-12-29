@@ -662,7 +662,7 @@
   }
 
   function onSaid({ signedOut, released, changed }) {
-    if (signedOut) keeper.lock().finally(() => location.replace("/login"));
+    if (signedOut) location.replace("/login");
     else if (released && performance.now() < STARTING && !opened && !menu && !selecting && !day && !window.scrollY) {
       location.reload();
     } else if (changed) {
@@ -693,8 +693,8 @@
   });
 
   async function signOut() {
-    const lock = keeper?.halt() ? keeper.lock : null;
-    if ((await guard(() => api.signOut(lock))) === null) keeper?.resume();
+    const stay = Boolean(keeper?.halt());
+    if ((await guard(() => api.signOut(stay))) === null) keeper?.resume();
   }
 
   // --- the sheet ----------------------------------------------------------
