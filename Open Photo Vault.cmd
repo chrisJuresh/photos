@@ -13,6 +13,13 @@ setlocal
 title Photo Vault
 cd /d "%~dp0"
 
+rem Already running: open the page and leave the server that has the port to it.
+curl -s -o nul --noproxy * --max-time 2 http://127.0.0.1:8770/
+if not errorlevel 1 (
+  start "" http://127.0.0.1:8770/
+  exit /b 0
+)
+
 set "PY="
 where py >nul 2>nul
 if not errorlevel 1 set "PY=py -3"
