@@ -4,7 +4,8 @@
 
     GET  /login               the sign-in page, the only thing anybody else can see
     POST /login               the password, which is what decrypts the library: `photolib.sealed`
-    POST /logout              end this session and have the browser forget the photographs
+    POST /logout              end this session and have the browser forget the photographs, or with
+                              `X-Stay` all but what a phone keeps, which `ui/src/sw.js` locks away
     GET  /                    the same client as `photolib.grid`, told it is `data-hosted`
     GET  /api/photos, /api/facets, /api/day      as `photolib.grid` answers them
     GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px, or `full`
@@ -603,7 +604,7 @@ class HostedHandler(grid.GridHandler):
                 self.server.sessions.end(token)
             self._respond(204, b"", (
                 ("Set-Cookie", f"{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"),
-                ("Clear-Site-Data", '"cache", "storage"'),
+                ("Clear-Site-Data", '"cache"' if "X-Stay" in self.headers else '"cache", "storage"'),
             ))
         else:
             self._refuse_body()

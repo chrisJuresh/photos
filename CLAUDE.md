@@ -46,6 +46,8 @@ read or to write.
   zoomed into, here and on the hosted site. It comes from the JPEG, which is also what stands
   for a photograph with both, and from a RAW only when there is nothing else: the RAW's detail over the
   colours of the preview the camera put inside it. `publish` makes them from `G:`, encrypted, in `full_root` on `C:`.
+  `ui/src/lib/Overlay.svelte` fetches it early where the connection costs nothing (`detail.js`), and on
+  mobile data only for somebody who zooms in: the owner minds their data there and not on Wi-Fi.
 - `photolib/hidden.py` is `/out` (`ui/src/out/`): what was triaged out, and the owner's marks on what
   Claude may never look at. See hard rule 10. The marks are in `state.sqlite3`. An ID the owner copies
   there is a sha256: `python -m photolib.hidden why <id>` says why it went out, without looking at it.
@@ -62,7 +64,8 @@ read or to write.
 - On a phone the hosted site installs as an app. `ui/src/sw.js` answers from what the phone keeps and
   `ui/src/lib/keeper.js` keeps it: the page, the lists, and as many sizes of the pictures as the owner
   chose under the phone icon, packed by `packs.js`. `/api/mark` says when that is out of date, so whatever changes an
-  answer without changing the catalogue or the code has to change the mark. Signing out clears it all.
+  answer without changing the catalogue or the code has to change the mark. Signing out
+  leaves it there where pictures are kept, locked: `sw.js` shows none of it until somebody signs in again.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
