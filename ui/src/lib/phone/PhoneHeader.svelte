@@ -44,6 +44,8 @@
     onselecting = () => {},
     oncopy = () => {},
     onstackthese = null,
+    ontakeout = null,
+    seeingOut = false,
     fixing = false,
     onsignout = null, // only on the hosted site
   } = $props();
@@ -210,6 +212,11 @@
       <button class="word" onclick={() => oncopy()}>Copy ids</button>
       {#if onstackthese}
         <button class="word go" disabled={fixing} onclick={() => onstackthese()}>Stack</button>
+      {/if}
+      {#if ontakeout}
+        <button class="word go" disabled={fixing} onclick={() => ontakeout()}>
+          {seeingOut ? "Put back" : "Take out"}
+        </button>
       {/if}
     {/if}
   {:else if day}

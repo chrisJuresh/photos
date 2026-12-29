@@ -48,6 +48,7 @@ async function post(path, payload) {
     body: JSON.stringify(payload),
   });
   if (response.status === 204) return null;
+  if (response.status === 401) location.replace("/login");
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(`${path} ${response.status}${body.error ? " (" + body.error + ")" : ""}`);
@@ -120,6 +121,9 @@ export const api = {
 
   /** Correct a stack; the bodies are built in `fixes.js`. */
   fixStack: (fix) => post("/api/stack", fix),
+
+  // The hosted site's: leave these photographs out of everything, or put them back.
+  takeOut: (photos, out) => post("/api/take-out", { photos, out }),
 
   // The hosted site's. Its answer has the browser drop every picture it kept.
   signOut: async () => {

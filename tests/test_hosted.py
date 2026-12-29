@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 import pytest
 import synthetic
 
-from photolib import db, hosted, publish, sealed
+from photolib import db, hosted, publish, sealed, taken_out
 from photolib.backup_target import LocalTarget
 
 ORIGIN = "https://gallery.test"
@@ -32,9 +32,9 @@ class Site:
     def __init__(self, tmp_path: Path) -> None:
         self.catalog, self.state = tmp_path / "catalog.sqlite3", tmp_path / "state.sqlite3"
         self.rows = synthetic.corpus(self.catalog, self.state, count=30)
-        self.data, self.sessions = tmp_path / "data", tmp_path / "sessions"
-        self.data.mkdir()
-        self.sessions.mkdir()
+        self.data, self.sessions, self.out = (tmp_path / name for name in ("data", "sessions", "out"))
+        for made in (self.data, self.sessions, self.out):
+            made.mkdir()
         self.key = sealed.new_key()
         self.publish()
         self.set_password(PASSWORD)
@@ -42,7 +42,7 @@ class Site:
         name = sealed.picture_name(self.key, self.sha, 384)
         (self.data / name).parent.mkdir(parents=True)
         (self.data / name).write_bytes(sealed.seal(self.key, name, SECRET))
-        self.server = hosted.HostedServer(("127.0.0.1", 0), self.data, self.sessions, [ORIGIN, OTHER])
+        self.server = hosted.HostedServer(("127.0.0.1", 0), self.data, self.sessions, [ORIGIN, OTHER], self.out)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def publish(self) -> None:
@@ -364,3 +364,98 @@ def test_it_has_two_addresses_and_neither_posts_to_the_other(site):
     assert site.sign_in(Origin=OTHER).status == 403
     answer = site.ask("GET", "/login", Host="photo.test", X_Forwarded_Proto="http")
     assert answer.getheader("Location") == f"{OTHER}/"
+
+
+# --- taking photographs out ---------------------------------------------------
+
+
+def take_out(site, cookie: str | None, photos, out=True, **headers):
+    sent = {"Origin": ORIGIN, "Content-Type": "application/json", **headers}
+    return site.ask("POST", "/api/take-out", cookie=cookie, body=json.dumps({"photos": photos, "out": out}).encode(), **sent)
+
+
+def listed(site, cookie: str, query: str = "") -> set[str]:
+    return {one["s"] for one in json.loads(site.ask("GET", f"/api/photos?limit=1000{query}", cookie=cookie).body)["photos"]}
+
+
+def test_what_is_taken_out_leaves_every_view_but_its_own_and_can_be_put_back(site):
+    cookie = site.cookie()
+    everyone = listed(site, cookie)
+    first, second = sorted(everyone)[:2]
+    before = site.ask("GET", "/api/photos?stack=on", cookie=cookie).getheader("ETag")
+    assert b"Taken out" not in site.ask("GET", "/api/facets", cookie=cookie).body
+
+    assert take_out(site, cookie, [first, second]).status == 204
+    assert listed(site, cookie) == listed(site, cookie, "&stack=on") == everyone - {first, second}
+    assert listed(site, cookie, "&kind=image,video") == everyone - {first, second}
+    assert listed(site, cookie, "&kind=out") == {first, second}
+    kinds = json.loads(site.ask("GET", "/api/facets", cookie=cookie).body)["dimensions"][0]
+    assert {"value": "out", "label": "Taken out", "count": 2} in kinds["options"]
+    # A page the browser kept is not taken for the new one.
+    assert site.ask("GET", "/api/photos?stack=on", cookie=cookie, If_None_Match=before).status == 200
+
+    # It is for everybody signed in, and it lasts.
+    site.server.forget(idle=0)
+    assert listed(site, site.cookie()) == everyone - {first, second}
+    assert take_out(site, cookie, [first, second], out=False).status == 204
+    assert listed(site, cookie) == everyone and not listed(site, cookie, "&kind=out")
+    # Home may have acted on it, so it is told. Of one that was never out there is nothing to tell.
+    take_out(site, cookie, [sorted(everyone)[2]], out=False)
+    assert {one: what for one, (what, _) in taken_out.read(site.out, site.key).items()} == {
+        first: taken_out.BACK, second: taken_out.BACK}
+
+
+def test_what_is_taken_out_is_kept_encrypted(site):
+    cookie = site.cookie()
+    take_out(site, cookie, [site.sha])
+    [held] = site.out.iterdir()
+    assert site.sha.encode() not in held.read_bytes()
+    assert list(taken_out.opened(site.key, held.read_bytes())) == [site.sha]
+
+
+def test_only_somebody_signed_in_on_the_site_itself_takes_anything_out(site):
+    cookie = site.cookie()
+    assert take_out(site, None, [site.sha]).status == 401
+    assert take_out(site, "A" * 43, [site.sha]).status == 401
+    for origin in ("https://evil.test", OTHER, "null"):
+        assert take_out(site, cookie, [site.sha], Origin=origin).status == 403
+    assert take_out(site, cookie, [site.sha], Content_Type="text/plain").status == 415
+    for photos in ("all", [site.sha + "0"], ["../../key.json00"], [1], None):
+        assert take_out(site, cookie, photos).status == 400, photos
+    assert take_out(site, cookie, [site.sha], out="yes").status == 400
+    assert not list(site.out.iterdir())
+
+
+def test_it_is_not_held_against_one_the_library_let_go_of_and_has_back(site):
+    cookie = site.cookie()
+    other = site.rows[1][1][: publish.SHORT]
+    take_out(site, cookie, [site.sha, other])
+    conn = db.connect(site.catalog, site.state)
+    [(photo,)] = conn.execute("SELECT id FROM photo WHERE rep_sha256 = ?", (site.rows[0][1],)).fetchall()
+    conn.execute("DELETE FROM photo WHERE id = ?", (photo,))
+    site.publish()
+    assert listed(site, cookie, "&kind=out") == {other}
+    held = taken_out.read(site.out, site.key)
+    assert [held[one][0] for one in (site.sha, other)] == [taken_out.GONE, taken_out.OUT]
+    # So one brought back at home is shown again.
+    conn.execute("INSERT INTO photo VALUES (?, ?, ?)", (photo, site.rows[0][1], site.rows[0][3]))
+    conn.close()
+    site.publish()
+    assert site.sha in listed(site, cookie)
+
+
+def test_one_that_is_not_here_is_not_written_down(site):
+    cookie = site.cookie()
+    assert take_out(site, cookie, ["0" * 16, site.sha]).status == 204
+    assert taken_out.read(site.out, site.key).keys() == {site.sha}
+
+
+def test_without_a_place_to_keep_it_nothing_can_be_taken_out(site):
+    cookie = site.cookie()
+    assert b'data-hosted="out"' in site.ask("GET", "/", cookie=cookie).body
+    without = hosted.HostedServer(("127.0.0.1", 0), site.data, site.sessions, [ORIGIN])
+    assert b'data-hosted=""' in without.assets["/"][0]
+    without.server_close()
+    site.server.out = None
+    assert take_out(site, cookie, [site.sha]).status == 404
+    assert listed(site, cookie)

@@ -4,7 +4,8 @@ An override lands in `state.sqlite3` at once, but a tile only leaves the grid wh
 `photolib.pipeline.group` rebuilds `photo`. That is not work for a request, so `start()`
 runs the steps on a thread as subprocesses and `status()` reports on them.
 
-The snapshot goes first, so a rebuild that dies has still left a restore point.
+First comes what was taken out on the website on the server, which is a decision like any other.
+Then the snapshot, before anything is built, so a rebuild that dies has still left a restore point.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("website", ("-m", "photolib.taken_out")),
     ("snapshot", ("-m", "photolib.pipeline.backup_state")),
     ("tiles", ("-m", "photolib.pipeline.group")),
     ("stacks", ("-m", "photolib.stacks")),

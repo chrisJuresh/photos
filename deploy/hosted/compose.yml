@@ -15,6 +15,8 @@ services:
       - --port=8000
     # No `ports`: only the tunnel, on this network, reaches it, and nothing on the LAN does.
     networks: [a3server]
+    environment:
+      PHOTOLIB_OUT: /out # not in `command`, where a release from before it would not start
     user: "1001:1001" # chris, who owns ../data
     volumes:
       - type: bind
@@ -25,6 +27,10 @@ services:
       - type: bind
         source: ../sessions
         target: /sessions
+        bind: { create_host_path: false }
+      - type: bind # what was taken out on the site, encrypted: photolib/taken_out.py
+        source: ../out
+        target: /out
         bind: { create_host_path: false }
     read_only: true
     cap_drop: [ALL]

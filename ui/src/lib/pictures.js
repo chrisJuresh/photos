@@ -9,6 +9,9 @@ const SOFT = 0.9; // as in layout.js: drawn at less than 1 / this of its size, o
 /** Whether this is the site on the server, which only shows photographs. */
 export const hosted = globalThis.document?.documentElement.dataset.hosted !== undefined;
 
+/** Whether photographs can be taken out there. */
+export const canTakeOut = globalThis.document?.documentElement.dataset.hosted === "out";
+
 /** The photographs hidden from Claude, of those a page was told of. The server sends no picture of
  * one, and an address of their own keeps the browser from drawing what it kept from before. */
 const hidden = new Set();

@@ -40,6 +40,9 @@
     onstep = () => {},
     // Shows a frame in its folder, or null where there is no folder to show.
     onreveal = null,
+    // Takes a frame out on the hosted site, or puts it back where that is what is being seen.
+    ontakeout = null,
+    seeingOut = false,
     onclose = () => {},
   } = $props();
 
@@ -462,6 +465,9 @@
       >
         Show in folder
       </button>
+    {/if}
+    {#if ontakeout && (!stacked || largeAt >= 0)}
+      <button type="button" onclick={() => ontakeout(subject)}>{seeingOut ? "Put back" : "Take out"}</button>
     {/if}
     {#if largeAt < 0 && name && (stacked || takenOut(name))}
       <button class="reset" type="button" onclick={() => onfix("reset")}>
