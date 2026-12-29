@@ -36,6 +36,18 @@ WHERE s.spot IS NOT NULL OR NOT EXISTS (
   SELECT 1 FROM state.face_not AS x WHERE x.sha256 = f.sha256 AND x.spot = f.spot AND x.person = f.person)
 """
 
+# Where a photograph goes in the grid of somebody's, by the surest face of theirs in it. The same
+# levels as `level`, in the order of how often they are wrong; what the owner said and what is
+# nearly certain are one, as neither is to be looked over. `TIER` is one of `TIERS` by number.
+TIERS = (
+    ("Sure", ""),
+    ("Likely", "Good matches, now and then somebody who looks like them."),
+    ("By clothes and build", "Too little of the face shows. They look like this within the hour."),
+    ("Unsure", "Looks a little like them. Expect strangers here."),
+)
+TIER = (f"CASE WHEN sure IS NULL OR sure >= {SURE} THEN 0 WHEN sure >= {LIKELY} THEN 1"
+        f" WHEN sure >= {UNSURE} THEN 3 ELSE 2 END")
+
 # The faces nobody has answered for and nobody was matched to.
 _UNNAMED = f"""
 FROM main.face AS f JOIN main.photo AS p ON p.rep_sha256 = f.sha256

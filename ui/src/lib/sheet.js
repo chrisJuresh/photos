@@ -33,12 +33,16 @@ import {
   cards,
   dayOf,
   headings,
+  lightOf,
   outgrows,
+  partOf,
   rowBoxes,
   stackRows,
+  startsDay,
   STRAY,
   tilesIn,
   visibleRows,
+  VARIANT,
 } from "./layout.js";
 import { createDecks } from "./deck.js";
 import { between, follow, join, meanHeight, onward, pan, shown } from "./glide.js";
@@ -195,6 +199,12 @@ export function createSheet(canvas, sentinel, options) {
   });
 
   let packed = 0; // items consumed into rows
+  const waiting = []; // of the parts that are folded away
+  let upto = VARIANT === "folded" ? 0 : Infinity; // the last part that is not
+  const admit = (list, into) => {
+    for (const one of list) (partOf(one) <= upto ? into : waiting).push(one);
+    options.folded?.(waiting.length ? partOf(waiting[0]) : null);
+  };
   let look = options.look ?? "plain";
   let worn = look; // the one the tiles that are up were made for
   let order = options.order ?? null; // "newest" or "oldest" where rows are laid out by day
@@ -651,6 +661,9 @@ export function createSheet(canvas, sentinel, options) {
         parts.get(el).edge = kept.edge;
         clarify(parts.get(el), item.s, kept.img);
       }
+      const light = lightOf(item);
+      el.classList.toggle("faint", light < 1);
+      if (light < 1) el.style.setProperty("--light", String(light));
       if (!backed) pending.push(index);
       if (options.fill) options.fill(el, item);
       wash(el);
@@ -739,7 +752,7 @@ export function createSheet(canvas, sentinel, options) {
     el.style.width = head.w + "px";
     el.style.height = head.height + "px";
     el.style.transform = "translate(" + head.x + "px," + head.top + "px)";
-    options.fillHead(el, head, dayItems(head.at));
+    options.fillHead(el, head, head.part ? [] : dayItems(head.at));
   }
 
   function dropHeads() {
@@ -754,9 +767,8 @@ export function createSheet(canvas, sentinel, options) {
 
   // What has been read of the day that starts at `at`.
   function dayItems(at) {
-    const day = dayOf(items, at, order);
     let end = at + 1;
-    while (end < items.length && dayOf(items, end, order) === day) end++;
+    while (end < items.length && !startsDay(items, end, order)) end++;
     return items.slice(at, end);
   }
 
@@ -1000,7 +1012,7 @@ export function createSheet(canvas, sentinel, options) {
 
   // Put one page of the view on the sheet.
   function take(body, quiet) {
-    for (const photo of body.photos) items.push(photo);
+    admit(body.photos, items);
     cursor = body.next;
     exhausted = cursor === null; // an explicit end, not len < limit
     size(body);
@@ -1068,6 +1080,9 @@ export function createSheet(canvas, sentinel, options) {
     decks.ahead([]);
     ranTo = -1;
     items.length = 0;
+    waiting.length = 0;
+    if (upto < Infinity) upto = 0;
+    options.folded?.(null);
     rows.length = 0;
     dropHeads();
     pending.length = 0;
@@ -1476,6 +1491,7 @@ export function createSheet(canvas, sentinel, options) {
       el.classList.add("adrift");
       setHead(el, head);
       const own = which ? box.b : box.a;
+      if (head.part) el.style.width = head.w + "px";
       signs.push({ el, box, right: head.x - own.x, down: head.top - own.top });
     }
     return signs;
@@ -1590,7 +1606,8 @@ export function createSheet(canvas, sentinel, options) {
       exhausted = next === null;
       repack(() => {
         items.length = 0;
-        for (const item of fresh) items.push(item);
+        waiting.length = 0;
+        admit(fresh, items);
       }, keep);
     } catch (err) {
       failed = true;
@@ -1984,6 +2001,17 @@ export function createSheet(canvas, sentinel, options) {
     },
     /** Be done with a zoom that is on its way, before asking where anything is. */
     finishZoom,
+    /** Bring out the next part that is folded away. */
+    unfold() {
+      finishZoom();
+      upto = partOf(waiting[0]);
+      admit(waiting.splice(0), items);
+      pack(exhausted);
+      painter?.spoil();
+      render();
+      painter?.load();
+      onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
+    },
     // Put the keyboard back on a tile. The overlay hands focus back on the way
     // out, and after a walk that is a different tile from the one it opened on.
     focus(index) {
@@ -2001,7 +2029,7 @@ export function createSheet(canvas, sentinel, options) {
       const mine = generation;
       const day = dayOf(items, at, order);
       let from = at;
-      while (from > 0 && dayOf(items, from - 1, order) === day) from--;
+      while (!startsDay(items, from, order)) from--;
       for (;;) {
         const found = dayItems(from);
         const before = items.length;

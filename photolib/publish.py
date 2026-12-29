@@ -69,6 +69,9 @@ class PublishRefused(RuntimeError):
 # a photograph by, which halves what a phone downloads to list them; a place is only whether
 # there is one.
 _NAMED = f"CASE WHEN {{0}} LIKE '%-alone' THEN substr({{0}}, 1, {SHORT}) || '-alone' ELSE substr({{0}}, 1, {SHORT}) END"
+# Only which of `names.level` a match is.
+_SURE = (f"CASE WHEN w.sure >= {names.SURE} THEN {names.SURE} WHEN w.sure >= {names.LIKELY} THEN {names.LIKELY}"
+         f" WHEN w.sure >= {names.UNSURE} THEN {names.UNSURE} WHEN w.sure IS NOT NULL THEN 0 END")
 _TABLES = (
     (
         "file (sha256 TEXT PRIMARY KEY, size INTEGER, ext TEXT, kind TEXT, width INTEGER, height INTEGER,"
@@ -114,7 +117,7 @@ _TABLES = (
     (
         "known (id INTEGER PRIMARY KEY, sha256 TEXT, spot INTEGER, person INTEGER, sure REAL, friend INTEGER,"
         " animal TEXT)",
-        f"SELECT f.id, substr(f.sha256, 1, {SHORT}), NULL, w.person, NULL, f.friend, f.animal"
+        f"SELECT f.id, substr(f.sha256, 1, {SHORT}), NULL, w.person, {_SURE}, f.friend, f.animal"
         f" FROM main.face AS f LEFT JOIN ({names.WHOSE}) AS w ON w.id = f.id"
         " WHERE f.sha256 IN (SELECT rep_sha256 FROM photo)"
         " AND (w.person IS NOT NULL OR f.friend = 1 OR f.animal IS NOT NULL)"

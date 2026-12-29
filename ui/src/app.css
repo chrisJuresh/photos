@@ -972,6 +972,35 @@ code,
   opacity: 1;
 }
 
+/* One of a less sure part of somebody's photographs, until it is pointed at. The painter's
+   picture is as faint already, so only what lies over it is veiled. */
+.tile.faint.loaded .tile-photo::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--bg);
+  opacity: calc(1 - var(--light));
+  transition: opacity 160ms var(--ease);
+  pointer-events: none;
+}
+
+.tile.faint .print img {
+  opacity: var(--light);
+}
+
+.tile.faint .print {
+  background: var(--bg);
+}
+
+.tile.faint .deck {
+  opacity: var(--light);
+}
+
+.tile.faint:is(:hover, :focus-visible) .tile-photo::before {
+  opacity: 0;
+}
+
 /* The large picture, over the thumbnail. */
 .tile-photo img + img {
   position: absolute;
@@ -1020,6 +1049,26 @@ code,
 button.day-name:hover:not(:disabled) {
   background: none;
   color: var(--text);
+}
+
+/* What a part of somebody's photographs is, over the first of its days. */
+.day.part {
+  align-items: baseline;
+}
+
+.day.part .day-all {
+  display: none;
+}
+
+.part .day-name,
+.part .day-name:disabled {
+  opacity: 1;
+  font-size: var(--fs-400);
+}
+
+.part .day-name span {
+  margin-left: var(--s-3);
+  font-size: var(--fs-300);
 }
 
 /* The tick that takes the whole day, there only while selecting. Drawn like a tile's. */

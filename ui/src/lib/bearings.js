@@ -2,7 +2,7 @@
 // and the arrow keys. `sheet.js` keeps its rows to itself, so they are packed again here
 // by the same function, and only when one of the two asks.
 
-import { TARGET_H, dayOf, rowBoxes, stackRows, visibleRows } from "./layout.js";
+import { TARGET_H, dayOf, partOf, rowBoxes, stackRows, visibleRows } from "./layout.js";
 
 export function createBearings() {
   let items = [];
@@ -33,14 +33,17 @@ export function createBearings() {
       if (width <= 0) return;
       packed = stackRows(rows, items, packed, width, atEnd, look, order, beside, tall);
     },
-    /** The day of the row at `y`: null if undated, undefined before there is a row. */
+    /** The day of the row at `y`: null if undated, undefined before there is a row. It is
+     * null too in a part that `months` leaves out, where the days have started over. */
     dayAt(y) {
       const span = visibleRows(rows, y, y);
-      return span ? dayOf(items, rows[span[0]].from, order) : undefined;
+      if (!span) return undefined;
+      const { from } = rows[span[0]];
+      return partOf(items[from]) ? null : dayOf(items, from, order);
     },
-    /** Every month there is and how far down it starts: `{day, top}`. */
+    /** Every month of the first part and how far down it starts: `{day, top}`. */
     months: () =>
-      rows.flatMap((row) =>
+      rows.filter((row) => !partOf(items[row.from])).flatMap((row) =>
         (row.days ?? [])
           .filter((one) => one.month)
           .map((one) => ({ day: one.day, top: row.top - row.lead })),
