@@ -18,6 +18,10 @@ meta_root    = 'G:\vault\meta'
 thumb_root = 'E:\photolib\thumb'
 substrate_root = 'E:\photolib\substrate'
 
+# Every photograph at its own size, for zooming into (`photolib.fullsize`), encrypted: about
+# 25 GB, which `E:` has no room for.
+full_root = 'C:\photolib\full'
+
 # The photographs by day, as hardlinks into vault_root (`python -m photolib.days`).
 # Must be on vault_root's own volume and outside it.
 days_root = 'G:\Photos by day'

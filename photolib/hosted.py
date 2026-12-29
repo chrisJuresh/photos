@@ -7,14 +7,19 @@
     POST /logout              end this session and have the browser forget the photographs
     GET  /                    the same client as `photolib.grid`, told it is `data-hosted`
     GET  /api/photos, /api/facets, /api/day      as `photolib.grid` answers them
-    GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px
+    GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px, or `full`
     GET  /cards/<id>,<id>...  many of the 160px ones, for the cards behind the stacks
+    GET  /many/<edge>/<id>,<id>...    many of any size, for a phone that keeps them
+    GET  /api/pictures        every photograph's id, and about how much each size of them all is
+    GET  /api/mark            which catalogue and which release this is, so that a phone knows
+                              whether what it keeps still holds
+    GET  /manifest.webmanifest, /icon-*.png      what a phone installs it by; anybody may see them
     POST /api/take-out        take photographs out, or put them back: `photolib.taken_out`
 
 What it can write is which photographs were taken out, and nothing else: they leave the page at
 once, and the owner's computer triages them out when it next applies its triage. Triage itself,
 importing, corrections and Explorer are not here, and neither is any original: `photolib.publish`
-sends small pictures and a catalogue without paths or places.
+sends pictures it made and a catalogue without paths or places.
 
 It runs behind a Cloudflare tunnel, which carries it to the internet and is not what guards
 it: whoever is on the server, or in another container, meets this same sign-in.
@@ -42,13 +47,16 @@ from urllib.parse import parse_qs, urlsplit
 
 from cryptography.exceptions import InvalidTag
 
-from photolib import browse, grid, sealed, taken_out
+from photolib import browse, fullsize, grid, sealed, taken_out
 
 EDGES = (160, 384, 768, 1536)
-PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, EDGES)))
+PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, (*EDGES, fullsize.FULL))))
 CARD_EDGE = EDGES[0]
 MAX_CARDS = 64  # to a request
-CARDS = re.compile(r"/cards/([0-9a-f]{16}(?:,[0-9a-f]{16}){0,%d})" % (MAX_CARDS - 1))
+_LIST = r"([0-9a-f]{16}(?:,[0-9a-f]{16}){0,%d})" % (MAX_CARDS - 1)
+CARDS = re.compile("/cards/" + _LIST)
+MANY = re.compile(r"/many/(%s)/" % "|".join(map(str, EDGES)) + _LIST)
+WEIGHED = 400  # pictures of each size, to say how much all of them are
 KEY_FILE = "key.json"
 CATALOG_FILE = "catalog"
 COMMIT = os.environ.get("PHOTOLIB_COMMIT", "")  # the release, from deploy/hosted/Dockerfile
@@ -71,9 +79,22 @@ ASSETS = {
     "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
     "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
     "/cards.js": ("cards.js", "text/javascript; charset=utf-8"),
+    "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
 }
+# For anybody, as the sign-in page is: a phone fetches these without the session.
+PUBLIC = {
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    **{f"/icon-{name}.png": (f"icon-{name}.png", "image/png") for name in ("192", "512", "maskable")},
+}
+IN_HEAD = b"""<meta name="theme-color" content="#000000">
+<link rel="manifest" href="/manifest.webmanifest">
+</head>"""
 _ZIPPED = ("text/", "application/json")
 
+SECURITY_HEADERS = tuple(
+    (name, f"{value}; manifest-src 'self'" if name == "Content-Security-Policy" else value)
+    for name, value in grid.SECURITY_HEADERS
+)
 HEADERS = (
     ("Strict-Transport-Security", "max-age=31536000"),
     ("X-Robots-Tag", "noindex, nofollow, noarchive"),
@@ -152,17 +173,19 @@ class HostedServer(grid.GridServer):
         self._conn: sqlite3.Connection | None = None
         self._stamp: tuple | None = None
         self.catalog_mark = ""
+        self._weights: tuple[str, dict[int, int]] | None = None
         self.used = 0.0
 
         static = grid.STATIC_DIR
         page = (static / "index.html").read_bytes()
         plain = b'<html lang="en">'
-        if page.count(plain) != 1:
-            raise ValueError("index.html has changed; hosted.py marks its <html>")
+        if page.count(plain) != 1 or page.count(b"</head>") != 1:
+            raise ValueError("index.html has changed; hosted.py marks its <html> and adds to its <head>")
         hosted = b'<html lang="en" data-hosted="%s">' % (b"out" if out else b"")
-        self.assets = {"/": (page.replace(plain, hosted), "text/html; charset=utf-8")}
+        self.assets = {"/": (page.replace(plain, hosted).replace(b"</head>", IN_HEAD), "text/html; charset=utf-8")}
         for route, (name, content_type) in ASSETS.items():
             self.assets[route] = ((static / name).read_bytes(), content_type)
+        self.public = {route: ((static / name).read_bytes(), kind) for route, (name, kind) in PUBLIC.items()}
         self.login_page = (static / "login.html").read_text("utf-8")
         self.login_css = (static / "login.css").read_bytes()
         # A page of photographs is only as good as the client and the code that shaped it.
@@ -280,7 +303,27 @@ class HostedServer(grid.GridServer):
             time.sleep(60)
             self.forget()
 
-    def picture(self, key: bytes, edge: int, sha: str) -> bytes | None:
+    def photographs(self) -> list[str]:
+        """All of them, newest first, what was taken out here included: it can be put back."""
+        rows = self.connection().execute("SELECT rep_sha256 FROM photo ORDER BY sort_key DESC, id DESC")
+        return list(dict.fromkeys(sha for (sha,) in rows))
+
+    def weights(self, key: bytes, photos: list[str]) -> dict[int, int]:
+        """About how many bytes each size of all of them is, from some of them all through."""
+        mark = self.catalog_mark
+        if self._weights is None or self._weights[0] != mark:
+            some = photos[:: max(1, len(photos) // WEIGHED)]
+            weights = {}
+            for edge in EDGES:
+                sizes = []
+                for sha in some:
+                    with contextlib.suppress(FileNotFoundError):
+                        sizes.append((self.data / sealed.picture_name(key, sha, edge)).stat().st_size)
+                weights[edge] = round(sum(sizes) / len(sizes) * len(photos)) if sizes else 0
+            self._weights = mark, weights
+        return self._weights[1]
+
+    def picture(self, key: bytes, edge: int | str, sha: str) -> bytes | None:
         name = sealed.picture_name(key, sha, edge)
         try:
             return sealed.unseal(key, name, (self.data / name).read_bytes())
@@ -346,7 +389,7 @@ class HostedHandler(grid.GridHandler):
 
     def _respond(self, status: int, body: bytes = b"", headers: tuple = ()) -> None:
         given = {name.lower(): value for name, value in headers}
-        own = [(name, value) for name, value in (*grid.SECURITY_HEADERS, *HEADERS) if name.lower() not in given]
+        own = [(name, value) for name, value in (*SECURITY_HEADERS, *HEADERS) if name.lower() not in given]
         if "cache-control" not in given:
             own.append(("Cache-Control", "private, no-store"))
         if given.get("content-type", "").startswith(_ZIPPED):
@@ -422,6 +465,10 @@ class HostedHandler(grid.GridHandler):
         if path == "/login.css":
             self._kept(self.server.build, "text/css; charset=utf-8", lambda: self.server.login_css)
             return
+        if path in self.server.public:
+            body, content_type = self.server.public[path]
+            self._kept(_mark(body), content_type, lambda: body)
+            return
         key = self.server.key(self._token())
         if path == "/login":
             self._go("/") if key else self._login()
@@ -439,16 +486,19 @@ class HostedHandler(grid.GridHandler):
 
     def _signed_in(self, key: bytes, path: str, query: str) -> None:
         if asked := PICTURE.fullmatch(path):
-            self._picture(key, int(asked[1]), asked[2])
+            self._picture(key, asked[1], asked[2])
             return
         if asked := CARDS.fullmatch(path):
-            self._cards(key, asked[1].split(","))
+            self._cards(key, CARD_EDGE, asked[1].split(","))
+            return
+        if asked := MANY.fullmatch(path):
+            self._cards(key, int(asked[1]), asked[2].split(","), kept=False)
             return
         if path in self.server.assets:
             body, content_type = self.server.assets[path]
             self._kept(self.server.build, content_type, lambda: body)
             return
-        if path not in ("/api/photos", "/api/facets", "/api/day"):
+        if path not in ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark"):
             self._fail(404)
             return
         try:
@@ -456,30 +506,38 @@ class HostedHandler(grid.GridHandler):
         except FileNotFoundError:
             self._fail(503, "library")
             return
+        if path == "/api/mark":
+            self._json(200, {"mark": self.server.catalog_mark, "build": self.server.build})
+            return
         # The same catalogue gives the same answer to the same question.
-        mark = f'"{_mark(self.server.catalog_mark.encode(), self.path.encode())}"'
+        self.catalog = self.server.catalog_mark
+        mark = f'"{_mark(self.catalog.encode(), self.path.encode())}"'
         if (self.headers.get("If-None-Match") or "").removeprefix("W/") == mark:
-            self._respond(304, b"", (("ETag", mark), ("Cache-Control", "private, no-cache")))
+            self._respond(304, b"", (("ETag", mark), ("X-Mark", self.catalog), ("Cache-Control", "private, no-cache")))
             return
         self.mark = mark
         if path == "/api/photos":
             self._photos(query)
         elif path == "/api/day":
             self._day(query)
+        elif path == "/api/pictures":
+            photos = self.server.photographs()
+            self._json(200, {"photos": photos, "bytes": self.server.weights(key, photos)})
         else:
             self._json(200, self.server.facets())
 
     mark = None
+    catalog = ""  # the catalogue `mark` is about
 
     def _json(self, status: int, payload: dict) -> None:
         body = grid.json.dumps(payload, separators=(",", ":")).encode("utf-8")
         headers = [("Content-Type", "application/json")]
         if status == 200 and self.mark:
-            headers += [("ETag", self.mark), ("Cache-Control", "private, no-cache")]
+            headers += [("ETag", self.mark), ("X-Mark", self.catalog), ("Cache-Control", "private, no-cache")]
         self.mark = None
         self._respond(status, body, tuple(headers))
 
-    def _picture(self, key: bytes, edge: int, sha: str) -> None:
+    def _picture(self, key: bytes, edge: str, sha: str) -> None:
         body = self.server.picture(key, edge, sha)
         if body is None:
             self._fail(404)
@@ -490,16 +548,17 @@ class HostedHandler(grid.GridHandler):
             ("Cache-Control", "private, max-age=31536000, immutable"),
         ))
 
-    def _cards(self, key: bytes, shas: list[str]) -> None:
+    def _cards(self, key: bytes, edge: int, shas: list[str], kept: bool = True) -> None:
         """Each picture after its length in four bytes, which is 0 for one that is not here. A
-        scroll goes past hundreds of these a second, and one by one they come too late."""
-        pictures = [self.server.picture(key, CARD_EDGE, sha) for sha in shas]
+        scroll goes past hundreds of these a second, and one by one they come too late. Not `kept`
+        by the browser are those that the page keeps itself."""
+        pictures = [self.server.picture(key, edge, sha) for sha in shas]
         parts = [part for body in pictures for part in (len(body or b"").to_bytes(4, "big"), body or b"")]
         # The next backup may bring one that is missing.
-        kept = "private, no-store" if None in pictures else "private, max-age=31536000, immutable"
+        once = None in pictures or not kept
         self._respond(200, b"".join(parts), (
             ("Content-Type", "application/octet-stream"),
-            ("Cache-Control", kept),
+            ("Cache-Control", "private, no-store" if once else "private, max-age=31536000, immutable"),
         ))
 
     # -- signing in and out -----------------------------------------------

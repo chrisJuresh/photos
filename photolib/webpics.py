@@ -16,7 +16,7 @@ QUALITY = {
     160: 50,  # only a sliver shows, behind a stack's cover, so it is only as good as that needs
     384: 70,  # a grid tile
     768: 70,  # a large grid tile on a 3x screen
-    1536: 72,  # full screen, and the only one that can be zoomed into, so the strictest
+    1536: 72,  # full screen, and zoomed into until `photolib.fullsize` is in, so the strictest
 }
 
 SPEED = 6  # 4 takes about seven times as long to save 8%
@@ -28,28 +28,32 @@ def encode(substrate: bytes) -> dict[int, bytes]:
     from PIL import Image
 
     with Image.open(io.BytesIO(substrate)) as opened:
-        picture = _srgb(opened)
+        picture = srgb(opened)
     pictures = {}
     for edge, quality in QUALITY.items():
         resized = picture.copy()
         resized.thumbnail((edge, edge), Image.Resampling.LANCZOS)  # never enlarges
-        out = io.BytesIO()
-        resized.save(
-            out,
-            "AVIF",
-            quality=quality,
-            speed=SPEED,
-            max_threads=1,
-            advanced={"tune": TUNE},
-            icc_profile=None,
-            exif=b"",
-            xmp=b"",
-        )
-        pictures[edge] = out.getvalue()
+        pictures[edge] = avif(resized, quality)
     return pictures
 
 
-def _srgb(picture):
+def avif(picture, quality: int, speed: int = SPEED) -> bytes:
+    out = io.BytesIO()
+    picture.save(
+        out,
+        "AVIF",
+        quality=quality,
+        speed=speed,
+        max_threads=1,
+        advanced={"tune": TUNE},
+        icc_profile=None,
+        exif=b"",
+        xmp=b"",
+    )
+    return out.getvalue()
+
+
+def srgb(picture):
     """RGB pixels in sRGB. No preview carried a profile when this was written."""
     from PIL import ImageCms
 

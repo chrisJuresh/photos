@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import synthetic
 
-from photolib import browse, db, mix, publish, sealed
+from photolib import browse, db, fullsize, mix, publish, sealed
 from photolib.backup_target import LocalTarget
 from photolib.config import Config, hosted_root, substrate_path
 from photolib.hosted import EDGES, open_catalog
@@ -29,6 +29,7 @@ def library(tmp_path, monkeypatch):
         "catalog_db": tmp_path / "catalog.sqlite3",
         "state_db": tmp_path / "state.sqlite3",
         "substrate_root": tmp_path / "substrate",
+        "full_root": tmp_path / "full",
     })
     rows = synthetic.corpus(config.catalog_db, config.state_db, count=3)
     for n, row in enumerate(rows):
@@ -79,6 +80,60 @@ def test_a_second_run_makes_and_sends_nothing(library, tmp_path, capsys):
     publish.run(config, target)
     assert "0 pictures sent, 0 taken off" in capsys.readouterr().out
     assert before == {rel: (target.root / rel).stat().st_mtime_ns for rel in pictures(target)}
+
+
+def test_each_goes_at_its_own_size_from_the_jpeg_where_there_is_one(library, tmp_path, capsys):
+    from PIL import Image
+
+    config, shas = library
+    config = dataclasses.replace(config, vault_root=tmp_path / "vault")
+    target = LocalTarget(tmp_path / "data")
+    conn = db.connect(config.catalog_db, config.state_db)
+    # A turned JPEG; a RAW with a JPEG beside it; and one no larger than its preview.
+    jpeg = synthetic.sha_of("beside")
+    conn.execute(
+        "INSERT INTO file (sha256, size, ext, kind, state, feature_ver) VALUES (?, 1, '.jpg', 'image', 'published', '{}')",
+        (jpeg,),
+    )
+    conn.execute("INSERT OR IGNORE INTO photo_member (photo_id, sha256) SELECT id, rep_sha256 FROM photo")
+    conn.execute("INSERT INTO photo_member (photo_id, sha256) SELECT id, ? FROM photo WHERE rep_sha256 = ?", (jpeg, shas[1]))
+    for sha, kind, relpath, long in (
+        (shas[0], "image", "a.jpg", 2000), (shas[1], "raw_image", "b.rw2", 4000),
+        (jpeg, "image", "b.jpg", 1800), (shas[2], "image", "c.jpg", 1536),
+    ):
+        conn.execute(
+            "UPDATE file SET kind = ?, vault_relpath = ?, width = ?, height = 1000 WHERE sha256 = ?",
+            (kind, relpath, long, sha),
+        )
+    conn.close()
+
+    assert publish.run(config, target) == []  # the vault's disk is asleep
+    assert "2 wait to be made" in capsys.readouterr().out
+    assert len(pictures(target)) == 3 * len(EDGES)
+
+    config.vault_root.mkdir()
+    exif = Image.Exif()
+    exif[0x0112], exif[0x010E] = 6, "a private place"
+    Image.new("RGB", (2000, 1000)).save(config.vault_root / "a.jpg", exif=exif)
+    Image.new("RGB", (1800, 1000)).save(config.vault_root / "b.jpg")
+    assert publish.run(config, target) == []
+    key = publish.library_key(hosted_root(config.catalog_db))
+    for sha, size in ((shas[0], (1000, 2000)), (shas[1], (1800, 1000))):
+        body = fullsize.read(target.root, key, sha)
+        assert body == fullsize.read(config.full_root, key, sha)
+        with Image.open(io.BytesIO(body)) as image:
+            assert (image.format, image.size) == ("AVIF", size)
+        assert b"private" not in body
+    assert fullsize.read(target.root, key, shas[2]) is None
+
+    # And it leaves with the photograph.
+    conn = db.connect(config.catalog_db, config.state_db)
+    conn.execute("DELETE FROM photo_member WHERE sha256 = ?", (shas[0],))
+    conn.execute("DELETE FROM photo WHERE rep_sha256 = ?", (shas[0],))
+    conn.close()
+    publish.run(config, target)
+    assert fullsize.read(target.root, key, shas[0]) is None is fullsize.read(config.full_root, key, shas[0])
+    assert fullsize.read(target.root, key, shas[1])
 
 
 def test_a_photograph_without_a_preview_is_a_problem_and_not_the_end(library, tmp_path):
@@ -194,3 +249,24 @@ def test_the_site_has_the_sliders_and_one_published_before_them_does_without(lib
     # None of the three has a `best` score, so none has a mix, and they are still all there.
     assert len(site.execute(sql, [*params, 10]).fetchall()) == 3
     assert browse.facets(open_catalog(before))["mix"] is None
+
+
+def _crash(name: str) -> None:
+    import os
+
+    os._exit(3)
+
+
+def test_a_file_that_stops_the_encoder_does_not_stop_the_run(monkeypatch):
+    monkeypatch.setattr(publish, "WORKERS", 1)
+    [problem] = publish.make(_crash, {"a": ("a",), "b": ("b",)})
+    assert "stopped the encoder" in problem
+
+
+def test_nothing_is_made_at_its_own_size_without_the_room_for_it(library, tmp_path, monkeypatch):
+    config = dataclasses.replace(library[0], vault_root=tmp_path)
+    target = LocalTarget(tmp_path)
+    assert publish._cannot_make_full(config, target, 1) is None
+    monkeypatch.setattr(LocalTarget, "free", lambda self: 11 << 30)
+    assert publish._cannot_make_full(config, target, 1) is None
+    assert "they need" in publish._cannot_make_full(config, target, 2000)

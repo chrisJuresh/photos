@@ -1,0 +1,111 @@
+<script>
+  // What is kept on the phone: how much of the gallery, and how far along it is.
+  import { onMount } from "svelte";
+  import { bytes } from "../api.js";
+
+  let { keeping, onkeep, onlook } = $props();
+
+  onMount(() => onlook());
+
+  const WORDS = {
+    384: ["Small photos", "The grid is there at once"],
+    768: ["Medium photos", "Sharp when zoomed in on the grid"],
+    1536: ["Everything", "Full screen as well"],
+  };
+
+  const choices = $derived([
+    { edge: 0, name: "Nothing", hint: "Photos load as you look at them" },
+    ...(keeping.offers ?? []).map((offer) => {
+      const [name, hint] = WORDS[offer.edge] ?? [`Up to ${offer.edge} pixels`, "To zoom in further"];
+      return { ...offer, name, hint };
+    }),
+  ]);
+  const part = $derived(keeping.total ? Math.min(1, keeping.done / keeping.total) : 0);
+  const far = $derived(`${bytes(keeping.done)} of ${bytes(keeping.total)}`);
+  const said = $derived(
+    {
+      working: keeping.total ? `${far}. Leave this open until it is done.` : "Starting…",
+      wifi: `${far}. Goes on when you are on Wi-Fi.`,
+      offline: "No connection. Checks again when there is one.",
+      full: "There is not enough free space on this phone.",
+      kept: "All here. New photos are added when you open the app.",
+    }[keeping.state] ?? "",
+  );
+</script>
+
+<div class="keep" data-col>
+  <div role="radiogroup" aria-label="Keep on this phone">
+    {#each choices as choice (choice.edge)}
+      <button
+        class="item"
+        class:on={choice.edge === keeping.level}
+        role="radio"
+        aria-checked={choice.edge === keeping.level}
+        data-item
+        onclick={() => choice.edge !== keeping.level && onkeep(choice.edge)}
+      >
+        <span class="name">{choice.name}<small>{choice.hint}</small></span>
+        {#if choice.bytes}<span class="n">{bytes(choice.bytes)}</span>{/if}
+        <span class="tickmark" aria-hidden="true"></span>
+      </button>
+    {/each}
+  </div>
+  {#if keeping.level && said}
+    <div class="now" role="status">
+      {#if keeping.state !== "kept" && keeping.state !== "full"}
+        <div class="bar"><div style:width="{part * 100}%"></div></div>
+      {/if}
+      <p>{said}</p>
+    </div>
+  {/if}
+  <p class="quiet">Kept photos open without a connection. Signing out removes them.</p>
+</div>
+
+<style>
+  .keep {
+    padding: 0 12px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .keep .item {
+    min-height: 58px;
+  }
+
+  small {
+    display: block;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 17px;
+    color: var(--faint);
+  }
+
+  .now {
+    padding: 12px 12px 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .bar {
+    height: 4px;
+    margin-bottom: 8px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--well);
+  }
+
+  .bar div {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
+  p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 19px;
+  }
+
+  .quiet {
+    padding: 12px 12px 0;
+  }
+</style>

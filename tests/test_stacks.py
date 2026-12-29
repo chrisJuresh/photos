@@ -35,7 +35,9 @@ def crowd(*found: tuple) -> bytes:
     return np.array(list(found), people.FOUND).tobytes()
 
 
-def photo(name: str, second: float | None, vector, *, palette=0, phash=None, who="", told=None, taste=None, **look) -> tuple:
+def photo(
+    name: str, second: float | None, vector, *, palette=0, phash=None, who="", told=None, taste=None, wide=1, **look
+) -> tuple:
     """One row as `stacks._PHOTOS` returns it. `second` None is a file-dated copy.
     `who` is a letter for each person in it, or None before anybody has looked."""
     colour = np.zeros(256, "<f2")
@@ -51,7 +53,7 @@ def photo(name: str, second: float | None, vector, *, palette=0, phash=None, who
         source = "exif:DateTimeOriginal"
     return (name, when, source, phash, vector.tobytes(), colour.tobytes(),
             np.zeros(192, "<f2").tobytes(), *measures.values(),
-            who if who is None or isinstance(who, bytes) else crowd(*map(person, who)), told, taste)
+            who if who is None or isinstance(who, bytes) else crowd(*map(person, who)), told, taste, wide)
 
 
 def drawn(photos, level="day") -> set[frozenset[str]]:
@@ -138,6 +140,14 @@ def test_two_things_that_look_alike_are_one_subject_only_where_their_parts_match
     rows = stacks.assign(photos, parts=parts)["subject"]
     stack = {sha256: name for sha256, name, _ in rows}
     assert stack["castle"] == stack["nearer"] != stack["another"]
+
+
+def test_a_photograph_with_the_camera_turned_gets_an_allowance(monkeypatch):
+    just_short = stacks.LEVELS["subject"] - stacks.TURNED / 2
+    monkeypatch.setattr(stacks, "same", lambda measures, times: np.full((len(times),) * 2, just_short))
+    for wide, tiles in ((1, 2), (0, 1), (None, 2)):  # the last is square
+        photos = [photo("upright", 0, near(scene(1), 0.2)), photo("other", 20, near(scene(1), 0.2), wide=wide)]
+        assert len({stack for _, stack, _ in stacks.assign(photos)["subject"]}) == tiles
 
 
 def test_the_larger_network_knows_a_thing_again_where_the_smaller_does_not():

@@ -7,15 +7,18 @@
   // arrive where they belong. The arrows ask to step to the next tile and App decides.
   //
   // Pressing a photograph of a stack makes it large, in place, and then the arrows step
-  // through the stack instead.
+  // through the stack instead. The wheel zooms into the one being looked at and a drag moves it;
+  // on a phone the browser's own pinch does. Then it is drawn from the photograph at its own size.
   import { onMount, tick } from "svelte";
   import { flip } from "svelte/animate";
   import { count } from "./api.js";
+  import { onBack } from "./back.js";
   import { dayLabel } from "./day.js";
   import { takenOut } from "./fixes.js";
   import { refract } from "./glass.js";
   import { largeIn, onto, sheetOf } from "./frames.js";
-  import { hosted, large as larger, thumb } from "./pictures.js";
+  import { WHOLE, closest, moved, turned, zoomed } from "./magnify.js";
+  import { full, hosted, large as larger, thumb, wantsFull } from "./pictures.js";
 
   let {
     frames = [],
@@ -89,6 +92,104 @@
   );
   // What the actions act on.
   const subject = $derived(frames[largeAt >= 0 ? largeAt : Math.max(0, coverAt)]);
+
+  // --- zoomed into ----------------------------------------------------------
+
+  const FULL_MS = 200; // held this long before the photograph at its own size is asked for
+
+  // The one that is alone in the window, or -1.
+  const alone = $derived(!stacked ? 0 : largeAt);
+  let view = $state.raw(WHOLE);
+  let pinch = $state(1); // the browser's own zoom, which a touch screen has
+  let looking = $state(""); // and where in the page that is, which a finger moves
+  let across = $state(0); // the longer side of the photograph at its own size, once it is here
+  let grip = $state(null); // the drag: `{x, y}` where the pointer was, and whether it has `gone` anywhere
+  let fullId = $state(null);
+
+  const room = $derived({ w: width, h: height });
+  const place = (at) => ({ ...boxes[at], x: boxes[at].x + SIDE, y: boxes[at].y + TOP });
+
+  function onwheel(event) {
+    if (alone < 0 || leaving) return;
+    event.preventDefault();
+    if (grip) return;
+    settle();
+    const box = place(alone);
+    const most = closest(box, aloneId === fullId ? across : 0, devicePixelRatio);
+    view = zoomed(view, turned(event), { x: event.clientX, y: event.clientY }, box, room, most);
+  }
+
+  function grab(event) {
+    if (view.scale <= 1 || event.pointerType === "touch") return;
+    grip = { x: event.clientX, y: event.clientY, gone: false };
+  }
+
+  function drag(event) {
+    if (!grip) return;
+    const [dx, dy] = [event.clientX - grip.x, event.clientY - grip.y];
+    if (!grip.gone && Math.hypot(dx, dy) < 4) return;
+    view = moved(view, dx, dy, place(alone), room);
+    grip = { x: event.clientX, y: event.clientY, gone: true };
+  }
+
+  // The click that ends a drag is not a press of the photograph.
+  function release() {
+    if (grip?.gone) {
+      const swallow = (event) => event.stopPropagation();
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, { capture: true }));
+    }
+    grip = null;
+  }
+
+  // Another photograph is seen whole first.
+  const aloneId = $derived(frames[alone]?.id);
+  $effect(() => {
+    void aloneId;
+    view = WHOLE;
+    grip = null;
+  });
+
+  // Of a whole stack, the one a pinch went into.
+  function pinchedInto() {
+    const seen = window.visualViewport;
+    const x = seen.offsetLeft + seen.width / 2;
+    const y = seen.offsetTop + seen.height / 2;
+    const away = (at) => {
+      const box = place(at);
+      return Math.hypot(box.x + box.w / 2 - x, box.y + box.h / 2 - y);
+    };
+    return frames.reduce((best, _, at) => (away(at) < away(best) ? at : best), 0);
+  }
+
+  // Over the internet only for somebody who has zoomed in, and at home for a large screen too.
+  $effect(() => {
+    const zoom = view.scale * pinch;
+    if (alone < 0) void looking;
+    if (leaving || (alone < 0 || hosted ? zoom <= 1.01 : false)) return;
+    const timer = setTimeout(() => {
+      const at = alone < 0 ? pinchedInto() : alone;
+      if (!boxes[at]) return;
+      const long = Math.max(boxes[at].w, boxes[at].h) * devicePixelRatio * zoom;
+      if (!wantsFull(long) || fullId === frames[at].id) return;
+      across = 0;
+      fullId = frames[at].id;
+    }, FULL_MS);
+    return () => clearTimeout(timer);
+  });
+
+  onMount(() => {
+    const seen = window.visualViewport;
+    const pinched = () => {
+      pinch = seen.scale;
+      looking = `${seen.offsetLeft} ${seen.offsetTop}`;
+    };
+    pinched();
+    for (const kind of ["resize", "scroll"]) seen.addEventListener(kind, pinched);
+    return () => {
+      for (const kind of ["resize", "scroll"]) seen.removeEventListener(kind, pinched);
+    };
+  });
 
   // The transform that puts a frame back where the tile drew it. A custom property for a
   // keyframe to start or end on, so opening needs no second render and closing is the same
@@ -195,6 +296,7 @@
 
   async function shrink() {
     const at = largeAt;
+    view = WHOLE;
     await resize(at, null);
     if (keyed && pane) frameAt(at)?.querySelector(".picture")?.focus({ preventScroll: true });
   }
@@ -255,6 +357,7 @@
   function leave() {
     if (leaving) return;
     settle();
+    view = WHOLE;
     drift = window.scrollY - anchor;
     leaving = true;
     leaveTimer = setTimeout(onclose, LEAVE_MS);
@@ -293,7 +396,8 @@
       return;
     }
     if (event.key === "Escape") {
-      if (largeAt >= 0 && !leaving) shrink();
+      if (view.scale > 1) view = WHOLE;
+      else if (largeAt >= 0 && !leaving) shrink();
       else leave();
       return;
     }
@@ -319,8 +423,13 @@
   // pane itself: a message lying over it is not outside the pictures.
   function onpointerdown(event) {
     if (event.button !== 0 || !pane.contains(event.target)) return;
+    if (event.target.closest(".frame.near")) grab(event);
     if (!event.target.closest(".frame, .lane, .actions")) leave();
   }
+
+  // One for the overlay, and one more while a frame is large.
+  onMount(() => onBack(leave));
+  $effect(() => (largeAt >= 0 ? onBack(() => !leaving && shrink()) : undefined));
 
   onMount(() => {
     pane?.focus();
@@ -333,7 +442,7 @@
   });
 </script>
 
-<svelte:window {onkeydown} {onpointerdown} onpointermove={stir} />
+<svelte:window {onkeydown} {onpointerdown} onpointermove={(event) => (stir(), drag(event))} onpointerup={release} onpointercancel={release} />
 
 {#snippet star()}
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z" /></svg>
@@ -353,6 +462,20 @@
     decoding={largeAt >= 0 ? "sync" : "async"}
     onload={() => (loaded = new Set(loaded).add(frame.id))}
   />
+  {#if frame.id === fullId}
+    <img
+      class="full"
+      src={full(frame.s)}
+      alt=""
+      draggable="false"
+      decoding="async"
+      onload={(event) => {
+        const img = /** @type {HTMLImageElement} */ (event.currentTarget);
+        img.classList.add("loaded");
+        across = Math.max(img.naturalWidth, img.naturalHeight);
+      }}
+    />
+  {/if}
 {/snippet}
 
 <!-- The header's glass without the refraction, which would be a displacement map the size
@@ -371,6 +494,7 @@
   aria-modal="true"
   aria-label={label}
   tabindex="-1"
+  {onwheel}
 >
   <div
     class="frames"
@@ -384,12 +508,16 @@
         class:cover={index === coverAt}
         class:large={index === largeAt}
         class:top={frame.id === moving}
+        class:near={index === alone && view.scale > 1}
+        class:held={index === alone && grip !== null}
         style:left="{boxes[index].x}px"
         style:top="{boxes[index].y}px"
         style:width="{boxes[index].w}px"
         style:height="{boxes[index].h}px"
         class:flies={index === coverAt || prints.has(frame.id) || (leaving && index === largeAt)}
         style:--flight={flight(frame, boxes[index], index)}
+        style:scale={index === alone && view.scale > 1 ? view.scale : null}
+        style:translate={index === alone && view.scale > 1 ? `${view.x}px ${view.y}px` : null}
         animate:flip={{ duration: largeAt >= 0 || calm() ? 0 : 220 }}
       >
         {#if stacked}
@@ -591,6 +719,18 @@
 
   .frame.top {
     z-index: 2;
+  }
+
+  /* Zoomed into. Its corners would be drawn as much larger as it is. */
+  .frame.near,
+  .frame.near button.picture {
+    cursor: grab;
+    border-radius: 0;
+  }
+
+  .frame.held,
+  .frame.held button.picture {
+    cursor: grabbing;
   }
 
   .one .tools,
@@ -912,6 +1052,7 @@
      frames are laid out inside, so an arrow is never over a photograph. Square,
      because the puck is round. */
   .lane {
+    z-index: 2; /* over a photograph zoomed into */
     position: absolute;
     top: 50%;
     translate: 0 -50%;

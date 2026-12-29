@@ -22,6 +22,8 @@ read or to write.
   `ui/src/add/`. It never writes to the card or folder it reads.
 - `photolib/stacks.py` decides which photographs are stacked and which goes on top, from what
   `looks`, `details` and `matches` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
+  Where that leaves it open whether two groups join, `judge` asks a vision model on the graphics card about a few
+  pairs, once each. It learned from the agents' answers; its training is in `E:\photolib\archive\stack-judge-2026-12`.
   It has three rules: `subject`, `row` and `day`. The stackings before it are in `archive/`. The
   owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
   and passers-by do not count. `edits` finds what was made from another photograph (Lightroom,
@@ -40,6 +42,10 @@ read or to write.
   models and not agents. `scripts/train_style.py` ran the large models once; new photographs get a
   small imitation of them. While a slider is moved a stack shows its best match for them, of the
   photographs its rules let on top.
+- `photolib/fullsize.py` makes each gallery photograph at its own size, which the viewer shows once it is
+  zoomed into, here and on the hosted site. It comes from the JPEG, which is also what stands
+  for a photograph with both, and from a RAW only when there is nothing else: the RAW's detail over the
+  colours of the preview the camera put inside it. `publish` makes them from `G:`, encrypted, in `full_root` on `C:`.
 - `photolib/hidden.py` is `/out` (`ui/src/out/`): what was triaged out, and the owner's marks on what
   Claude may never look at. See hard rule 10. The marks are in `state.sqlite3`. An ID the owner copies
   there is a sha256: `python -m photolib.hidden why <id>` says why it went out, without looking at it.
@@ -53,6 +59,10 @@ read or to write.
   and must stay that way: nothing decrypted, no password and no key is ever written or logged there.
   `deploy/hosted/` is its container, and `update.sh` there runs each release of `main` (see
   Releasing). The library key is `E:\photolib\hosted\key`.
+- On a phone the hosted site installs as an app. `ui/src/sw.js` answers from what the phone keeps and
+  `ui/src/lib/keeper.js` keeps it: the page, the lists, and as many sizes of the pictures as the owner
+  chose under the phone icon, packed by `packs.js`. `/api/mark` says when that is out of date, so whatever changes an
+  answer without changing the catalogue or the code has to change the mark. Signing out clears it all.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
@@ -100,8 +110,9 @@ powershell -NoProfile -File scripts\run-tests.ps1        # all of it, several fi
 
 Always run the full suite with the script, never as one `python -m pytest tests`, which takes ten
 minutes. It outlasts a tool call's console, which then kills it, so the script runs it detached
-and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Tests use temporary
-databases and synthetic media only, never a path from `config.toml`, and never load a model.
+and prints where `pytest.done` (the exit code) and `pytest.out` will appear. Whole suites on this
+computer take turns, so yours may first wait for another session's; `pytest.out` says so. Tests use
+temporary databases and synthetic media only, never a path from `config.toml`, and never load a model.
 
 ## Sharing the computer
 
@@ -152,7 +163,7 @@ Screenshots stay in the scratchpad: never in git, a PR, an artifact or anything 
 cd ui && npm run check && npm run build
 ```
 
-`photolib/static/bundle.{js,css}` and `cards.js` are build output and are committed, so the server runs without
+`photolib/static/bundle.{js,css}`, `cards.js` and `sw.js` are build output and are committed, so the server runs without
 node. Edit `ui/src`, rebuild, and commit both. The build refuses to run in the main checkout. No
 literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `style:` directives.
 

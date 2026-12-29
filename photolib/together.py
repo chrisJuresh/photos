@@ -20,9 +20,6 @@ from typing import NamedTuple
 
 from photolib import verdicts
 
-# Whose word counts where two disagree: the later in this list. Anybody else comes first.
-JUDGES = ("sonnet", "opus", verdicts.OWNER)
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS together_verdict (
   id      INTEGER PRIMARY KEY,
@@ -76,13 +73,17 @@ def read(labels: Path) -> list[Together]:
         ]
 
 
-def pairs(conn: sqlite3.Connection, given: Iterable[Together]) -> dict[tuple[str, str], tuple[bool, bool]]:
-    """`{(one, other): (same subject, looks alike)}`, by each tile's present file, sorted."""
+def pairs(
+    conn: sqlite3.Connection, given: Iterable[Together]
+) -> dict[tuple[str, str], tuple[bool | None, bool | None]]:
+    """`{(one, other): (same subject, looks alike)}`, by each tile's present file, sorted.
+
+    The owner's word is final. Where two agents disagree it is None: neither is right often enough
+    to overrule what was measured."""
     tile = dict(conn.execute(
         "SELECT m.sha256, p.rep_sha256 FROM photo_member AS m JOIN photo AS p ON p.id = m.photo_id"))
-    rank = {judge: place for place, judge in enumerate(JUDGES)}
-    said: dict[tuple[str, str], tuple[bool, bool]] = {}
-    for verdict in sorted(given, key=lambda v: (rank.get(v.judge, -1), v.at)):
+    heard: dict[tuple[str, str], dict[str, tuple[bool, bool]]] = {}
+    for verdict in sorted(given, key=lambda v: v.at):
         same, similar = (
             {photo: number for number, group in enumerate(groups) for photo in group}
             for groups in (verdict.same, verdict.similar)
@@ -92,5 +93,9 @@ def pairs(conn: sqlite3.Connection, given: Iterable[Together]) -> dict[tuple[str
                 one in where and where[one] == where.get(other) for where in (same, similar))
             pair = tuple(sorted((tile.get(one, one), tile.get(other, other))))
             if pair[0] != pair[1]:
-                said[pair] = answer
-    return said
+                heard.setdefault(pair, {})[verdict.judge] = answer
+    return {
+        pair: by[verdicts.OWNER] if verdicts.OWNER in by else tuple(
+            answers[0] if len(set(answers)) == 1 else None for answers in zip(*by.values()))
+        for pair, by in heard.items()
+    }

@@ -8,13 +8,14 @@
   // fixed header, which carries the filters, the sort, and the way into triage.
   import { onMount, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { api, count, debounce, sequencer } from "./lib/api.js";
+  import { address, api, count, debounce, sequencer } from "./lib/api.js";
   import { PHOTOS_ROOT, SCREENS, decisionOf, folderOf, isUnder } from "./lib/screens.js";
   import Counts from "./lib/Counts.svelte";
   import ContextMenu from "./lib/ContextMenu.svelte";
   import { dayLabel, rememberDates, restoreDates } from "./lib/day.js";
   import Header from "./lib/Header.svelte";
   import PhoneHeader from "./lib/phone/PhoneHeader.svelte";
+  import { canKeep, createKeeper } from "./lib/keeper.js";
   import { known, mixParam, rememberMix, restoreMix } from "./lib/mix.js";
   import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
@@ -626,7 +627,80 @@
     return body.decision;
   }
 
+  // --- what is kept on a phone ---------------------------------------------
+  //
+  // The hosted site, on a phone, answers from the phone what it can: see `sw.js`. So the grid is
+  // up before the server has been asked anything, and is read again if it then says otherwise.
+
+  let keeping = $state(null);
+  const STARTING = 15_000; // ms in which nobody has got far enough to mind the page loading again
+  let outdated = false;
+
+  // Only a phone gets it, but wherever it is, however wide the window is now, it needs looking after.
+  const install = phone.current && matchMedia("(pointer: coarse) and (hover: none)").matches;
+  const keeper =
+    hosted && canKeep() && (install || navigator.serviceWorker.controller)
+      ? createKeeper({ onState: (state) => (keeping = state), onSaid, views: viewsKept })
+      : null;
+
+  // The grid as somebody is likely to want it with no connection: the same requests, to the letter.
+  function viewsKept() {
+    const stacked = stackParams(stacking);
+    const view = (sort) => ({
+      sort,
+      ...(facets?.mix?.sorts.includes(sort) && { mix: mixParam(known(mix, facets.mix.groups)) }),
+    });
+    return [
+      () => address("/api/facets"),
+      ...[
+        { ...view("newest"), ...stacked },
+        { ...view("oldest"), ...stacked },
+        { ...view("best"), ...stacked },
+        ...(stacking.on ? [view("newest")] : []),
+      ].map((query) => (cursor) => address("/api/photos", pageOf(query, cursor))),
+    ];
+  }
+
+  function onSaid({ signedOut, released, changed }) {
+    if (signedOut) location.replace("/login");
+    else if (released && performance.now() < STARTING && !opened && !menu && !selecting && !day && !window.scrollY) {
+      location.reload();
+    } else if (changed) {
+      outdated = true;
+      readAgain();
+    }
+  }
+
+  // Not under an open photograph, whose place in the grid may change.
+  async function readAgain() {
+    if (!outdated || opened) return;
+    outdated = false;
+    if (day) sheetView?.refresh();
+    front?.refresh();
+    facets = (await api.facets().catch(() => null)) ?? facets;
+  }
+
+  $effect(() => {
+    if (!opened) untrack(readAgain);
+  });
+
+  // Once the grid is up, or there is nothing to put up.
+  let kept = false;
+  $effect(() => {
+    if (kept || !keeper || !facets || sheet.total === null) return;
+    kept = true;
+    keeper.start(install).catch(() => {}); // it is only not kept
+  });
+
+  async function signOut() {
+    keeper?.halt();
+    if ((await guard(api.signOut)) === null) keeper?.resume();
+  }
+
   // --- the sheet ----------------------------------------------------------
+
+  // A small first page is on screen sooner, and the rest are read in fewer goes.
+  const pageOf = (query, cursor) => ({ limit: cursor ? 1000 : 200, ...query, ...(cursor || {}) });
 
   async function fetchPage(cursor) {
     if (mode !== "grid") return api.page(candidate, cursor);
@@ -636,9 +710,7 @@
     const view = sheetKey;
     // No `kind` unless the reader picked one: the server's default is still
     // photography, which is `image` and `raw_image` both and no video.
-    // A small first page is on screen sooner, and the rest are read in fewer goes.
-    const limit = cursor ? 1000 : 200;
-    const body = await readPage(api.photos({ limit, ...gridQuery, ...(cursor || {}) }));
+    const body = await readPage(api.photos(pageOf(gridQuery, cursor)));
     // A pick survives a filter; what it holds does not, because a filter removes
     // frames from a stack. So every page of the view re-reads the picks it
     // carries, which is what keeps the count and the report describing the view
@@ -1122,7 +1194,7 @@
       <h1>{nothingYet.text}</h1>
       <button class="go" onclick={retryStuck}>Try again</button>
     {/if}
-    <button class="out" onclick={() => guard(api.signOut)}>Sign out</button>
+    <button class="out" onclick={signOut}>Sign out</button>
   </main>
 {:else if mode === "grid"}
   <Chrome
@@ -1161,7 +1233,10 @@
     {fixing}
     ondeselect={clearSelection}
     ontriage={() => (mode = "triage")}
-    onsignout={hosted ? () => guard(api.signOut) : null}
+    onsignout={hosted ? signOut : null}
+    {keeping}
+    onkeep={(level) => keeper.keep(level)}
+    onlookkeep={() => keeper.look()}
   />
 {/if}
 

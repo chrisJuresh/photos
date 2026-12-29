@@ -369,14 +369,15 @@ def _describe(
 def _rows(conn: sqlite3.Connection, batch: int) -> list[tuple]:
     """The new photographs in the shape `stacks` reads the library's."""
     rows = []
-    for sha256, taken_at, taken_src, result, vector, colour, layout, measures, found in conn.execute(
+    for sha256, taken_at, taken_src, result, vector, colour, layout, measures, found, wide in conn.execute(
         "SELECT f.sha256, f.taken_at, f.taken_src, f.result, f.vector, f.colour, f.layout, "
-        f"f.measures, f.people {_NEW_SHOTS} ORDER BY coalesce(f.taken_at, '-'), f.sha256", (batch,)
+        "f.measures, f.people, CASE WHEN f.width <> f.height THEN f.width > f.height END "
+        f"{_NEW_SHOTS} ORDER BY coalesce(f.taken_at, '-'), f.sha256", (batch,)
     ):
         measured = json.loads(measures)
         rows.append((
             sha256, taken_at or group.SORT_KEY_UNDATED, taken_src, json.loads(result)["phash"],
-            vector, colour, layout, *(measured[c] for c in looks.LOOK_COLUMNS[4:]), found, None, None,
+            vector, colour, layout, *(measured[c] for c in looks.LOOK_COLUMNS[4:]), found, None, None, wide,
         ))
     return rows
 
@@ -913,7 +914,7 @@ def main(argv: list[str] | None = None, config: Config | None = None, **models) 
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db, busy_timeout_ms=15_000)
     try:
-        if migrate.version(conn) < 16:
+        if migrate.version(conn) < 28:
             raise Stopped("The library needs updating first: run python -m photolib.migrate")
         with only_one(import_root(config.catalog_db)):
             if args.action == "scan":
