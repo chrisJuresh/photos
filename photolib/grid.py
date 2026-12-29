@@ -21,9 +21,10 @@
     GET  /add, /api/import*, POST /api/import/*           adding photos, `import_api`
     GET  /out, /api/out?list=                             what was triaged out, `hidden`
     GET  /o/<sha256>.webp                                 one of those, and never kept
+    GET  /o/<sha256>.webp?show                            one that is hidden, for the owner alone
     POST /api/out {"photos": [...], "hidden": true}       those Claude may not look at
 
-No address here sends a picture of a photograph marked on `/out`: see `photolib.hidden`.
+No other address here sends a picture of a photograph marked on `/out` or taken out by a rule: see `photolib.hidden`.
 
 Everything except `/api/triage/*` is read-only, and those writes reach
 `state.sqlite3` through a connection that cannot see the catalog — see
@@ -80,6 +81,7 @@ import re
 import sqlite3
 import sys
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -633,7 +635,7 @@ class GridServer(ThreadingHTTPServer):
         self._assignments: dict[browse.Query, tuple] = {}
         self._totals_lock = threading.Lock()
         super().__init__(address, handler)
-        self._marks = hidden.Marks(roots.state_db, *([roots.marks_db] if roots.marks_db else []))
+        self._marks = hidden.Marks(roots.catalog_db, roots.state_db, *([roots.marks_db] if roots.marks_db else []))
         port = self.server_address[1]
         # Literal, built after binding. The Origin check compares against this
         # too and never derives an expected origin from the Host header, which
@@ -770,8 +772,15 @@ class GridServer(ThreadingHTTPServer):
 
     @property
     def hidden(self) -> frozenset[str]:
-        """The photographs no picture may be sent of."""
+        """The photographs the owner marked."""
         return self._marks.now() if self._marks else frozenset()
+
+    def refused(self, photos: Iterable[str]) -> set[str]:
+        """Those of `photos` no picture may be sent of: marked, or taken out by a rule."""
+        return self._marks.among(photos) if self._marks else set()
+
+    def refuses(self, sha256: str) -> bool:
+        return bool(self.refused([sha256]))
 
     def server_close(self) -> None:
         super().server_close()
@@ -858,12 +867,15 @@ class GridHandler(BaseHTTPRequestHandler):
         thumbnail = THUMB_ROUTE.match(path)
         substrate = SUBSTRATE_ROUTE.match(path)
         named = ANY_PICTURE.match(path)
-        if named and named.group(1) in self.server.hidden:
+        asked = query.split("&")
+        # The owner's switch on `/out`. Only a browser drawing a page says it is for an image.
+        shown = "show" in asked and OUT_PICTURE.match(path) and self.headers.get("Sec-Fetch-Dest") == "image"
+        if named and not shown and self.server.refuses(named.group(1)):
             self._fail(403, "hidden")
         elif path in STATIC_ROUTES:
             self._static(path)
         elif out := OUT_PICTURE.match(path):
-            self._out_picture(out.group(1), large=query == "large")
+            self._out_picture(out.group(1), large="large" in asked)
         elif path == OUT_ROUTE:
             self._out(query)
         elif path == "/api/photos":
@@ -978,11 +990,12 @@ class GridHandler(BaseHTTPRequestHandler):
         )
         self._json(200, self._told(payload, payload["photos"]))
 
-    def _told(self, payload: dict, photos: list[dict]) -> dict:
+    def _told(self, payload: dict, photos: list[dict], in_grid: bool = True) -> dict:
         """With which of `photos` are hidden. A browser may have kept a picture of one from before,
-        so the client must not use its ordinary address: see `pictures.js`."""
+        so the client must not use its ordinary address: see `pictures.js`. Nothing a rule took out
+        is in the grid, whose pages are too long to ask about each."""
         shown = {frame["s"] for photo in photos for frame in (photo, *photo.get("m", ()))}
-        back = shown & self.server.hidden
+        back = shown & self.server.hidden if in_grid else self.server.refused(shown)
         return {**payload, "hidden": sorted(back)} if back else payload
 
     def _day(self, query: str) -> None:
@@ -1052,7 +1065,7 @@ class GridHandler(BaseHTTPRequestHandler):
         small, large = asked.groups()
         reader = self.server.textures if small else self.server.large_textures
         asked_for = (small or large).split(".")
-        kept_back = self.server.hidden
+        kept_back = self.server.refused(asked_for)
         tiles = [
             None if sha256 in kept_back else tile
             for sha256, tile in zip(asked_for, reader.read(asked_for))
@@ -1114,7 +1127,7 @@ class GridHandler(BaseHTTPRequestHandler):
         except triage_api.Refused as exc:
             self._fail(exc.status, exc.field)
             return
-        self._json(status, self._told(payload, payload["photos"]) if "photos" in payload else payload)
+        self._json(status, self._told(payload, payload["photos"], in_grid=False) if "photos" in payload else payload)
 
     def _triage_write(self, path: str) -> None:
         """The only write in the process, and the only one there will be.
@@ -1137,7 +1150,7 @@ class GridHandler(BaseHTTPRequestHandler):
         conn = self.server.connection()
         try:
             if wanted := import_api.PICTURE.match(path):
-                if wanted.group(2) in self.server.hidden:
+                if self.server.refuses(wanted.group(2)):
                     self._fail(403, "hidden")
                     return
                 found = import_api.picture(conn, self.server.roots, *wanted.groups())
@@ -1200,7 +1213,7 @@ class GridHandler(BaseHTTPRequestHandler):
         picture = None
         if names.ready(conn):
             row = conn.execute("SELECT sha256 FROM main.face WHERE id = ?", (face,)).fetchone()
-            if row and row[0] in self.server.hidden:
+            if row and self.server.refuses(row[0]):
                 self._fail(403, "hidden")
                 return
             picture = names.crop(conn, face)

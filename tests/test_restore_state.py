@@ -189,8 +189,8 @@ def test_the_listing_is_newest_first(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows alone refuses to replace an open file")
 def test_a_state_another_server_reads_is_not_replaced(snapshot, migrated, closed_port):
-    _, state_db = migrated
-    reader = hidden.Marks(state_db)
+    catalog_db, state_db = migrated
+    reader = hidden.Marks(catalog_db, state_db)
     reader.now()
     with pytest.raises(RestoreRefused, match="another"):
         restore(snapshot, state_db, port=closed_port)

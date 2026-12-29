@@ -1,11 +1,13 @@
 <script>
-  // What was triaged out, and which of it Claude may never look at. The server sends no picture
-  // of a photo that is marked, so all this page has to draw one with is its ThumbHash.
+  // What was triaged out, and which of it Claude may never look at. A hidden photo is drawn from
+  // its ThumbHash, unless the owner has switched on seeing them. That is never remembered, and is
+  // over as soon as the window is left, as Claude may be asked to look at the screen next.
   import { onMount } from "svelte";
   import TopBar from "../add/TopBar.svelte";
+  import ContextMenu from "../lib/ContextMenu.svelte";
   import { api, count } from "../lib/api.js";
   import { thumbHashToDataURL } from "../lib/thumbhash.js";
-  import { LISTS, badge, marked, pressed, shape } from "./out.js";
+  import { LISTS, badge, chosen, marked, picture, pressed, shape } from "./out.js";
 
   const REST_MS = 350;
 
@@ -23,8 +25,15 @@
   let anchor = null;
   let end = $state(null);
   let turn = 0; // a list that arrives after another was asked for is dropped
-  let large = $state.raw(null); // the photo the pointer rests on, `{s, x, y}`
+  let large = $state.raw(null); // the photo the pointer rests on, `{src, x, y}`
   let timer = 0;
+  let uncensored = $state(false);
+  let picking = $state(false);
+  let selected = $state.raw([]);
+  let copied = $state("");
+  let menu = $state.raw(null); // `{x, y, s}`
+  // What a rule took out is hidden for good, so there is nothing else a press could do.
+  const selecting = $derived(picking || shown.list === "rules");
 
   async function load(more = false) {
     if (more && (loading || !next)) return;
@@ -50,6 +59,7 @@
     photos = [];
     next = null;
     anchor = null;
+    selected = [];
     leave();
     scrollTo(0, 0);
     load();
@@ -58,6 +68,11 @@
   async function press(event, at) {
     leave();
     const from = event.shiftKey ? anchor : null;
+    if (selecting) {
+      selected = chosen(selected, pressed(photos, at, from));
+      anchor = at;
+      return;
+    }
     // Shift does to the rest what was done to the one pressed before.
     const hidden = from === null ? !photos[at].hidden : photos[from].hidden;
     const files = pressed(photos, at, from);
@@ -72,14 +87,35 @@
     }
   }
 
+  async function copy(ids) {
+    try {
+      await navigator.clipboard.writeText(ids.join("\n"));
+      copied = ids.length === 1 ? "ID copied" : `${count(ids.length)} IDs copied`;
+      setTimeout(() => (copied = ""), 2000);
+    } catch (err) {
+      failed = err.message;
+    }
+  }
+
+  function select(on) {
+    picking = on;
+    selected = [];
+    anchor = null;
+  }
+
+  function censor() {
+    uncensored = false;
+    leave();
+  }
+
   function rest(event, photo) {
-    if (event.pointerType !== "mouse" || photo.hidden || !photo.th) return;
+    if (event.pointerType !== "mouse" || (photo.hidden && !uncensored) || !photo.th) return;
     const box = event.currentTarget.getBoundingClientRect();
     clearTimeout(timer);
     timer = setTimeout(() => {
       const right = box.right + 540 < document.documentElement.clientWidth;
       large = {
-        s: photo.s,
+        src: picture(photo, { large: true, show: uncensored }),
         x: right ? box.right + 10 : Math.max(10, box.left - 530),
         y: Math.max(10, Math.min(box.top - 80, window.innerHeight - 540)),
       };
@@ -107,7 +143,8 @@
   });
 </script>
 
-<svelte:window onscroll={leave} />
+<svelte:window onscroll={leave} onblur={censor} />
+<svelte:document onvisibilitychange={() => document.hidden && censor()} />
 
 <TopBar title="Triaged out" />
 
@@ -118,6 +155,14 @@
         {one.title}{#if counts} <span>{count(counts[one.list])}</span>{/if}
       </button>
     {/each}
+    <div class="tools">
+      {#if shown.list !== "rules"}
+        <button aria-pressed={picking} onclick={() => select(!picking)}>Select</button>
+      {/if}
+      <button aria-pressed={uncensored} onclick={() => (uncensored ? censor() : (uncensored = true))}>
+        {uncensored ? "Blur hidden photos" : "Show hidden photos"}
+      </button>
+    </div>
   </nav>
   <p>
     {shown.about}
@@ -125,10 +170,15 @@
       Another {count(counts.no_preview)} have no preview to show.
     {/if}
   </p>
-  {#if shown.list !== "marked"}
+  {#if selecting}
+    <p class="how">Press photos to select them, then copy their IDs to ask about them. Shift-press selects everything in between.</p>
+  {:else if shown.list === "picked"}
     <p class="how">
       Press a photo to hide it from Claude, and again to allow it. Shift-press does the same to everything in between.
     </p>
+  {/if}
+  {#if uncensored}
+    <p class="how">Hidden photos are uncensored for you until you leave this window. They stay hidden from Claude.</p>
   {/if}
   {#if failed}<p class="failed" role="alert">That did not work: {failed}</p>{/if}
 
@@ -137,24 +187,31 @@
       <button
         class="photo"
         class:hidden={photo.hidden}
-        aria-pressed={photo.hidden}
+        class:selected={selected.includes(photo.s)}
+        aria-pressed={selecting ? selected.includes(photo.s) : photo.hidden}
         aria-label="{photo.name ?? 'Unnamed'}{photo.hidden ? ', hidden from Claude' : ''}"
         title={photo.name}
         style:--shape={shape(photo)}
-        style:background-image={photo.hidden && photo.th ? `url(${thumbHashToDataURL(photo.th)})` : null}
+        style:background-image={photo.hidden && !uncensored && photo.th ? `url(${thumbHashToDataURL(photo.th)})` : null}
         onclick={(event) => press(event, at)}
         onpointerenter={(event) => rest(event, photo)}
         onpointerleave={leave}
+        oncontextmenu={(event) => {
+          event.preventDefault();
+          leave();
+          menu = { x: event.clientX, y: event.clientY, s: photo.s };
+        }}
       >
-        {#if photo.hidden}
+        {#if photo.hidden && !uncensored}
           <span class="mark">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 4l16 16M9.9 5.2A10 10 0 0 1 12 5c5 0 8.5 4 9.5 7a12 12 0 0 1-2.7 4M6.3 6.8A12 12 0 0 0 2.5 12c1 3 4.5 7 9.5 7a10 10 0 0 0 4.7-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2" />
             </svg>
-            Hidden from Claude
+            {#if shown.list !== "rules"}Hidden from Claude{/if}
           </span>
         {:else if photo.th}
-          <img src="/o/{photo.s}.webp" alt="" loading="lazy" decoding="async" draggable="false" />
+          <img src={picture(photo, { show: uncensored })} alt="" loading="lazy" decoding="async" draggable="false" />
+          {#if photo.hidden && shown.list !== "rules"}<span class="told">Hidden from Claude</span>{/if}
         {:else}
           <span class="none">{photo.name ?? "No preview"}</span>
         {/if}
@@ -170,8 +227,31 @@
   <div bind:this={end}></div>
 </main>
 
+{#if menu}
+  {#key menu}
+    <ContextMenu
+      x={menu.x}
+      y={menu.y}
+      items={[{ label: "Copy ID", run: ((s) => () => copy([s]))(menu.s) }]}
+      onclose={() => (menu = null)}
+    />
+  {/key}
+{/if}
+
+{#if selected.length || copied}
+  <div class="foot" role="status">
+    {#if copied}
+      <strong>{copied}</strong>
+    {:else}
+      <strong>{count(selected.length)} selected</strong>
+      <button class="go" onclick={() => copy(selected)}>Copy {selected.length === 1 ? "ID" : "IDs"}</button>
+      <button onclick={() => (selected = [])}>Clear</button>
+    {/if}
+  </div>
+{/if}
+
 {#if large}
-  <img class="large" src="/o/{large.s}.webp?large" alt="" style:left="{large.x}px" style:top="{large.y}px" />
+  <img class="large" src={large.src} alt="" style:left="{large.x}px" style:top="{large.y}px" />
 {/if}
 
 <style>
@@ -250,6 +330,65 @@
   .photo:focus-visible {
     outline: 3px solid var(--accent);
     outline-offset: -3px;
+  }
+
+  .told {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    font-size: 12px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.7);
+  }
+
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin-left: auto;
+  }
+
+  .photo.selected {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+  }
+
+  .photo.selected > :global(*) {
+    opacity: 0.6;
+  }
+
+  .foot {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    translate: -50% 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    min-height: 46px;
+    padding: 7px 7px 7px var(--s-4);
+    border: 1px solid var(--line-strong);
+    border-radius: 24px;
+    background: var(--panel);
+    white-space: nowrap;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+
+  .foot strong:last-child {
+    padding-right: var(--s-3);
+  }
+
+  .foot button {
+    border-radius: var(--r-pill);
+  }
+
+  .foot .go {
+    color: var(--accent-ink);
+    background: var(--accent);
+    border-color: transparent;
   }
 
   .mark {
