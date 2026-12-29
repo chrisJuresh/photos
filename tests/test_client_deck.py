@@ -7,6 +7,7 @@ import pytest
 from client_js import call, needs_node
 
 DECK = "ui/src/lib/deck.js"
+APART = "ui/src/lib/apart.js"
 
 
 @needs_node
@@ -27,3 +28,13 @@ def test_each_card_stands_above_the_one_before_it_and_is_centred_behind_the_cove
 @needs_node
 def test_a_stack_of_two_has_one_card():
     assert len(call(DECK, "cardBoxes", "deck", 1, 300, 200)) == 1
+
+
+@needs_node
+def test_an_answer_of_many_cards_is_taken_apart():
+    pictures = [b"one", b"", b"three" * 60]
+    body = b"".join(len(one).to_bytes(4, "big") + one for one in pictures)
+    assert call(APART, "apart", list(body)) == [[4, 7], None, [15, 315]]
+    # One that was cut short is not a picture.
+    assert call(APART, "apart", list(body[:-1])) == [[4, 7], None, None]
+    assert call(APART, "apart", []) == []
