@@ -274,6 +274,7 @@ def test_nor_by_a_path_written_another_way(guarded, monkeypatch):
         assert ask(folder, {"url": (folder / name).as_uri()}) == "deny"
     assert ask(folder, {"file_path": "~/copy.JPG"}) == "deny"
     if folder.drive:
+        assert ask(folder, {"url": f"file://{(folder / 'copy.JPG').as_posix()}"}) == "deny"
         unix = f"/{folder.drive[0].lower()}{folder.as_posix()[2:]}"
         assert ask(folder, {"file_path": f"{unix}/copy.JPG"}) == "deny"
     batch = [{"name": "computer", "input": {"action": "screenshot"}},

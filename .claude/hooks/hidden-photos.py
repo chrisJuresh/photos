@@ -50,7 +50,11 @@ def target(tool_input: dict, cwd: str) -> tuple[str, Path | None]:
     """What is about to be opened, as text, and the file it is, if it is one here."""
     text = str(tool_input.get("file_path") or tool_input.get("url") or "")
     if text.lower().startswith("file:"):
-        text = unquote(urlsplit(text).path)
+        parts = urlsplit(text)
+        # `file://G:/a.jpg` has the drive where a host goes; a real host is a network share.
+        drive = re.fullmatch(r"[A-Za-z]:", parts.netloc)
+        host = parts.netloc if drive or parts.netloc in ("", "localhost") else f"//{parts.netloc}"
+        text = unquote(("" if host == "localhost" else host) + parts.path)
     elif "url" in tool_input and re.match(r"[a-z][a-z0-9+.-]+:", text, re.I) and not re.match(r"[a-z]:", text, re.I):
         return text, None
     text = re.sub(r"^/+([A-Za-z])(?=:|/)(:?)", r"\1:", text)  # /c/Users, as Git Bash has it, and /C:/Users

@@ -1016,7 +1016,8 @@ class GridHandler(BaseHTTPRequestHandler):
         The two tiers differ only in which root the caller resolved the sha
         against — the caching, the revalidation and the 404 are the same answer
         to the same question, so they are one handler rather than a near-clone.
-        Which root applies is fixed by the route that matched, before anything
+        With any query it is not kept by the browser, for a page that cannot say whether the
+        photograph is hidden. Which root applies is fixed by the route that matched, before anything
         touches the disk, and neither tier ever falls back to the other.
         """
         etag = f'"{sha256}"'

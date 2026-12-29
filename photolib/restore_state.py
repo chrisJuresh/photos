@@ -156,7 +156,14 @@ def restore(
     shutil.copy2(snapshot, incoming)
     if state_db.is_file():
         hidden.carry(state_db, incoming)
-    incoming.replace(state_db)
+    try:
+        incoming.replace(state_db)
+    except PermissionError as exc:  # Windows, while anything has it open to read
+        incoming.unlink(missing_ok=True)
+        raise RestoreRefused(
+            f"{state_db} is open in another program: another `python -m photolib.grid`, on any "
+            "port, reads it. Stop them all and try again."
+        ) from exc
     for suffix in ("-wal", "-shm"):
         state_db.with_name(state_db.name + suffix).unlink(missing_ok=True)
     return restored

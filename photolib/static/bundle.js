@@ -4490,7 +4490,7 @@ function Zh(t, n) {
       var Ve = p(Ue, 2), at = f(Ve);
       F(
         ($e) => {
-          de(ze, "src", `/d/${e(s).s ?? ""}.webp`), Re = Lt(ze, "", Re, {
+          de(ze, "src", `/d/${e(s).s ?? ""}.webp?now`), Re = Lt(ze, "", Re, {
             width: `${e(ie).w ?? ""}px`,
             height: `${e(ie).h ?? ""}px`
           }), j(at, `Already in your library${$e ?? ""}`);
@@ -4878,7 +4878,7 @@ function hv(t, n) {
                   top: `${e(Se).y ?? ""}px`,
                   width: `${e(Se).w ?? ""}px`,
                   height: `${e(Se).h ?? ""}px`
-                }), de(Ye, "src", `/t/${e(Se).twin.s ?? ""}.webp`);
+                }), de(Ye, "src", `/t/${e(Se).twin.s ?? ""}.webp?now`);
               }), k(nt, Ne);
             }, Je = (nt) => {
               const Ne = /* @__PURE__ */ W(() => e(u)[e(Se).index]);
