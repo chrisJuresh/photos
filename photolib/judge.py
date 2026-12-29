@@ -18,7 +18,9 @@ card in that process fails too, and it may never end, so it is ended and another
 from __future__ import annotations
 
 import multiprocessing
+import os
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -265,20 +267,30 @@ def compare(net: Judge, paths: list[Path], pairs: list[tuple[int, int]]) -> np.n
 _net: Judge | None = None  # in the process that has it
 
 
+def _end_with_parent() -> None:
+    """Stop ends an import at once, and this process would keep the card's memory."""
+    def wait() -> None:
+        multiprocessing.parent_process().join()
+        os._exit(1)
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def _compare(paths: list[Path], pairs: list[tuple[int, int]]) -> np.ndarray:
     global _net
     try:
         _net = _net or Judge()
         return compare(_net, paths, pairs)
-    except RuntimeError as problem:  # torch's own errors do not all survive the way back
-        raise RuntimeError(str(problem).splitlines()[0]) from None
+    except Exception as problem:  # torch's own errors do not all survive the way back
+        raise RuntimeError((str(problem).splitlines() or [type(problem).__name__])[0]) from None
 
 
 class Apart:
     """The network, in a process of its own."""
 
     def __init__(self) -> None:
-        self.pool = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"))
+        self.pool = ProcessPoolExecutor(
+            1, mp_context=multiprocessing.get_context("spawn"), initializer=_end_with_parent)
 
     def compare(self, paths: list[Path], pairs: list[tuple[int, int]]) -> np.ndarray:
         return self.pool.submit(_compare, paths, pairs).result(timeout=PATIENCE)
@@ -294,6 +306,7 @@ def load_judge() -> Apart | None:
     import torch
 
     try:
+        torch.cuda.empty_cache()  # what the networks before this one are done with
         if not torch.cuda.is_available() or torch.cuda.mem_get_info()[0] < ROOM:
             return None
     except RuntimeError:  # the card is lost to this process
@@ -342,7 +355,7 @@ class Judged:
             try:
                 answers = self.net.compare(paths, pairs)
                 break
-            except (RuntimeError, TimeoutError) as problem:  # no memory, or the driver was restarted
+            except (RuntimeError, OSError) as problem:  # no memory, or the driver was restarted
                 print(f"  the vision model stopped: {problem or 'it took too long'}", flush=True)
                 self.close()
                 self.lost += 1

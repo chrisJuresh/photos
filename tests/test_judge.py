@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+import time
+from pathlib import Path
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
 
@@ -9,6 +15,21 @@ from photolib import judge, stacks
 from photolib.config import substrate_path
 
 NAMES = [f"{i:064x}" for i in range(1, 5)]
+
+
+PARENT = """
+import os, time
+from photolib import judge
+if __name__ == "__main__":
+    net = judge.Apart()  # kept, or its process ends with it
+    print(net.pool.submit(os.getpid).result(), flush=True)
+    time.sleep(60)
+"""
+
+
+def running(pid: int) -> bool:
+    listed = subprocess.run(["tasklist", "/fi", f"PID eq {pid}", "/nh"], capture_output=True, text=True)
+    return str(pid) in listed.stdout
 
 
 class Net:
@@ -80,6 +101,28 @@ def test_a_network_that_dies_is_ended_and_another_goes_on(conn, previews):
     assert nets[0].closed and not left
     judged.close()
     assert nets[1].closed
+
+
+def test_any_trouble_in_the_other_process_comes_back_in_words(monkeypatch):
+    monkeypatch.setattr(judge, "_net", None)
+    for trouble, words in ((OSError("no paging file\nand more"), "no paging file"), (MemoryError(), "MemoryError")):
+        monkeypatch.setattr(judge, "Judge", Mock(side_effect=trouble))
+        with pytest.raises(RuntimeError, match=f"^{words}$"):
+            judge._compare([], [])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the library is on Windows")
+def test_the_other_process_ends_with_the_one_that_started_it():
+    parent = subprocess.Popen(
+        [sys.executable, "-c", PARENT], cwd=Path(judge.__file__).parents[1], stdout=subprocess.PIPE, text=True)
+    child = int(parent.stdout.readline())
+    assert running(child)
+    parent.kill()
+    parent.wait()
+    deadline = time.monotonic() + 20
+    while running(child) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not running(child)
 
 
 def test_a_preview_keeps_its_proportions_in_whole_tokens(tmp_path):
