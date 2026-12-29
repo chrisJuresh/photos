@@ -28,8 +28,11 @@ function query(params) {
   return text ? "?" + text : "";
 }
 
+/** Where a read goes. @param {string} path @param {Record<string, any>} [params] */
+export const address = (path, params = {}) => path + query(params);
+
 async function get(path, params = {}) {
-  const response = await fetch(path + query(params));
+  const response = await fetch(address(path, params));
   if (response.status === 401) location.replace("/login"); // the hosted site's, once its session is over
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));

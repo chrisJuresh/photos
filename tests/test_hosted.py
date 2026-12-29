@@ -86,7 +86,7 @@ def everything(site) -> list[str]:
     return [
         "/bundle.js", "/bundle.css", "/api/photos", "/api/photos?stack=on", "/api/facets",
         "/api/day?day=2024-01-01", f"/p/384/{site.sha}", f"/p/full/{site.sha}", "/index.html", "/data/key.json",
-        "/cards.js", f"/cards/{site.sha}",
+        "/cards.js", f"/cards/{site.sha}", "/sw.js", f"/many/384/{site.sha}", "/api/pictures", "/api/mark",
     ]
 
 
@@ -178,6 +178,49 @@ def test_many_cards_come_in_one_answer(site):
     assert site.ask("GET", f"/cards/{most}", cookie=cookie).status == 200
     for path in (f"/cards/{most},{shas[0]}", "/cards/", f"/cards/{shas[0]},", f"/cards/{shas[0]},../../key.json"):
         assert site.ask("GET", path, cookie=cookie).status == 404, path
+
+
+def test_a_phone_is_given_what_it_keeps(site):
+    cookie = site.cookie()
+    told = json.loads(site.ask("GET", "/api/pictures", cookie=cookie).body)
+    assert sorted(told["photos"]) == sorted(row[1][: publish.SHORT] for row in site.rows)
+    assert set(told["bytes"]) == {str(edge) for edge in hosted.EDGES}
+    assert told["bytes"]["384"] >= len(SECRET) * len(site.rows) and told["bytes"]["768"] == 0
+
+    whole = site.ask("GET", f"/many/384/{site.sha}", cookie=cookie)
+    assert whole.body == len(SECRET).to_bytes(4, "big") + SECRET
+    assert whole.getheader("Cache-Control") == "private, no-store"  # the page keeps it, and not twice
+    for path in (f"/many/385/{site.sha}", "/many/384/", f"/many/384/{site.sha},../../key.json"):
+        assert site.ask("GET", path, cookie=cookie).status == 404, path
+
+
+def test_a_phone_can_tell_when_what_it_keeps_is_out_of_date(site):
+    cookie = site.cookie()
+    mark = lambda: json.loads(site.ask("GET", "/api/mark", cookie=cookie).body)
+    first = mark()
+    for path in ("/api/photos", "/api/facets", "/api/pictures"):
+        answer = site.ask("GET", path, cookie=cookie)
+        assert answer.getheader("X-Mark") == first["mark"], path
+        again = site.ask("GET", path, cookie=cookie, If_None_Match=answer.getheader("ETag"))
+        assert (again.status, again.getheader("X-Mark")) == (304, first["mark"]), path
+    # `sw.js` keeps a release only if all of it is of one build, which is what each part is tagged.
+    for path in ("/", "/bundle.js", "/bundle.css", "/cards.js"):
+        assert site.ask("GET", path, cookie=cookie).getheader("ETag") == f'"{first["build"]}"', path
+    site.publish()
+    assert mark()["mark"] != first["mark"] and mark()["build"] == first["build"]
+
+
+def test_a_phone_can_install_it_and_learns_nothing_by_that(site):
+    page = site.ask("GET", "/", cookie=site.cookie())
+    assert page.body.count(b'<link rel="manifest" href="/manifest.webmanifest">') == 1
+    assert "manifest-src 'self'" in page.getheader("Content-Security-Policy")
+    manifest = site.ask("GET", "/manifest.webmanifest")  # a browser asks without the cookie
+    assert manifest.getheader("Content-Type") == "application/manifest+json"
+    for icon in json.loads(manifest.body)["icons"]:
+        answer = site.ask("GET", icon["src"])
+        assert (answer.status, answer.getheader("Content-Type")) == (200, "image/png")
+        assert answer.body.startswith(b"\x89PNG")
+    assert site.ask("GET", "/icon-900.png").status == 401
 
 
 def test_nothing_may_be_kept_by_a_cache_in_between(site):
