@@ -371,7 +371,8 @@ def _rows(conn: sqlite3.Connection, batch: int) -> list[tuple]:
     rows = []
     for sha256, taken_at, taken_src, result, vector, colour, layout, measures, found, wide in conn.execute(
         "SELECT f.sha256, f.taken_at, f.taken_src, f.result, f.vector, f.colour, f.layout, "
-        f"f.measures, f.people, f.width > f.height {_NEW_SHOTS} ORDER BY coalesce(f.taken_at, '-'), f.sha256", (batch,)
+        "f.measures, f.people, CASE WHEN f.width <> f.height THEN f.width > f.height END "
+        f"{_NEW_SHOTS} ORDER BY coalesce(f.taken_at, '-'), f.sha256", (batch,)
     ):
         measured = json.loads(measures)
         rows.append((

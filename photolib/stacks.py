@@ -114,7 +114,8 @@ UNSCORED = -20.0  # a photograph `taste` has not seen goes under every one it ha
 _PHOTOS = """
 SELECT p.rep_sha256, p.sort_key, f.taken_src, f.phash, v.vector, l.colour, l.layout,
        l.focus, l.brightness, l.contrast, l.blown, l.crushed, l.vivid,
-       l.faces, l.frontal, l.face_focus, w.found, w.who, t.score, f.width > f.height
+       l.faces, l.frontal, l.face_focus, w.found, w.who, t.score,
+       CASE WHEN f.width <> f.height THEN f.width > f.height END
 FROM photo AS p  -- CROSS JOIN keeps `photo` outermost, since `rep_sha256` has no index
 CROSS JOIN file AS f ON f.sha256 = p.rep_sha256
 CROSS JOIN fingerprint AS v ON v.sha256 = f.sha256 AND v.model = ? AND v.version = ?
@@ -488,7 +489,7 @@ def look_alike(
     matched: matches.Found | None = None, judged: judge.Judged | None = None,
 ) -> dict[str, np.ndarray]:
     """A label for every photograph at each level, by looks alone. `days` is -1 for one that has
-    no date, or is a copy, and is left on its own. `wide` is 1, 0, or NaN where nobody knows."""
+    no date, or is a copy, and is left on its own. `wide` is 1, 0, or NaN for a square."""
     labels = {level: np.arange(len(names)) for level in LEVELS}
     dated = np.flatnonzero(days >= 0)
     dated = dated[np.lexsort((dated, times[dated]))]
