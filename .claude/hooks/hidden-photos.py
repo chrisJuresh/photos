@@ -50,11 +50,12 @@ def target(tool_input: dict, cwd: str) -> tuple[str, Path | None]:
     """What is about to be opened, as text, and the file it is, if it is one here."""
     text = str(tool_input.get("file_path") or tool_input.get("url") or "")
     if text.lower().startswith("file:"):
-        text = re.sub(r"^/+(?=[A-Za-z]:)", "", unquote(urlsplit(text).path))
+        text = unquote(urlsplit(text).path)
     elif "url" in tool_input and re.match(r"[a-z][a-z0-9+.-]+:", text, re.I) and not re.match(r"[a-z]:", text, re.I):
         return text, None
+    text = re.sub(r"^/+([A-Za-z])(?=:|/)(:?)", r"\1:", text)  # /c/Users, as Git Bash has it, and /C:/Users
     try:
-        path = Path(cwd, text)
+        path = Path(cwd, os.path.expanduser(text))
         return text, path if path.is_file() else None
     except (OSError, ValueError):
         return text, None
@@ -87,13 +88,17 @@ def refusal(tool_input: dict, cwd: str) -> str | None:
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        payload = json.load(sys.stdin.buffer)  # UTF-8, which is not what Windows reads text as
         tool_input = payload.get("tool_input")
     except (ValueError, AttributeError):
         return 0
     if not isinstance(tool_input, dict):
         return 0
-    reason = refusal(tool_input, payload.get("cwd") or ".")
+    asked = [tool_input]
+    if isinstance(batch := tool_input.get("actions"), list):
+        asked += [one["input"] for one in batch if isinstance(one, dict) and isinstance(one.get("input"), dict)]
+    reasons = (refusal(one, payload.get("cwd") or ".") for one in asked)
+    reason = next((one for one in reasons if one), None)
     if reason:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",

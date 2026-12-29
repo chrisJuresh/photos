@@ -9,13 +9,25 @@ const SOFT = 0.9; // as in layout.js: drawn at less than 1 / this of its size, o
 /** Whether this is the site on the server, which only shows photographs. */
 export const hosted = globalThis.document?.documentElement.dataset.hosted !== undefined;
 
+/** The photographs hidden from Claude, of those a page was told of. The server sends no picture of
+ * one, and an address of their own keeps the browser from drawing what it kept from before. */
+const hidden = new Set();
+
+/** @param {string[]} [shas] */
+export function holdBack(shas = []) {
+  for (const s of shas) hidden.add(s);
+}
+
+/** @param {string} path @param {string} s */
+const home = (path, s) => `/${path}/${s}.webp${hidden.has(s) ? "?hidden" : ""}`;
+
 /** The small picture a tile has first.
  * @param {string} s */
-export const thumb = (s, online = hosted) => (online ? `/p/384/${s}` : `/t/${s}.webp`);
+export const thumb = (s, online = hosted) => (online ? `/p/384/${s}` : home("t", s));
 
 /** One behind a stack's cover, of which a few pixels show.
  * @param {string} s */
-export const sliver = (s, online = hosted) => (online ? `/p/160/${s}` : `/t/${s}.webp`);
+export const sliver = (s, online = hosted) => (online ? `/p/160/${s}` : home("t", s));
 
 /** How large a picture one drawn `px` device pixels along its longer side needs.
  * @param {number} px */
@@ -25,4 +37,4 @@ export const edgeFor = (px) => EDGES.find((edge) => px * SOFT <= edge) ?? EDGES[
  * @param {string} s
  * @param {number} px */
 export const large = (s, px = Infinity, online = hosted) =>
-  online ? `/p/${edgeFor(px)}/${s}` : `/${edgeFor(px) === EDGES[0] ? "m" : "d"}/${s}.webp`;
+  online ? `/p/${edgeFor(px)}/${s}` : home(edgeFor(px) === EDGES[0] ? "m" : "d", s);

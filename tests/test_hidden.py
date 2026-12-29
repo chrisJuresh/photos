@@ -128,6 +128,51 @@ def test_no_address_sends_a_picture_of_a_marked_photograph(library):
     assert [answer[0] for answer in answers()] == [200] * 6
 
 
+def test_a_pair_is_known_whatever_its_letters_and_a_shared_raw_waits_for_both(library):
+    with sqlite3.connect(library.roots.catalog_db) as conn:
+        one = add_file(conn, "one", r"G:\photos\d\P2.JPG")
+        two = add_file(conn, "two", r"G:\photos\e\P2.JPG")
+        raw = add_file(conn, "shared", r"G:\photos\d\p2.rw2", kind="raw_image", ext=".rw2")
+        conn.execute("INSERT INTO origin (path, root, ext, size, sha256, seen_at) "
+                     "VALUES ('G:\\photos\\e\\P2.RW2', 'r', '.rw2', 1, ?, '')", (raw,))
+    conn.close()
+    assert set(post(library.port, {"photos": [one, two], "hidden": True})[1]["photos"]) == {one, two, raw}
+    assert post(library.port, {"photos": [one], "hidden": False})[1]["photos"] == [one]
+    assert set(post(library.port, {"photos": [two], "hidden": False})[1]["photos"]) == {two, raw}
+
+
+def test_a_server_on_a_copy_goes_by_marks_made_later_in_the_real_state(tmp_path):
+    copy, real = tmp_path / "copy.sqlite3", tmp_path / "real.sqlite3"
+    for path in (copy, real):
+        sqlite3.connect(path).close()
+    with sqlite3.connect(real) as writer:
+        writer.execute("CREATE TABLE x (y)")
+    marks = hidden.Marks(copy, real, tmp_path / "absent.sqlite3")
+    assert marks.now() == frozenset()
+    with writer:
+        writer.execute(hidden.SCHEMA)
+        writer.execute(f"INSERT INTO {hidden.TABLE} VALUES ('a', '')")
+    assert marks.now() == {"a"}
+    with writer:
+        writer.execute(f"DELETE FROM {hidden.TABLE}")
+    assert marks.now() == frozenset()
+    marks.close()
+    writer.close()
+
+
+def test_a_page_is_told_which_of_its_photographs_are_hidden(library):
+    sha256 = library.rows[1][1]
+    page = "/api/photos?kind=image&kind=raw_image"
+    assert "hidden" not in get_json(library.port, page)
+    post(library.port, {"photos": [sha256], "hidden": True})
+    assert get_json(library.port, page)["hidden"] == [sha256]
+    assert get_json(library.port, page + "&stack=on")["hidden"] == [sha256]
+    # Its address on such a page is one no browser has kept, or keeps.
+    post(library.port, {"photos": [sha256], "hidden": False})
+    kept = {path: http_request(library.port, "GET", f"/t/{sha256}.webp{path}")[1]["Cache-Control"] for path in ("", "?hidden")}
+    assert "immutable" in kept[""] and kept["?hidden"] == "no-store"
+
+
 @pytest.mark.parametrize("payload, field", [
     ({"photos": [], "hidden": True}, "photos"),
     ({"photos": ["../x"], "hidden": True}, "photos"),
@@ -202,8 +247,9 @@ def guarded(tmp_path, monkeypatch):
 
 
 def ask(folder, tool_input: dict) -> str:
-    result = subprocess.run([sys.executable, "-S", str(HOOK)], capture_output=True, text=True, check=True,
-                            input=json.dumps({"cwd": str(folder), "tool_name": "Read", "tool_input": tool_input}))
+    result = subprocess.run([sys.executable, "-S", str(HOOK)], capture_output=True, check=True,
+                            encoding="utf-8", input=json.dumps(
+                                {"cwd": str(folder), "tool_name": "Read", "tool_input": tool_input}, ensure_ascii=False))
     if not result.stdout:
         return "allow"
     return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"]
@@ -216,6 +262,24 @@ def test_claude_cannot_open_a_marked_photograph_by_any_name(guarded):
     assert ask(folder, {"file_path": str(folder / f"{sha256}.webp")}) == "deny"
     assert ask(folder, {"url": (folder / "copy.JPG").as_uri()}) == "deny"
     assert ask(folder, {"url": f"http://127.0.0.1:8770/d/{sha256}.webp"}) == "deny"
+
+
+def test_nor_by_a_path_written_another_way(guarded, monkeypatch):
+    folder, _, _ = guarded
+    monkeypatch.setenv("USERPROFILE", str(folder))
+    monkeypatch.setenv("HOME", str(folder))
+    for name in ("café.jpg", "写真.jpg"):
+        (folder / name).write_bytes((folder / "copy.JPG").read_bytes())
+        assert ask(folder, {"file_path": str(folder / name)}) == "deny"
+        assert ask(folder, {"url": (folder / name).as_uri()}) == "deny"
+    assert ask(folder, {"file_path": "~/copy.JPG"}) == "deny"
+    if folder.drive:
+        unix = f"/{folder.drive[0].lower()}{folder.as_posix()[2:]}"
+        assert ask(folder, {"file_path": f"{unix}/copy.JPG"}) == "deny"
+    batch = [{"name": "computer", "input": {"action": "screenshot"}},
+             {"name": "navigate", "input": {"url": (folder / "copy.JPG").as_uri()}}]
+    assert ask(folder, {"actions": batch}) == "deny"
+    assert ask(folder, {"actions": batch[:1]}) == "allow"
 
 
 def test_everything_else_opens(guarded):

@@ -32,7 +32,7 @@
         ]
       },
       {
-        "matcher": "Read|mcp__.*__(navigate|preview_start)",
+        "matcher": "Read|mcp__.*__(navigate|preview_start|browser_batch)",
         "hooks": [
           {
             "type": "command",

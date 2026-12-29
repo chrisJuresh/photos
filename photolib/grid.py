@@ -80,7 +80,6 @@ import re
 import sqlite3
 import sys
 import threading
-from contextlib import closing
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -193,7 +192,7 @@ MAX_STACK_BODY = 512 * 1024
 PEOPLE_ROUTE = "/api/people"
 MAX_PEOPLE_BODY = 128 * 1024
 OUT_ROUTE = "/api/out"
-MAX_OUT_BODY = 256 * 1024
+MAX_OUT_BODY = 1024 * 1024
 
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
@@ -241,6 +240,8 @@ class Roots:
     photos_root: Path
     # The by-day tree of hardlinks. None: reveal the vault objects themselves.
     days_root: Path | None = None
+    # The owner's own state, when `state_db` is a copy of it: a mark in either counts.
+    marks_db: Path | None = None
 
     @classmethod
     def from_config(cls) -> Roots:
@@ -254,6 +255,7 @@ class Roots:
             reveal_root=config.reveal_root,
             photos_root=config.photos_root,
             days_root=config.days_root,
+            marks_db=config.state_db,
         )
 
 
@@ -595,6 +597,8 @@ class GridServer(ThreadingHTTPServer):
     # server that has stopped, and Linux leaves them to try again a second later.
     request_queue_size = 128
 
+    _marks: hidden.Marks | None = None  # the hosted site has none: what it has was never triaged out
+
     # http.server sets this to 1. On Windows SO_REUSEADDR does not mean what it
     # means on POSIX: it lets a second process bind the same address and take
     # over connections. Silently.
@@ -628,12 +632,8 @@ class GridServer(ThreadingHTTPServer):
         self._totals: dict[browse.Query, int] = {}
         self._assignments: dict[browse.Query, tuple] = {}
         self._totals_lock = threading.Lock()
-        # The photographs no picture may be sent of. Read here because no picture's address opens
-        # the database, and only `hide` changes them.
-        with closing(db.connect(roots.catalog_db, roots.state_db, read_only=True)) as conn:
-            self.hidden = hidden.marked(conn)
-        self._hidden_lock = threading.Lock()
         super().__init__(address, handler)
+        self._marks = hidden.Marks(roots.state_db, *([roots.marks_db] if roots.marks_db else []))
         port = self.server_address[1]
         # Literal, built after binding. The Origin check compares against this
         # too and never derives an expected origin from the Host header, which
@@ -766,10 +766,17 @@ class GridServer(ThreadingHTTPServer):
 
     def hide(self, payload: dict) -> list[str]:
         """Mark some, or take the mark off, before another picture is sent."""
-        with self._hidden_lock:
-            files = hidden.mark(self.state_writer(), self.connection(), payload)
-            self.hidden = hidden.marked(self.connection())
-            return files
+        return hidden.mark(self.state_writer(), self.connection(), payload)
+
+    @property
+    def hidden(self) -> frozenset[str]:
+        """The photographs no picture may be sent of."""
+        return self._marks.now() if self._marks else frozenset()
+
+    def server_close(self) -> None:
+        super().server_close()
+        if self._marks:
+            self._marks.close()
 
     def state_writer(self) -> sqlite3.Connection:
         """This thread's write connection -- to `state.sqlite3` and nothing else.
@@ -867,13 +874,13 @@ class GridHandler(BaseHTTPRequestHandler):
             self._day(query)
         elif thumbnail:
             sha256 = thumbnail.group(1)
-            self._tile(thumb_path(self.server.roots.thumb_root, sha256), sha256)
+            self._tile(thumb_path(self.server.roots.thumb_root, sha256), sha256, keep=not query)
         elif substrate:
             sha256 = substrate.group(1)
-            self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256)
+            self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256, keep=not query)
         elif mid := MID_ROUTE.match(path):
             sha256 = mid.group(1)
-            self._tile(mid_path(self.server.roots.thumb_root, sha256), sha256)
+            self._tile(mid_path(self.server.roots.thumb_root, sha256), sha256, keep=not query)
         elif path == "/g":
             self._textures(query)
         elif path == PEOPLE_ROUTE:
@@ -969,7 +976,14 @@ class GridHandler(BaseHTTPRequestHandler):
                 self.server.assignment(view) if view.stack else None
             ),
         )
-        self._json(200, payload)
+        self._json(200, self._told(payload, payload["photos"]))
+
+    def _told(self, payload: dict, photos: list[dict]) -> dict:
+        """With which of `photos` are hidden. A browser may have kept a picture of one from before,
+        so the client must not use its ordinary address: see `pictures.js`."""
+        shown = {frame["s"] for photo in photos for frame in (photo, *photo.get("m", ()))}
+        back = shown & self.server.hidden
+        return {**payload, "hidden": sorted(back)} if back else payload
 
     def _day(self, query: str) -> None:
         """One day, by `day=` or by a `photo=` taken on it, and its non-empty neighbours."""
@@ -996,7 +1010,7 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         self._json(200, browse.around(conn, day, kinds))
 
-    def _tile(self, path: Path, sha256: str) -> None:
+    def _tile(self, path: Path, sha256: str, keep: bool = True) -> None:
         """One content-addressed webp off the NVMe: a thumbnail or a substrate.
 
         The two tiers differ only in which root the caller resolved the sha
@@ -1023,7 +1037,7 @@ class GridHandler(BaseHTTPRequestHandler):
                 ("Content-Type", "image/webp"),
                 # Safe only because the name is the content hash. F47 is this
                 # header on a URL that means "whatever is current".
-                ("Cache-Control", "private, max-age=31536000, immutable"),
+                ("Cache-Control", "private, max-age=31536000, immutable" if keep else "no-store"),
                 ("ETag", etag),
             ),
         )
@@ -1099,7 +1113,7 @@ class GridHandler(BaseHTTPRequestHandler):
         except triage_api.Refused as exc:
             self._fail(exc.status, exc.field)
             return
-        self._json(status, payload)
+        self._json(status, self._told(payload, payload["photos"]) if "photos" in payload else payload)
 
     def _triage_write(self, path: str) -> None:
         """The only write in the process, and the only one there will be.
@@ -1126,7 +1140,7 @@ class GridHandler(BaseHTTPRequestHandler):
                     self._fail(403, "hidden")
                     return
                 found = import_api.picture(conn, self.server.roots, *wanted.groups())
-                self._tile(found, wanted.group(2)) if found else self._fail(404)
+                self._tile(found, wanted.group(2), keep=False) if found else self._fail(404)
                 return
             payload = import_api.read(path, self.server)
         except import_api.Refused as exc:
@@ -1178,7 +1192,7 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         conn = self.server.connection()
         found = names.of(conn, **{which[0]: int(params[which[0]][-1])}) if names.ready(conn) else []
-        self._json(200, {"faces": found})
+        self._json(200, self._told({"faces": found}, found))
 
     def _face(self, face: int) -> None:
         conn = self.server.connection()
@@ -1192,8 +1206,8 @@ class GridHandler(BaseHTTPRequestHandler):
         if picture is None:
             self._fail(404)
             return
-        # Not kept for good: a face looked for again may take another's number.
-        self._respond(200, picture, (("Content-Type", "image/webp"), ("Cache-Control", "private, max-age=3600")))
+        # Not kept: whose photograph it is from may be hidden, and a number may become another face's.
+        self._respond(200, picture, (("Content-Type", "image/webp"), ("Cache-Control", "no-store")))
 
     def _name(self) -> None:
         """One answer about whose faces these are: metadata in `state.sqlite3`, never a file."""
@@ -1384,6 +1398,7 @@ def main(argv: list[str] | None = None) -> int:
         reveal_root=args.reveal_root or roots.reveal_root,
         photos_root=args.photos_root or roots.photos_root,
         days_root=roots.days_root,
+        marks_db=roots.marks_db,
     )
 
     server = serve(roots, args.port)

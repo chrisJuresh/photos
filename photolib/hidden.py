@@ -22,6 +22,7 @@ import base64
 import re
 import sqlite3
 import sys
+import threading
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,7 +37,7 @@ CREATE TABLE IF NOT EXISTS {TABLE} (
 """
 
 PAGE = 300
-MAX_PHOTOS = 2000
+MAX_PHOTOS = 10_000
 JPEG = (".jpg", ".jpeg")
 BLUR_EDGE = 12  # pixels along the longer side that a blurred copy is made from
 
@@ -55,6 +56,36 @@ def marked(conn: sqlite3.Connection, schema: str = "state") -> frozenset[str]:
     if not conn.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE name = '{TABLE}'").fetchone():
         return frozenset()
     return frozenset(row[0] for row in conn.execute(f"SELECT sha256 FROM {schema}.{TABLE}"))
+
+
+class Marks:
+    """The marks in several state databases together, as they are at this moment.
+
+    A server on a copy of the state goes by the owner's marks in the real one too, and by one
+    made a moment ago in another process. Asking whether anything changed takes microseconds.
+    """
+
+    def __init__(self, *states: Path) -> None:
+        self._lock = threading.Lock()
+        self._conns = [
+            sqlite3.connect(f"{state.as_uri()}?mode=ro", uri=True, check_same_thread=False, isolation_level=None)
+            for state in {path.resolve() for path in states} if state.is_file()
+        ]
+        self._seen: list[int] | None = None
+        self._found: frozenset[str] = frozenset()
+
+    def now(self) -> frozenset[str]:
+        with self._lock:
+            seen = [conn.execute("PRAGMA data_version").fetchone()[0] for conn in self._conns]
+            if seen != self._seen:
+                self._found = frozenset().union(*(marked(conn, "main") for conn in self._conns))
+                self._seen = seen
+            return self._found
+
+    def close(self) -> None:
+        with self._lock:
+            for conn in self._conns:
+                conn.close()
 
 
 # --- what the page shows ---------------------------------------------------------
@@ -143,13 +174,16 @@ def _pair(catalog: sqlite3.Connection, sha256: str) -> set[str]:
     if raw is None:
         return both
     for (path,) in catalog.execute("SELECT path FROM origin WHERE sha256 = ?", (sha256,)).fetchall():
-        stem = path.rpartition(".")[0]
-        for other, name, kind, ext in catalog.execute(
-            "SELECT g.sha256, g.path, f.kind, f.ext FROM origin AS g JOIN file AS f ON f.sha256 = g.sha256 "
-            "WHERE g.path > ? AND g.path < ?", (f"{stem}.", f"{stem}/")  # "/" is what follows "."
-        ):
-            if name.rpartition(".")[0] == stem and is_raw(kind, ext) is (not raw):
-                both.add(other)
+        folder, slash, name = path.rpartition("\\")
+        name = name.rpartition(".")[0]
+        # The index on `path` tells p1 from P1, and Windows does not.
+        for stem in {f"{folder}{slash}{one}" for one in (name, name.lower(), name.upper())}:
+            for other, found, kind, ext in catalog.execute(
+                "SELECT g.sha256, g.path, f.kind, f.ext FROM origin AS g JOIN file AS f ON f.sha256 = g.sha256 "
+                "WHERE g.path > ? AND g.path < ?", (f"{stem}.", f"{stem}/")  # "/" is what follows "."
+            ):
+                if found.rpartition(".")[0] == stem and is_raw(kind, ext) is (not raw):
+                    both.add(other)
     return both
 
 
@@ -164,7 +198,12 @@ def mark(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict) 
         raise BadRequest("photos")
     if not isinstance(hide, bool):
         raise BadRequest("hidden")
-    files = sorted(set().union(*(_pair(catalog, one) for one in photos)))
+    named = set(photos)
+    files = named.union(*(_pair(catalog, one) for one in named))
+    if not hide:
+        # A RAW beside two JPEGs stays marked while either is.
+        still = marked(state, "main") - files
+        files -= {one for one in files - named if _pair(catalog, one) & still}
     now = datetime.now(UTC).isoformat(timespec="seconds")
     state.execute("BEGIN IMMEDIATE")
     try:
@@ -177,7 +216,7 @@ def mark(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict) 
     except BaseException:
         state.execute("ROLLBACK")
         raise
-    return files
+    return sorted(files)
 
 
 def carry(old: Path, new: Path) -> None:
