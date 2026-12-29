@@ -36,3 +36,10 @@ def test_a_hidden_photograph_has_an_address_no_browser_kept():
     done = subprocess.run(["node", "-e", script], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
                           text=True, check=True)
     assert json.loads(done.stdout) == ["/t/a.webp?hidden", "/d/a.webp?hidden", "/t/a.webp?hidden", "/t/b.webp"]
+
+
+def test_zoomed_into_it_is_the_photograph_at_its_own_size():
+    assert call(MODULE, "full", "ab", False) == "/x/ab.avif"
+    assert call(MODULE, "full", "ab", True) == "/p/full/ab"
+    assert call(MODULE, "wantsFull", 1706) is False
+    assert call(MODULE, "wantsFull", 1707) is True

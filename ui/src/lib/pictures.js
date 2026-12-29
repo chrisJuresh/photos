@@ -1,7 +1,8 @@
 // Where a photograph's pictures are, by how large it is about to be drawn.
 //
 // At home there are three sizes. On the owner's server (`photolib.hosted`) there are four, a
-// phone is probably paying for them, and only what is looked at is fetched.
+// phone is probably paying for them, and only what is looked at is fetched. Both have the
+// photograph at its own size as well, for zooming into.
 
 const EDGES = [768, 1536];
 const SOFT = 0.9; // as in layout.js: drawn at less than 1 / this of its size, one is not seen to be soft
@@ -41,3 +42,11 @@ export const edgeFor = (px) => EDGES.find((edge) => px * SOFT <= edge) ?? EDGES[
  * @param {number} px */
 export const large = (s, px = Infinity, online = hosted) =>
   online ? `/p/${edgeFor(px)}/${s}` : home(edgeFor(px) === EDGES[0] ? "m" : "d", s);
+
+/** Whether one drawn that large would show more than the largest of those does.
+ * @param {number} px */
+export const wantsFull = (px) => px * SOFT > EDGES[EDGES.length - 1];
+
+/** The photograph at its own size. There may be none: it is made after the others.
+ * @param {string} s */
+export const full = (s, online = hosted) => (online ? `/p/full/${s}` : `/x/${s}.avif${hidden.has(s) ? "?hidden" : ""}`);

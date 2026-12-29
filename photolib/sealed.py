@@ -66,7 +66,7 @@ def unseal(key: bytes, label: str, sealed: bytes) -> bytes:
     )
 
 
-def picture_name(key: bytes, sha: str, edge: int) -> str:
+def picture_name(key: bytes, sha: str, edge: int | str) -> str:
     """What a picture is called on the server. Without the key it cannot be matched to a photograph."""
     name = hmac.new(_derive(key, "names"), f"{edge}/{sha}".encode(), hashlib.sha256).hexdigest()
     return f"p/{name[:2]}/{name[2:40]}"

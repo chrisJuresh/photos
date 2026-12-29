@@ -6,14 +6,16 @@
     python -m photolib.publish site        set the server up to run the releases of `main`
 
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
-`photolib.webpics`, and a small catalogue. What does not: an original, a path, a place, or
+`photolib.webpics`, a small catalogue, and then each photograph at its own size, to zoom into,
+made from its original by `photolib.fullsize`. What does not: an original, a path, a place, or
 anything of a photograph that was triaged out. One triaged out later is taken off the server
 by the next run.
 
 Each file is encrypted here (`photolib.sealed`) before it is sent, and kept beside the
-catalog in `hosted`, so a run makes only what is new. `hosted/key` is the library key. If it
+catalog in `hosted`, or in `full_root`, so a run makes only what is new. Those at their own size
+need the vault's disk: a run without it leaves them for the next. `hosted/key` is the library key. If it
 is lost, or somebody else may have it, delete `hosted` here and `data` on the server, and
-publish again. A new password alone does not shut out a person who has both the old one and
+publish again, which makes those in `full_root` again too. A new password alone does not shut out a person who has both the old one and
 an old copy of the server's `key.json`, since it locks the same key.
 """
 
@@ -32,20 +34,24 @@ import tarfile
 import time
 import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
-from photolib import db, mix, sealed, webpics
+from photolib import db, fullsize, mix, sealed, webpics
 from photolib.backup import Progress, _retry, _stamp
 from photolib.backup_target import Item, SshTarget, TargetError, batches, open_target
 from photolib.config import Config, hosted_root, load, substrate_path
+from photolib.fullsize import FULL, SHORT
 from photolib.hosted import CATALOG_FILE, EDGES, KEY_FILE
 from photolib.pipeline.store import place
 
 WORKERS = 6
 AHEAD = 4 * WORKERS  # photographs handed out at a time
 BATCH_FILES, BATCH_BYTES = 4000, 1 << 28
+FULL_BATCH = 500  # photographs made at their own size before those are sent
+FULL_BYTES = 1_300_000  # about what one is
+SPARE_BYTES = 10 << 30  # left free on a disk they go to
 PROGRESS_SECONDS = 30
-SHORT = 16  # hex characters of a sha256 that name a photograph on the site
 BELOW_NORMAL = 0x00004000
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -183,30 +189,38 @@ def _make(source: Path, key: bytes, names: dict[int, str], root: Path) -> str | 
     return None
 
 
-def make(config: Config, key: bytes, wanted: dict[str, dict[int, str]], held: set[str]) -> list[str]:
-    """Encode what `held` lacks. Returns the problems. Resumable: a picture there is done."""
-    root = hosted_root(config.catalog_db)
-    owed = [sha for sha, names in wanted.items() if not held.issuperset(names.values())]
+def _make_full(source: Path, key: bytes, name: str, root: Path) -> str | None:
+    """The same for one at its own size."""
+    try:
+        place(root / name, sealed.seal(key, name, fullsize.encode(source)))
+    except Exception as exc:
+        return f"at its own size: {type(exc).__name__}: {exc}"
+    return None
+
+
+def make(work, owed: dict[str, tuple]) -> list[str]:
+    """`work` for each photograph owed, with what it is given for it. Returns the problems.
+    Resumable: a picture that is there is done."""
     problems: list[str] = []
     if not owed:
         return problems
     done = 0
     started = announced = time.monotonic()
-    with ProcessPoolExecutor(WORKERS) as pool:
-        for batch in itertools.batched(owed, AHEAD):
-            jobs = {
-                pool.submit(_make, substrate_path(config.substrate_root, sha), key, wanted[sha], root): sha
-                for sha in batch
-            }
-            for job in as_completed(jobs):
-                done += 1
-                if error := job.result():
-                    problems.append(f"{jobs[job]}  {error}")
-            now = time.monotonic()
-            if now - announced >= PROGRESS_SECONDS:
-                announced = now
-                left = (len(owed) - done) * (now - started) / done / 60
-                print(f"  made {done:,}/{len(owed):,} photographs, ~{left:,.0f} min left", flush=True)
+    try:
+        with ProcessPoolExecutor(WORKERS) as pool:
+            for batch in itertools.batched(owed.items(), AHEAD):
+                jobs = {pool.submit(work, *given): sha for sha, given in batch}
+                for job in as_completed(jobs):
+                    done += 1
+                    if error := job.result():
+                        problems.append(f"{jobs[job]}  {error}")
+                now = time.monotonic()
+                if now - announced >= PROGRESS_SECONDS:
+                    announced = now
+                    left = (len(owed) - done) * (now - started) / done / 60
+                    print(f"  made {done:,}/{len(owed):,} photographs, ~{left:,.0f} min left", flush=True)
+    except BrokenProcessPool:  # a decoder took its process down, and with it whatever else was waiting
+        problems.append(f"{len(owed) - done:,} photographs were not made: one of the next {AHEAD} stopped the encoder")
     return problems
 
 
@@ -221,44 +235,16 @@ def _held(root: Path) -> set[str]:
 # --- sending -----------------------------------------------------------------
 
 
-def run(config: Config, target=None, *, dry_run: bool = False, sleep=time.sleep) -> list[str]:
-    """Make the server hold exactly the gallery. Returns the problems."""
-    root = hosted_root(config.catalog_db)
-    target = target or open_target(config.hosted_target)
-    key = library_key(root, make=not dry_run)
-    conn = db.connect(config.catalog_db, config.state_db, read_only=True)
-    try:
-        shas = gallery(conn)
-        database = catalogue(conn)
-    finally:
-        conn.close()
-    if not shas:
-        raise PublishRefused("the gallery is empty, which would empty the site")
-    wanted = {
-        sha: {edge: sealed.picture_name(key, sha[:SHORT], edge) for edge in EDGES} for sha in shas
-    }
-    held = _held(root)
-    if dry_run:
-        owed = sum(not held.issuperset(names.values()) for names in wanted.values())
-        print(f"{len(shas):,} photographs, {owed:,} to encode. Nothing was made or sent.")
-        return []
-
-    problems = make(config, key, wanted, held)
-    held = _held(root)
-    names = {name for every in wanted.values() for name in every.values()}
-
-    target.init()
-    target.clean()
-    remote = target.list()
+def _send(target, root: Path, names: set[str], remote: dict[str, int], stamp: str, sleep) -> int:
+    """Send those of `names` that the server lacks. Returns how many."""
     owed = [
         Item(name, path, path.stat().st_size)
-        for name in sorted(names & held)
+        for name in sorted(names)
         if remote.get(name) != (path := root / name).stat().st_size
     ]
     # `put` never replaces, and a picture is only ever sent whole, so one of another size
     # was made with another encoder: it goes, and is sent again.
     target.prune(item.rel for item in owed if item.rel in remote)
-    stamp = _stamp()
     progress = Progress("sent", len(owed), sum(item.size for item in owed))
     for n, batch in enumerate(batches(owed, BATCH_FILES, BATCH_BYTES)):
 
@@ -270,21 +256,97 @@ def run(config: Config, target=None, *, dry_run: bool = False, sleep=time.sleep)
         progress.settle(len(batch), sum(item.size for item in batch))
     if owed:
         progress.show()
+    return len(owed)
+
+
+def run(config: Config, target=None, *, dry_run: bool = False, sleep=time.sleep) -> list[str]:
+    """Make the server hold exactly the gallery. Returns the problems."""
+    root = hosted_root(config.catalog_db)
+    target = target or open_target(config.hosted_target)
+    key = library_key(root, make=not dry_run)
+    conn = db.connect(config.catalog_db, config.state_db, read_only=True)
+    try:
+        shas = gallery(conn)
+        database = catalogue(conn)
+        originals = fullsize.sources(conn, larger_than=max(EDGES))
+    finally:
+        conn.close()
+    if not shas:
+        raise PublishRefused("the gallery is empty, which would empty the site")
+    wanted = {
+        sha: {edge: sealed.picture_name(key, sha[:SHORT], edge) for edge in EDGES} for sha in shas
+    }
+    full = {sha: sealed.picture_name(key, sha[:SHORT], FULL) for sha in shas if sha in originals}
+    held, full_held = _held(root), _held(config.full_root)
+    owed = {
+        sha: (substrate_path(config.substrate_root, sha), key, names, root)
+        for sha, names in wanted.items()
+        if not held.issuperset(names.values())
+    }
+    full_owed = {
+        sha: (config.vault_root / originals[sha], key, name, config.full_root)
+        for sha, name in full.items()
+        if name not in full_held
+    }
+    if dry_run:
+        print(
+            f"{len(shas):,} photographs, {len(owed):,} to encode, and {len(full_owed):,} at their own size."
+            " Nothing was made or sent."
+        )
+        return []
+
+    problems = make(_make, owed)
+    held = _held(root)
+    names = {name for every in wanted.values() for name in every.values()}
+
+    target.init()
+    target.clean()
+    remote = target.list()
+    stamp = _stamp()
+    sent = _send(target, root, names & held, remote, stamp, sleep)
     # The pictures first: a catalogue never names one that is not there.
     blob = sealed.seal(key, CATALOG_FILE, zlib.compress(database, 9))
     _retry(lambda: target.publish(CATALOG_FILE, blob), sleep)
     # And only now what it no longer names, there and here.
-    gone = [rel for rel in remote if rel.startswith("p/") and rel not in names]
+    kept = names.union(full.values())
+    gone = [rel for rel in remote if rel.startswith("p/") and rel not in kept]
     target.prune(gone)
-    for name in held - names:
-        (root / name).unlink(missing_ok=True)
+    for here, those in ((root, held), (config.full_root, full_held)):
+        for name in those - kept:
+            (here / name).unlink(missing_ok=True)
     print(
-        f"{target}: {len(shas):,} photographs, {len(owed):,} pictures sent, {len(gone):,} taken off.",
+        f"{target}: {len(shas):,} photographs, {sent:,} pictures sent, {len(gone):,} taken off.",
         flush=True,
     )
     if KEY_FILE not in remote:
         print("No password yet: `python -m photolib.publish password` sets one.", flush=True)
+
+    # Last, because the first run takes hours over them and the site is whole without them.
+    ready = full_held.intersection(full.values())
+    sent = _send(target, config.full_root, ready, remote, f"{stamp}-full", sleep)
+    if full_owed and (why := _cannot_make_full(config, target, len(full_owed))):
+        print(f"{len(full_owed):,} wait to be made at their own size: {why}.", flush=True)
+        full_owed = {}
+    done = 0
+    for n, some in enumerate(itertools.batched(full_owed.items(), FULL_BATCH)):
+        problems += make(_make_full, dict(some))
+        made = {full[sha] for sha, _ in some if (config.full_root / full[sha]).exists()}
+        sent += _send(target, config.full_root, made, remote, f"{stamp}-full-{n:03}", sleep)
+        done += len(some)
+        print(f"  at their own size: {done:,}/{len(full_owed):,} photographs", flush=True)
+    print(f"{target}: {sent:,} pictures sent at their own size.", flush=True)
     return problems
+
+
+def _cannot_make_full(config: Config, target, count: int) -> str | None:
+    if not config.vault_root.is_dir():
+        return f"{config.vault_root} is not there"
+    config.full_root.mkdir(parents=True, exist_ok=True)
+    needed = count * FULL_BYTES + SPARE_BYTES
+    for name, free in ((config.full_root, shutil.disk_usage(config.full_root).free), (target, target.free())):
+        if free < needed:
+            return f"{name} has {free / 1e9:,.0f} GB free and they need {needed / 1e9:,.0f}"
+    return None
 
 
 def set_password(config: Config, password: str, target=None) -> None:
