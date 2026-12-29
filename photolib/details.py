@@ -76,7 +76,10 @@ def unpack(blob: bytes) -> np.ndarray:
 def _device() -> str:
     import torch
 
-    room = torch.cuda.is_available() and torch.cuda.mem_get_info()[0] > looks.CUDA_FREE_BYTES
+    try:
+        room = torch.cuda.is_available() and torch.cuda.mem_get_info()[0] > looks.CUDA_FREE_BYTES
+    except RuntimeError:  # the driver was restarted, and the card is lost to this process
+        room = False
     return "cuda" if room else "cpu"
 
 

@@ -20,13 +20,19 @@ def test_a_verdict_is_kept_once_and_read_back_as_it_was_given(tmp_path):
     assert together.read(labels) == [given]
 
 
-def test_every_two_photographs_shown_get_an_answer_and_the_better_judge_has_the_last_word(conn):
+def test_every_two_photographs_shown_get_an_answer_and_the_owner_has_the_last_word(conn):
     sonnet = said(((A, B),), ((A, B, C),))
     assert together.pairs(conn, [sonnet]) == {
         (A, B): (True, True), (A, C): (False, True), (B, C): (False, True)}
     owner = said((), ((A, B),), "owner", (A, B))
     for order in ([sonnet, owner], [owner, sonnet]):
         assert together.pairs(conn, order)[A, B] == (False, True)
+
+
+def test_what_two_agents_disagree_about_is_left_open(conn):
+    sonnet, opus = said(((A, B),), ((A, B, C),)), said((), ((A, B),), "opus")
+    for order in ([sonnet, opus], [opus, sonnet]):
+        assert together.pairs(conn, order) == {(A, B): (None, True), (A, C): (False, None), (B, C): (False, None)}
 
 
 def test_a_verdict_follows_a_photograph_to_the_file_its_tile_shows_now(conn):
