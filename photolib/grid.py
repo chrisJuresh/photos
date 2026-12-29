@@ -15,6 +15,9 @@
     POST /api/triage/*                                    the only writes there are
     GET  /api/triage/rebuild                              how the last one went
     POST /api/triage/rebuild                              enqueue one
+    GET  /people, /api/people, /api/people/faces          whose face is whose, `names`
+    GET  /f/<id>                                          one face
+    POST /api/people                                      the owner's answer about some
     GET  /add, /api/import*, POST /api/import/*           adding photos, `import_api`
 
 Everything except `/api/triage/*` is read-only, and those writes reach
@@ -78,7 +81,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
-from photolib import browse, db, import_api, pack, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
+from photolib import browse, db, import_api, names, pack, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
 from photolib.config import load, mid_path, pack_root, substrate_path, thumb_path
 from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
@@ -113,6 +116,7 @@ STATIC_ROUTES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/tune": ("index.html", "text/html; charset=utf-8"),
     "/add": ("index.html", "text/html; charset=utf-8"),
+    "/people": ("index.html", "text/html; charset=utf-8"),
     "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
     "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
     "/glass": ("glass.html", "text/html; charset=utf-8"),
@@ -137,6 +141,9 @@ MID_ROUTE = re.compile(r"^/m/([0-9a-f]{64})\.webp$")
 TEXTURES_QUERY = re.compile(
     r"s=([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,63})|l=([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,15})"
 )
+
+# One face, by its number in the catalog, which nothing but `/api/people` hands out.
+FACE_ROUTE = re.compile(r"^/f/([1-9][0-9]{0,17})\Z")
 
 LIMIT_VALUE = re.compile(r"^[0-9]{1,5}$")
 PHOTO_ID = re.compile(r"^[0-9]{1,18}$")
@@ -172,6 +179,8 @@ MAX_REBUILD_BODY = 1024
 REBUILD_ROUTE = "/api/triage/rebuild"
 STACK_ROUTE = "/api/stack"
 MAX_STACK_BODY = 512 * 1024
+PEOPLE_ROUTE = "/api/people"
+MAX_PEOPLE_BODY = 128 * 1024
 
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
@@ -596,6 +605,9 @@ class GridServer(ThreadingHTTPServer):
         self.imports = import_api.ImportJob(
             permitted=lambda: serves_config(self.roots), after=self.invalidate
         )
+        self.matcher = names.Matcher(
+            permitted=lambda: serves_config(self.roots), after=self.invalidate
+        )
         self.textures = pack.Reader(pack_root(roots.thumb_root))
         self.large_textures = pack.Reader(pack_root(roots.thumb_root), pack.LARGE)
         self._local = threading.local()
@@ -832,6 +844,12 @@ class GridHandler(BaseHTTPRequestHandler):
             self._tile(mid_path(self.server.roots.thumb_root, sha256), sha256)
         elif path == "/g":
             self._textures(query)
+        elif path == PEOPLE_ROUTE:
+            self._people()
+        elif path == f"{PEOPLE_ROUTE}/faces":
+            self._faces(query)
+        elif face := FACE_ROUTE.match(path):
+            self._face(int(face.group(1)))
         elif path == REBUILD_ROUTE:
             self._json(200, self.server.rebuild.status())
         elif path.startswith("/api/import"):
@@ -855,6 +873,8 @@ class GridHandler(BaseHTTPRequestHandler):
             self._reveal()
         elif path == STACK_ROUTE:
             self._fix_stack()
+        elif path == PEOPLE_ROUTE:
+            self._name()
         elif path == REBUILD_ROUTE:
             self._rebuild()
         elif path.startswith("/api/import/"):
@@ -895,6 +915,8 @@ class GridHandler(BaseHTTPRequestHandler):
         try:
             limit = parse_limit(params.get("limit", []))
             view = browse.parse(params, kinds=parse_kinds(params.get("kind", [])))
+            if view.people and not names.ready(self.server.connection()):
+                raise browse.BadFilter("person")
             cursor = browse.parse_cursor(
                 view.ordering, params.get("before", []), params.get("before_id", [])
             )
@@ -1093,6 +1115,55 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         self.server.restack()
         self._respond(204)
+
+    def _people(self) -> None:
+        """Everybody named, and the groups of faces nobody has named."""
+        conn = self.server.connection()
+        ready = names.ready(conn)
+        self._json(200, {
+            "ready": ready,
+            "people": names.everybody(conn) if ready else [],
+            "groups": names.groups(conn) if ready else [],
+            "matching": self.server.matcher.busy,
+            "failed": self.server.matcher.failed,
+        })
+
+    def _faces(self, query: str) -> None:
+        params = parse_qs(query)
+        which = [field for field in ("person", "grp") if field in params]
+        if len(which) != 1 or not PHOTO_ID.match(params[which[0]][-1]):
+            self._fail(400, "person")
+            return
+        conn = self.server.connection()
+        found = names.of(conn, **{which[0]: int(params[which[0]][-1])}) if names.ready(conn) else []
+        self._json(200, {"faces": found})
+
+    def _face(self, face: int) -> None:
+        conn = self.server.connection()
+        picture = names.crop(conn, face) if names.ready(conn) else None
+        if picture is None:
+            self._fail(404)
+            return
+        # Not kept for good: a face looked for again may take another's number.
+        self._respond(200, picture, (("Content-Type", "image/webp"), ("Cache-Control", "private, max-age=3600")))
+
+    def _name(self) -> None:
+        """One answer about whose faces these are: metadata in `state.sqlite3`, never a file."""
+        payload = self._json_body(MAX_PEOPLE_BODY)
+        if payload is None:
+            return
+        conn = self.server.connection()
+        if not names.ready(conn):
+            self._fail(409, "faces")
+            return
+        try:
+            person = names.apply(self.server.state_writer(), conn, payload)
+        except names.BadName as exc:
+            self._fail(400, exc.field)
+            return
+        self.server.invalidate()
+        self.server.matcher.soon()
+        self._json(200, {"person": person})
 
     def _rebuild(self) -> None:
         """Enqueue the rebuild and answer with its status. Never runs it here.

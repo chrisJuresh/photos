@@ -1,0 +1,263 @@
+"""The names the owner gives to faces: rows in `state.sqlite3`, never files.
+
+`photolib.faces` finds the faces, groups them and matches them to whoever is named; this is what
+the website reads of that and what it writes. An answer is about faces by photograph and spot,
+so it holds however they are grouped afterwards. The catalog is only ever read here.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+from photolib import rebuild
+
+# How sure a match is, by how alike the face is. Under the least that `faces.LIKELY` takes is
+# somebody whose face says too little, known by their build and clothes.
+SURE = 0.45  # not worth looking over again
+LIKELY = 0.38
+UNSURE = 0.25
+ACTIONS = ("name", "yes", "not", "nobody", "rename", "forget")
+MAX_FACES = 5000
+MAX_NAME = 60
+SHOWN = 12  # faces of a group drawn to know it by
+MAX_ID = 2**63 - 1
+
+# Whose each face is: what the owner said, else who it was matched to unless they said it is not
+# them. Joined to `person`, as somebody forgotten can still be in the catalog until it is matched again.
+WHOSE = """
+SELECT f.id, f.sha256, n.id AS person, s.one AS one, CASE WHEN s.spot IS NULL THEN f.sure END AS sure
+FROM main.face AS f
+LEFT JOIN state.face_said AS s ON s.sha256 = f.sha256 AND s.spot = f.spot
+JOIN state.person AS n ON n.id = CASE WHEN s.spot IS NULL THEN f.person ELSE s.person END
+WHERE s.spot IS NOT NULL OR NOT EXISTS (
+  SELECT 1 FROM state.face_not AS x WHERE x.sha256 = f.sha256 AND x.spot = f.spot AND x.person = f.person)
+"""
+
+# The faces nobody has answered for and nobody was matched to.
+_UNNAMED = f"""
+FROM main.face AS f JOIN main.photo AS p ON p.rep_sha256 = f.sha256
+WHERE f.grp IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM state.face_said AS s WHERE s.sha256 = f.sha256 AND s.spot = f.spot)
+  AND f.id NOT IN (SELECT id FROM ({WHOSE}))
+"""
+
+
+class BadName(ValueError):
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
+
+
+def ready(conn: sqlite3.Connection) -> bool:
+    """Whether there are faces to name: the hosted site has none, nor has a library never looked at."""
+    table = conn.execute("SELECT 1 FROM main.sqlite_master WHERE name = 'face'").fetchone()
+    return bool(table and conn.execute("SELECT 1 FROM main.face LIMIT 1").fetchone())
+
+
+# --- reading ------------------------------------------------------------------
+
+
+def everybody(conn: sqlite3.Connection) -> list[dict]:
+    """Everybody named, the one in most photographs first."""
+    people = {
+        person: {"id": person, "name": name, "photos": 0, "unsure": 0, "face": None}
+        for person, name in conn.execute("SELECT id, name FROM state.person")}
+    rows = conn.execute(f"""
+        SELECT person, count(DISTINCT w.sha256), sum(sure < ?) FROM ({WHOSE}) AS w
+        JOIN main.photo AS p ON p.rep_sha256 = w.sha256 GROUP BY person""", (SURE,))
+    for person, photos, unsure in rows:
+        people[person] |= {"photos": photos, "unsure": unsure or 0}
+    # The clearest of the faces the owner answered for.
+    for person, face, _ in conn.execute(f"""
+        SELECT w.person, w.id, max((w.one IS NOT NULL) * 1000 + f.clear * min(f.h * 8, 1))
+        FROM ({WHOSE}) AS w JOIN main.face AS f ON f.id = w.id GROUP BY w.person"""):
+        people[person]["face"] = face
+    return sorted(people.values(), key=lambda one: (-one["photos"], one["name"].casefold()))
+
+
+def groups(conn: sqlite3.Connection) -> list[dict]:
+    """The groups nobody has named, whoever looks like a friend first and then by size."""
+    found: dict[int, dict] = {}
+    for grp, face, sha256, friend, clear in conn.execute(
+        f"SELECT f.grp, f.id, f.sha256, f.friend, f.clear * min(f.h * 8, 1) {_UNNAMED} ORDER BY 5 DESC"
+    ):
+        one = found.setdefault(grp, {"grp": grp, "friend": False, "faces": [], "shas": set(), "count": 0})
+        one["friend"] |= bool(friend)
+        one["count"] += 1
+        # One face to a photograph, the clearest first.
+        if len(one["faces"]) < SHOWN and sha256 not in one["shas"]:
+            one["faces"].append(face)
+        one["shas"].add(sha256)
+    out = [{"grp": one["grp"], "friend": one["friend"], "faces": one["faces"], "count": one["count"],
+            "photos": len(one["shas"])} for one in found.values()]
+    return sorted(out, key=lambda one: (not one["friend"], -one["photos"], one["grp"]))
+
+
+def level(sure: float | None) -> str:
+    """How a face came to be somebody's: `said` by the owner, or matched."""
+    if sure is None:
+        return "said"
+    return "certain" if sure >= SURE else "likely" if sure >= LIKELY else "unsure" if sure >= UNSURE else "clothes"
+
+
+def of(conn: sqlite3.Connection, *, person: int | None = None, grp: int | None = None) -> list[dict]:
+    """Every face of somebody, the least sure first, or of an unnamed group, the vaguest first."""
+    if person is not None:
+        rows = conn.execute(f"""
+            SELECT w.id, w.sha256, w.sure, w.one FROM ({WHOSE}) AS w
+            JOIN main.photo AS p ON p.rep_sha256 = w.sha256 WHERE w.person = ?
+            ORDER BY w.one IS NOT NULL, coalesce(w.one, 0), w.sure, w.id""", (person,))
+        return [{"id": face, "s": sha256, "level": level(sure)} for face, sha256, sure, _ in rows]
+    rows = conn.execute(f"SELECT f.id, f.sha256 {_UNNAMED} AND f.grp = ? ORDER BY f.clear, f.id", (grp,))
+    return [{"id": face, "s": sha256} for face, sha256 in rows]
+
+
+def crop(conn: sqlite3.Connection, face: int) -> bytes | None:
+    row = conn.execute("SELECT crop FROM main.face WHERE id = ?", (face,)).fetchone()
+    return row and row[0]
+
+
+# --- matching, after something was said ---------------------------------------
+
+
+class Matcher:
+    """Runs `photolib.faces match` in the background after an answer, and once more if another
+    came meanwhile. It writes the catalog, which a request never does."""
+
+    def __init__(self, *, permitted: Callable[[], bool], after: Callable[[], None] = lambda: None,
+                 run=rebuild._spawn) -> None:
+        self._permitted, self._after, self._run = permitted, after, run
+        self._lock = threading.Lock()
+        self._asked = False
+        self.busy = False
+        self.failed = False
+
+    def soon(self) -> None:
+        with self._lock:
+            self._asked = True
+            if self.busy or not self._permitted():
+                return
+            self.busy = True
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def _work(self) -> None:
+        while True:
+            with self._lock:
+                if not self._asked:
+                    self.busy = False
+                    return
+                self._asked = False
+            try:
+                code = self._run(rebuild.REPO_ROOT, ("-m", "photolib.faces", "match"), lambda line: None)
+            except OSError:
+                code = 1
+            self.failed = code != 0
+            self._after()
+
+
+# --- writing ------------------------------------------------------------------
+
+
+def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict) -> int | None:
+    """Carry out one answer. Returns who it was about, where it was about somebody.
+
+    `{"action": "name", "name": <new or known>, "grp": <id> | "faces": [<id>, ...]}`
+    `{"action": "yes" | "not", "person": <id>, "faces": [...]}`
+    `{"action": "nobody", "grp": <id> | "faces": [...]}`     not somebody to be named
+    `{"action": "rename", "person": <id>, "name": ...}`      a name already used joins the two
+    `{"action": "forget", "person": <id>}`
+
+    `state` has `state.sqlite3` as its `main`; `catalog` is read to turn face ids into spots.
+    """
+    action = payload.get("action")
+    if action not in ACTIONS:
+        raise BadName("action")
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    person = _id(payload, "person") if action in ("yes", "not", "rename", "forget") else None
+    name = _name(payload.get("name")) if action in ("name", "rename") else None
+    whole = action in ("name", "nobody") and "grp" in payload
+    spots = _spots(catalog, payload, whole) if action not in ("rename", "forget") else []
+
+    state.execute("BEGIN IMMEDIATE")
+    try:
+        if person is not None and not state.execute("SELECT 1 FROM person WHERE id = ?", (person,)).fetchone():
+            raise BadName("person")
+        if action == "name":
+            state.execute("INSERT INTO person (name, created_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", (name, now))
+            person = state.execute("SELECT id FROM person WHERE name = ?", (name,)).fetchone()[0]
+        if action in ("name", "yes", "nobody"):
+            # What was said of one face stands when its whole group is answered for.
+            keep = "WHERE face_said.one = 0" if whole else ""
+            state.executemany(
+                "INSERT INTO face_said (sha256, spot, person, one, created_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(sha256, spot) DO UPDATE SET person = excluded.person, one = excluded.one, "
+                f"created_at = excluded.created_at {keep}",
+                [(sha256, spot, person, int(not whole), now) for sha256, spot in spots])
+            state.executemany("DELETE FROM face_not WHERE sha256 = ? AND spot = ? AND person = ?",
+                              [(sha256, spot, person) for sha256, spot in spots])
+        elif action == "not":
+            state.executemany("DELETE FROM face_said WHERE sha256 = ? AND spot = ? AND person = ?",
+                              [(sha256, spot, person) for sha256, spot in spots])
+            state.executemany("INSERT OR IGNORE INTO face_not VALUES (?, ?, ?, ?)",
+                              [(sha256, spot, person, now) for sha256, spot in spots])
+        elif action == "rename":
+            other = state.execute("SELECT id FROM person WHERE name = ? AND id <> ?", (name, person)).fetchone()
+            if other is None:
+                state.execute("UPDATE person SET name = ? WHERE id = ?", (name, person))
+            else:
+                state.execute("UPDATE face_said SET person = ? WHERE person = ?", (other[0], person))
+                state.execute("UPDATE OR IGNORE face_not SET person = ? WHERE person = ?", (other[0], person))
+                _drop(state, person)
+                person = other[0]
+        elif action == "forget":
+            state.execute("DELETE FROM face_said WHERE person = ?", (person,))
+            _drop(state, person)
+        state.execute("COMMIT")
+    except BaseException:
+        state.execute("ROLLBACK")
+        raise
+    return person
+
+
+def _drop(state: sqlite3.Connection, person: int) -> None:
+    state.execute("DELETE FROM face_not WHERE person = ?", (person,))
+    state.execute("DELETE FROM person WHERE id = ?", (person,))
+
+
+def _id(payload: dict, field: str) -> int:
+    value = payload.get(field)
+    if type(value) is not int or not 0 < value <= MAX_ID:
+        raise BadName(field)
+    return value
+
+
+def _name(value) -> str:
+    if not isinstance(value, str):
+        raise BadName("name")
+    name = " ".join(value.split())
+    if not name or len(name) > MAX_NAME or not name.isprintable():
+        raise BadName("name")
+    return name
+
+
+def _spots(catalog: sqlite3.Connection, payload: dict, whole: bool) -> list[tuple[str, int]]:
+    if whole:
+        found = catalog.execute(
+            f"SELECT f.sha256, f.spot {_UNNAMED} AND f.grp = ?", (_id(payload, "grp"),)).fetchall()
+        if not found:
+            raise BadName("grp")
+        return found
+    ids = payload.get("faces")
+    if (not isinstance(ids, list) or not 0 < len(ids) <= MAX_FACES
+            or any(type(one) is not int or not 0 < one <= MAX_ID for one in ids)):
+        raise BadName("faces")
+    found = []
+    for one in dict.fromkeys(ids):
+        row = catalog.execute("SELECT sha256, spot FROM main.face WHERE id = ?", (one,)).fetchone()
+        if row is None:
+            raise BadName("faces")
+        found.append(row)
+    return found

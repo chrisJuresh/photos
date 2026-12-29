@@ -91,6 +91,15 @@
   // tree keeps its own expansion state and App does not have to know it.
   let treeVersion = $state(0);
 
+  // The People page's way of showing somebody's photographs. Out of the address once read, as
+  // the filters are not in it.
+  function asked() {
+    const who = new URLSearchParams(location.search).get("person");
+    if (!who || !/^[1-9][0-9]*$/.test(who)) return {};
+    history.replaceState(null, "", location.pathname);
+    return { person: [who] };
+  }
+
   // --- the grid's own state ------------------------------------------------
   // The filter vocabulary, fetched once: the server builds it once per process
   // because it cannot change while a read-only process runs.
@@ -99,7 +108,7 @@
   // one nobody has touched, which is not the same as one narrowed to nothing —
   // and both mean "do not send it", so an untouched filter never reaches the URL.
   /** @type {Record<string, string[]>} */
-  let filters = $state({});
+  let filters = $state(asked());
   let sort = $state("newest");
   const dated = $derived(sort === "newest" || sort === "oldest");
   let mix = $state(restoreMix()); // how much each style counts in Best photos, remembered too
