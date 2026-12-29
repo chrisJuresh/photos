@@ -178,7 +178,7 @@ def test_a_step_that_cannot_start_is_a_failure_and_not_a_crash():
     status = settle(job, "failed")
 
     assert status["steps"][0]["state"] == "failed"
-    assert "snapshot" in status["error"]
+    assert STEPS[0][0] in status["error"]
 
 
 # -- the default runner, which is the thing the seam stands in for ----------

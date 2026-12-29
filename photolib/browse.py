@@ -66,6 +66,9 @@ MAX_VALUE_CHARS = 200
 
 STACK_ON = "on"
 
+# The kind `photolib.hosted` gives what was taken out there. Only its catalogue has any.
+OUT = "out"
+
 # What a stack is: `photolib.stacks` has the rules and stores one assignment per level;
 # `tests/test_stacks.py` asserts these are the levels it writes.
 LEVELS = {"subject": "Same subject", "row": "In a row", "day": "Same day"}
@@ -264,14 +267,19 @@ ENUMS: dict[str, dict[str, str]] = {
 COLUMNS: dict[str, str] = {"ext": "f.ext", "camera": "f.camera", "lens": "f.lens"}
 NULLABLE = frozenset({"camera", "lens"})
 
-# Who is in a photograph: somebody named, by id, or anybody the owner seems to know.
+# Who is in a photograph: somebody named, by id, anybody the owner seems to know, or any pet.
 FRIENDS = "friends"
-_PERSON = re.compile(r"^(friends|[1-9][0-9]{0,17})\Z")
+PETS = "pets"
+_PERSON = re.compile(r"^(friends|pets|[1-9][0-9]{0,17})\Z")
 _WITH = f"f.sha256 IN (SELECT sha256 FROM ({names.WHOSE}) WHERE person IN ({{}}))"
-_WITH_FRIENDS = f"""f.sha256 IN (
-  SELECT a.sha256 FROM main.face AS a WHERE a.friend = 1 AND NOT EXISTS (
-    SELECT 1 FROM state.face_said AS b WHERE b.sha256 = a.sha256 AND b.spot = a.spot AND b.person IS NULL)
-  UNION SELECT sha256 FROM ({names.WHOSE}))"""
+_NOBODY = """NOT EXISTS (
+    SELECT 1 FROM state.face_said AS b WHERE b.sha256 = a.sha256 AND b.spot = a.spot AND b.person IS NULL)"""
+_WITH_ANY = {
+    FRIENDS: f"""f.sha256 IN (
+  SELECT a.sha256 FROM main.face AS a WHERE a.friend = 1 AND a.animal IS NULL AND {_NOBODY}
+  UNION SELECT sha256 FROM ({names.WHOSE}) WHERE animal IS NULL)""",
+    PETS: f"f.sha256 IN (SELECT a.sha256 FROM main.face AS a WHERE a.animal IS NOT NULL AND {_NOBODY})",
+}
 
 _YEAR = re.compile(r"^[0-9]{4}$")
 _DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
@@ -319,7 +327,7 @@ class Query:
     stack: bool = False
     level: str = DEFAULT_LEVEL
     day: str | None = None  # YYYY-MM-DD, one calendar day
-    people: tuple[str, ...] = ()  # `FRIENDS`, or the ids of `state.person`
+    people: tuple[str, ...] = ()  # `FRIENDS`, `PETS`, or the ids of `state.person`
     mix: tuple[tuple[str, int], ...] = ()  # the sliders moved, on the sorts `best` scores
 
     @property
@@ -503,10 +511,9 @@ def where(query: Query) -> tuple[list[str], list]:
         params += _day_range(query.day)
 
     if query.people:
-        ids = [int(value) for value in query.people if value != FRIENDS]
+        ids = [int(value) for value in query.people if value not in _WITH_ANY]
         parts = [_WITH.format(_placeholders(len(ids)))] if ids else []
-        if FRIENDS in query.people:
-            parts.append(_WITH_FRIENDS)
+        parts += [term for value, term in _WITH_ANY.items() if value in query.people]
         terms.append(" OR ".join(parts))
         params += ids
 
@@ -618,7 +625,7 @@ def assignment_sql(query: Query) -> tuple[str, list]:
 _ORDERED = {
     "res": ("huge", "large", "medium", "small", "icon"),
     "size": ("over100mb", "20to100mb", "5to20mb", "1to5mb", "under1mb"),
-    "kind": ("image", "image,video", "video", "raw_image"),
+    "kind": ("image", "image,video", "video", "raw_image", OUT),
     "taste": ("top10", "top25", "bottom25"),
     "people": ("nobody", "one", "two", "more"),
     "gps": ("yes", "no"),
@@ -634,6 +641,7 @@ LABELS: dict[str, dict[str, str]] = {
         "image,video": "Photos and videos",
         "video": "Videos only",
         "raw_image": "RAW only",
+        OUT: "Taken out",
     },
     "orient": {
         "landscape": "Landscape",
@@ -698,7 +706,7 @@ HINTS: dict[str, str] = {
            "failed have none.",
     "taste": "Scored by a model that learned from what you put on Instagram. "
              "Videos have no score.",
-    "person": "Anybody you named, and anybody who looks like a friend.",
+    "person": "Anybody you named, anybody who looks like a friend, and pets.",
     "people": "How many people a photograph is of. Passers-by do not count.",
     "pair": "Phase 5 collapsed 13,840 RAW+JPEG pairs into one tile each.",
     "dup": "Frames that hash the same at the shipped threshold of 2, which is "
@@ -751,11 +759,12 @@ def _who(conn) -> list[dict]:
     """Everybody who can be asked for by name, after all of them and whoever else looks known."""
     if not names.ready(conn):
         return []
-    friends = conn.execute(
-        f"SELECT count(*) FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256 WHERE {_WITH_FRIENDS}"
-    ).fetchone()[0]
+    any_of = {value: conn.execute(
+        f"SELECT count(*) FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256 WHERE {term}"
+    ).fetchone()[0] for value, term in _WITH_ANY.items()}
     return [
-        {"value": FRIENDS, "label": "Anyone you know", "count": friends},
+        *({"value": value, "label": label, "count": any_of[value]}
+          for value, label in ((FRIENDS, "Anyone you know"), (PETS, "Any pet")) if any_of[value]),
         *({"value": str(one["id"]), "label": one["name"], "count": one["photos"]}
           for one in names.everybody(conn) if one["photos"]),
     ]
@@ -846,7 +855,7 @@ def facets(conn) -> dict:
         "dimensions": [
             {
                 "name": name,
-                "title": TITLES[name],
+                "title": "Videos and taken out" if name == "kind" and OUT in tally["kind"] else TITLES[name],
                 "hint": HINTS.get(name),
                 "one": name in ONE_OF,
                 # `month` is the one dimension with no tally: it is derived from
@@ -891,6 +900,8 @@ def _media(kinds: dict[str, int]) -> dict[str, int]:
         choices |= {"image,video": stills + video, "video": video}
     if raw:
         choices["raw_image"] = raw
+    if out := kinds.get(OUT):
+        choices[OUT] = out
     return choices
 
 

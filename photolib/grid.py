@@ -78,9 +78,11 @@ import argparse
 import base64
 import json
 import re
+import socket
 import sqlite3
 import sys
 import threading
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -98,7 +100,7 @@ DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review AP
 # filter, so the later facets in `photolib.browse` extended that contract instead
 # of renegotiating it. It still parses here because its one irregularity is its
 # own: `image` means still photography and expands to cover raw.
-KINDS = frozenset({"image", "raw_image", "video"})
+KINDS = frozenset({"image", "raw_image", "video", browse.OUT})
 DEFAULT_KINDS = ("image", "raw_image")
 
 DEFAULT_LIMIT = 500
@@ -803,6 +805,10 @@ class GridServer(ThreadingHTTPServer):
         return conn
 
 
+# How long a refused client has to stop sending and read why.
+REFUSED_SECONDS = 1.0
+
+
 class GridHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 30
@@ -810,6 +816,7 @@ class GridHandler(BaseHTTPRequestHandler):
     sys_version = ""
 
     server: GridServer
+    _refused = False
 
     # -- plumbing ---------------------------------------------------------
 
@@ -852,6 +859,24 @@ class GridHandler(BaseHTTPRequestHandler):
     def _refuse_body(self) -> None:
         """Refuse without reading the body, so close rather than desynchronise."""
         self.close_connection = True
+        self._refused = True
+
+    def finish(self) -> None:
+        """Let a refusal arrive: closing on unread bytes resets the connection, and the client loses it.
+
+        What still comes is thrown away, until the client hangs up or its time is over.
+        """
+        if self._refused:
+            until = time.monotonic() + REFUSED_SECONDS
+            try:
+                self.connection.shutdown(socket.SHUT_WR)
+                while (left := until - time.monotonic()) > 0:
+                    self.connection.settimeout(left)
+                    if not self.connection.recv(65536):
+                        break
+            except OSError:  # it hung up, or its time is over
+                pass
+        super().finish()
 
     # -- routing ----------------------------------------------------------
 

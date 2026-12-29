@@ -17,6 +17,7 @@
   import { api } from "./api.js";
 
   const STEPS = {
+    website: "Ask the website what was taken out",
     snapshot: "Back up your decisions",
     tiles: "Rebuild the grid",
     stacks: "Group the stacks",
@@ -103,7 +104,7 @@
       {running ? "Show progress" : status.state === "failed" ? "It failed. Details" : "Last run"}
     </button>
   {/if}
-  <p class="note">Excluded files leave the grid only when you apply. Your files are not touched.</p>
+  <p class="note">Excluded files, and photos you took out on the website, leave the grid only when you apply. Your files are not touched.</p>
 </section>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->

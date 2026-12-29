@@ -85,6 +85,8 @@ MODEL_FILES = (
     "checkpoints/scrfd_10g_bnkps.onnx",
     "checkpoints/lvface_b_glint360k.onnx",
     "checkpoints/adaface_ir101_webface12m.safetensors",
+    "checkpoints/avito_siglip2_giant_vision.safetensors",
+    "checkpoints/photolib_pets_1.pth",
 )
 MODEL_CODE = (
     "facebookresearch_dinov2_main",

@@ -1836,18 +1836,43 @@ def test_the_expected_origin_is_not_derived_from_the_host_header(grid):
 
 
 def test_reveal_requires_a_json_content_type(grid):
-    # The body is declared and not sent: the refusal comes before it is read, and closing
-    # on unread bytes can reset the connection before the client has seen the answer.
     status, _, _ = http_request(
         grid.port,
         "POST",
         "/api/reveal",
         headers=(("Origin", f"http://127.0.0.1:{grid.port}"), ("Content-Type", "text/plain")),
         body=b'{"id": 1}',
-        send_body=False,
     )
     assert status == 415
     assert grid.spawns == []
+
+
+def test_a_refusal_arrives_though_the_body_was_still_being_sent(grid):
+    """Closing on bytes nobody read resets the connection, and Windows then drops the answer."""
+    with socket.create_connection(("127.0.0.1", grid.port), timeout=10) as client:
+        client.sendall((
+            f"POST /api/reveal HTTP/1.1\r\nHost: 127.0.0.1:{grid.port}\r\n"
+            "Origin: http://evil.example\r\nContent-Length: 200000\r\n\r\n").encode())
+        for _ in range(4):
+            time.sleep(0.05)
+            client.sendall(b"x" * 50000)
+        answer = b""
+        while more := client.recv(65536):
+            answer += more
+    assert answer.startswith(b"HTTP/1.1 403 ")
+
+
+def test_a_refused_client_that_never_finishes_is_not_waited_for(grid):
+    with socket.create_connection(("127.0.0.1", grid.port), timeout=10) as client:
+        client.sendall((
+            f"POST /api/reveal HTTP/1.1\r\nHost: 127.0.0.1:{grid.port}\r\n"
+            "Origin: http://evil.example\r\nContent-Length: 200000\r\n\r\n").encode())
+        until = time.monotonic() + 8
+        with pytest.raises(OSError):
+            while time.monotonic() < until:  # it trickles, and the server still hangs up
+                client.sendall(b"x")
+                time.sleep(0.05)
+    assert time.monotonic() < until
 
 
 def test_the_body_budget_is_enforced_before_the_body_is_read(grid):
@@ -2071,7 +2096,7 @@ def test_the_rebuild_status_is_readable_before_anything_has_run(grid):
     status = get_json(grid.port, "/api/triage/rebuild")
 
     assert status["state"] == "idle"
-    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks", "faces", "pack"]
+    assert [step["name"] for step in status["steps"]] == ["website", "snapshot", "tiles", "stacks", "faces", "pack"]
 
 
 def test_a_server_on_temporary_databases_may_not_rebuild(grid):
@@ -2143,6 +2168,7 @@ def test_the_rebuild_reports_each_steps_output(make_grid):
     status = wait_for_rebuild(grid)
 
     assert [step["log"] for step in status["steps"]] == [
+        ["ran photolib.taken_out"],
         ["ran photolib.pipeline.backup_state"],
         ["ran photolib.pipeline.group"],
         ["ran photolib.stacks"],

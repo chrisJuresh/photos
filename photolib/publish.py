@@ -324,8 +324,8 @@ _SITE = r"""
 command -v crontab >/dev/null || { echo "the server has no cron" >&2; exit 1; }
 new=$1/app.new
 rm -rf -- "$new"
-mkdir -p "$new" "$1/data" "$1/sessions"
-chmod 700 "$1" "$1/data" "$1/sessions"
+mkdir -p "$new" "$1/data" "$1/sessions" "$1/out"
+chmod 700 "$1" "$1/data" "$1/sessions" "$1/out"
 tar -xf - -C "$new" --no-same-owner
 [ -f "$new/.complete" ] || { echo "the transfer was cut short" >&2; exit 1; }
 rm -rf -- "$1/app.old"
