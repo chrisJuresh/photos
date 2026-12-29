@@ -30,6 +30,21 @@
             "statusMessage": "Checking this worktree is this session's"
           }
         ]
+      },
+      {
+        "matcher": "Read|mcp__.*__(navigate|preview_start|browser_batch)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/hidden-photos.py"
+            ],
+            "timeout": 30,
+            "statusMessage": "Checking Claude may look at this"
+          }
+        ]
       }
     ],
     "SessionStart": [

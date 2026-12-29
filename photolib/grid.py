@@ -19,6 +19,11 @@
     GET  /f/<id>                                          one face
     POST /api/people                                      the owner's answer about some
     GET  /add, /api/import*, POST /api/import/*           adding photos, `import_api`
+    GET  /out, /api/out?list=                             what was triaged out, `hidden`
+    GET  /o/<sha256>.webp                                 one of those, and never kept
+    POST /api/out {"photos": [...], "hidden": true}       those Claude may not look at
+
+No address here sends a picture of a photograph marked on `/out`: see `photolib.hidden`.
 
 Everything except `/api/triage/*` is read-only, and those writes reach
 `state.sqlite3` through a connection that cannot see the catalog — see
@@ -81,7 +86,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
-from photolib import browse, db, import_api, names, pack, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
+from photolib import browse, db, hidden, import_api, names, pack, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
 from photolib.config import load, mid_path, pack_root, substrate_path, thumb_path
 from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
@@ -117,6 +122,7 @@ STATIC_ROUTES = {
     "/tune": ("index.html", "text/html; charset=utf-8"),
     "/add": ("index.html", "text/html; charset=utf-8"),
     "/people": ("index.html", "text/html; charset=utf-8"),
+    "/out": ("index.html", "text/html; charset=utf-8"),
     "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
     "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
     "/glass": ("glass.html", "text/html; charset=utf-8"),
@@ -136,6 +142,10 @@ THUMB_ROUTE = re.compile(r"^/t/([0-9a-f]{64})\.webp$")
 SUBSTRATE_ROUTE = re.compile(r"^/d/([0-9a-f]{64})\.webp$")
 # And the one between, for a tile that is too large for its thumbnail.
 MID_ROUTE = re.compile(r"^/m/([0-9a-f]{64})\.webp$")
+# A triaged-out photograph for `/out`: its thumbnail, or with `?large` the best there is.
+OUT_PICTURE = re.compile(r"^/o/([0-9a-f]{64})\.webp$")
+# Every address that names the photograph it is a picture of.
+ANY_PICTURE = re.compile(r"^/[tdmo]/([0-9a-f]{64})\.webp$")
 
 # The whole query string of /g: 1 to 64 hashes, or 1 to 16 for the large ones, and nothing else.
 TEXTURES_QUERY = re.compile(
@@ -181,6 +191,8 @@ STACK_ROUTE = "/api/stack"
 MAX_STACK_BODY = 512 * 1024
 PEOPLE_ROUTE = "/api/people"
 MAX_PEOPLE_BODY = 128 * 1024
+OUT_ROUTE = "/api/out"
+MAX_OUT_BODY = 1024 * 1024
 
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
@@ -228,6 +240,8 @@ class Roots:
     photos_root: Path
     # The by-day tree of hardlinks. None: reveal the vault objects themselves.
     days_root: Path | None = None
+    # The owner's own state, when `state_db` is a copy of it: a mark in either counts.
+    marks_db: Path | None = None
 
     @classmethod
     def from_config(cls) -> Roots:
@@ -241,6 +255,7 @@ class Roots:
             reveal_root=config.reveal_root,
             photos_root=config.photos_root,
             days_root=config.days_root,
+            marks_db=config.state_db,
         )
 
 
@@ -582,6 +597,8 @@ class GridServer(ThreadingHTTPServer):
     # server that has stopped, and Linux leaves them to try again a second later.
     request_queue_size = 128
 
+    _marks: hidden.Marks | None = None  # the hosted site has none: what it has was never triaged out
+
     # http.server sets this to 1. On Windows SO_REUSEADDR does not mean what it
     # means on POSIX: it lets a second process bind the same address and take
     # over connections. Silently.
@@ -616,6 +633,7 @@ class GridServer(ThreadingHTTPServer):
         self._assignments: dict[browse.Query, tuple] = {}
         self._totals_lock = threading.Lock()
         super().__init__(address, handler)
+        self._marks = hidden.Marks(roots.state_db, *([roots.marks_db] if roots.marks_db else []))
         port = self.server_address[1]
         # Literal, built after binding. The Origin check compares against this
         # too and never derives an expected origin from the Host header, which
@@ -746,6 +764,20 @@ class GridServer(ThreadingHTTPServer):
         with self._totals_lock:
             self._assignments.clear()
 
+    def hide(self, payload: dict) -> list[str]:
+        """Mark some, or take the mark off, before another picture is sent."""
+        return hidden.mark(self.state_writer(), self.connection(), payload)
+
+    @property
+    def hidden(self) -> frozenset[str]:
+        """The photographs no picture may be sent of."""
+        return self._marks.now() if self._marks else frozenset()
+
+    def server_close(self) -> None:
+        super().server_close()
+        if self._marks:
+            self._marks.close()
+
     def state_writer(self) -> sqlite3.Connection:
         """This thread's write connection -- to `state.sqlite3` and nothing else.
 
@@ -825,8 +857,15 @@ class GridHandler(BaseHTTPRequestHandler):
 
         thumbnail = THUMB_ROUTE.match(path)
         substrate = SUBSTRATE_ROUTE.match(path)
-        if path in STATIC_ROUTES:
+        named = ANY_PICTURE.match(path)
+        if named and named.group(1) in self.server.hidden:
+            self._fail(403, "hidden")
+        elif path in STATIC_ROUTES:
             self._static(path)
+        elif out := OUT_PICTURE.match(path):
+            self._out_picture(out.group(1), large=query == "large")
+        elif path == OUT_ROUTE:
+            self._out(query)
         elif path == "/api/photos":
             self._photos(query)
         elif path == "/api/facets":
@@ -835,13 +874,13 @@ class GridHandler(BaseHTTPRequestHandler):
             self._day(query)
         elif thumbnail:
             sha256 = thumbnail.group(1)
-            self._tile(thumb_path(self.server.roots.thumb_root, sha256), sha256)
+            self._tile(thumb_path(self.server.roots.thumb_root, sha256), sha256, keep=not query)
         elif substrate:
             sha256 = substrate.group(1)
-            self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256)
+            self._tile(substrate_path(self.server.roots.substrate_root, sha256), sha256, keep=not query)
         elif mid := MID_ROUTE.match(path):
             sha256 = mid.group(1)
-            self._tile(mid_path(self.server.roots.thumb_root, sha256), sha256)
+            self._tile(mid_path(self.server.roots.thumb_root, sha256), sha256, keep=not query)
         elif path == "/g":
             self._textures(query)
         elif path == PEOPLE_ROUTE:
@@ -875,6 +914,8 @@ class GridHandler(BaseHTTPRequestHandler):
             self._fix_stack()
         elif path == PEOPLE_ROUTE:
             self._name()
+        elif path == OUT_ROUTE:
+            self._hide()
         elif path == REBUILD_ROUTE:
             self._rebuild()
         elif path.startswith("/api/import/"):
@@ -935,7 +976,14 @@ class GridHandler(BaseHTTPRequestHandler):
                 self.server.assignment(view) if view.stack else None
             ),
         )
-        self._json(200, payload)
+        self._json(200, self._told(payload, payload["photos"]))
+
+    def _told(self, payload: dict, photos: list[dict]) -> dict:
+        """With which of `photos` are hidden. A browser may have kept a picture of one from before,
+        so the client must not use its ordinary address: see `pictures.js`."""
+        shown = {frame["s"] for photo in photos for frame in (photo, *photo.get("m", ()))}
+        back = shown & self.server.hidden
+        return {**payload, "hidden": sorted(back)} if back else payload
 
     def _day(self, query: str) -> None:
         """One day, by `day=` or by a `photo=` taken on it, and its non-empty neighbours."""
@@ -962,13 +1010,14 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         self._json(200, browse.around(conn, day, kinds))
 
-    def _tile(self, path: Path, sha256: str) -> None:
+    def _tile(self, path: Path, sha256: str, keep: bool = True) -> None:
         """One content-addressed webp off the NVMe: a thumbnail or a substrate.
 
         The two tiers differ only in which root the caller resolved the sha
         against — the caching, the revalidation and the 404 are the same answer
         to the same question, so they are one handler rather than a near-clone.
-        Which root applies is fixed by the route that matched, before anything
+        With any query it is not kept by the browser, for a page that cannot say whether the
+        photograph is hidden. Which root applies is fixed by the route that matched, before anything
         touches the disk, and neither tier ever falls back to the other.
         """
         etag = f'"{sha256}"'
@@ -989,7 +1038,7 @@ class GridHandler(BaseHTTPRequestHandler):
                 ("Content-Type", "image/webp"),
                 # Safe only because the name is the content hash. F47 is this
                 # header on a URL that means "whatever is current".
-                ("Cache-Control", "private, max-age=31536000, immutable"),
+                ("Cache-Control", "private, max-age=31536000, immutable" if keep else "no-store"),
                 ("ETag", etag),
             ),
         )
@@ -1002,7 +1051,12 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         small, large = asked.groups()
         reader = self.server.textures if small else self.server.large_textures
-        tiles = reader.read((small or large).split("."))
+        asked_for = (small or large).split(".")
+        kept_back = self.server.hidden
+        tiles = [
+            None if sha256 in kept_back else tile
+            for sha256, tile in zip(asked_for, reader.read(asked_for))
+        ]
         flags = bytes(tile is not None for tile in tiles)
         self._respond(
             200,
@@ -1060,7 +1114,7 @@ class GridHandler(BaseHTTPRequestHandler):
         except triage_api.Refused as exc:
             self._fail(exc.status, exc.field)
             return
-        self._json(status, payload)
+        self._json(status, self._told(payload, payload["photos"]) if "photos" in payload else payload)
 
     def _triage_write(self, path: str) -> None:
         """The only write in the process, and the only one there will be.
@@ -1083,8 +1137,11 @@ class GridHandler(BaseHTTPRequestHandler):
         conn = self.server.connection()
         try:
             if wanted := import_api.PICTURE.match(path):
+                if wanted.group(2) in self.server.hidden:
+                    self._fail(403, "hidden")
+                    return
                 found = import_api.picture(conn, self.server.roots, *wanted.groups())
-                self._tile(found, wanted.group(2)) if found else self._fail(404)
+                self._tile(found, wanted.group(2), keep=False) if found else self._fail(404)
                 return
             payload = import_api.read(path, self.server)
         except import_api.Refused as exc:
@@ -1136,16 +1193,22 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         conn = self.server.connection()
         found = names.of(conn, **{which[0]: int(params[which[0]][-1])}) if names.ready(conn) else []
-        self._json(200, {"faces": found})
+        self._json(200, self._told({"faces": found}, found))
 
     def _face(self, face: int) -> None:
         conn = self.server.connection()
-        picture = names.crop(conn, face) if names.ready(conn) else None
+        picture = None
+        if names.ready(conn):
+            row = conn.execute("SELECT sha256 FROM main.face WHERE id = ?", (face,)).fetchone()
+            if row and row[0] in self.server.hidden:
+                self._fail(403, "hidden")
+                return
+            picture = names.crop(conn, face)
         if picture is None:
             self._fail(404)
             return
-        # Not kept for good: a face looked for again may take another's number.
-        self._respond(200, picture, (("Content-Type", "image/webp"), ("Cache-Control", "private, max-age=3600")))
+        # Not kept: whose photograph it is from may be hidden, and a number may become another face's.
+        self._respond(200, picture, (("Content-Type", "image/webp"), ("Cache-Control", "no-store")))
 
     def _name(self) -> None:
         """One answer about whose faces these are: metadata in `state.sqlite3`, never a file."""
@@ -1164,6 +1227,45 @@ class GridHandler(BaseHTTPRequestHandler):
         self.server.invalidate()
         self.server.matcher.soon()
         self._json(200, {"person": person})
+
+    def _out(self, query: str) -> None:
+        """Some of what was triaged out."""
+        params = {name: values[-1] for name, values in parse_qs(query).items()}
+        try:
+            found = hidden.page(
+                self.server.connection(), params.get("list", ""), params.get("after"), params.get("after_sha")
+            )
+        except hidden.BadRequest as exc:
+            self._fail(400, exc.field)
+            return
+        self._json(200, found)
+
+    def _out_picture(self, sha256: str, large: bool) -> None:
+        """Not kept by the browser, so that marking one leaves no copy there."""
+        roots = self.server.roots
+        paths = [thumb_path(roots.thumb_root, sha256)]
+        if large:
+            paths.insert(0, substrate_path(roots.substrate_root, sha256))
+        for path in paths:
+            try:
+                body = path.read_bytes()
+            except OSError:
+                continue
+            self._respond(200, body, (("Content-Type", "image/webp"), ("Cache-Control", "no-store")))
+            return
+        self._fail(404)
+
+    def _hide(self) -> None:
+        """Whether Claude may look at some photographs: metadata in `state.sqlite3`, never a file."""
+        payload = self._json_body(MAX_OUT_BODY)
+        if payload is None:
+            return
+        try:
+            files = self.server.hide(payload)
+        except hidden.BadRequest as exc:
+            self._fail(400, exc.field)
+            return
+        self._json(200, {"photos": files, "hidden": payload["hidden"], "marked": len(self.server.hidden)})
 
     def _rebuild(self) -> None:
         """Enqueue the rebuild and answer with its status. Never runs it here.
@@ -1297,6 +1399,7 @@ def main(argv: list[str] | None = None) -> int:
         reveal_root=args.reveal_root or roots.reveal_root,
         photos_root=args.photos_root or roots.photos_root,
         days_root=roots.days_root,
+        marks_db=roots.marks_db,
     )
 
     server = serve(roots, args.port)

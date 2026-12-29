@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import socket
 import sqlite3
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from photolib import restore_state
+from photolib import hidden, restore_state
 from photolib.pipeline import backup_state
 from photolib.restore_state import RestoreRefused, restore
 
@@ -184,3 +185,15 @@ def test_the_listing_is_newest_first(tmp_path):
         "state-20260803T090000Z.sqlite3",
         "state-20260801T000000Z.sqlite3",
     ]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows alone refuses to replace an open file")
+def test_a_state_another_server_reads_is_not_replaced(snapshot, migrated, closed_port):
+    _, state_db = migrated
+    reader = hidden.Marks(state_db)
+    reader.now()
+    with pytest.raises(RestoreRefused, match="another"):
+        restore(snapshot, state_db, port=closed_port)
+    assert rule_count(state_db) == 5 and not list(state_db.parent.glob("*.incoming"))
+    reader.close()
+    assert restore(snapshot, state_db, port=closed_port)["triage_rule"] == 3

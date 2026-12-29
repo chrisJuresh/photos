@@ -2,6 +2,7 @@ import "./app.css";
 import { mount } from "svelte";
 import AddPhotos from "./add/AddPhotos.svelte";
 import App from "./App.svelte";
+import Out from "./out/Out.svelte";
 import People from "./people/People.svelte";
 import { apply } from "./lib/glass.js";
 import { restore } from "./lib/theme.js";
@@ -13,6 +14,6 @@ import { restore } from "./lib/theme.js";
 restore();
 apply();
 
-const pages = { "/add": AddPhotos, "/people": People };
+const pages = { "/add": AddPhotos, "/people": People, "/out": Out };
 
 mount(pages[location.pathname] ?? App, { target: document.getElementById("app") });
