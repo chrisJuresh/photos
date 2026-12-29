@@ -86,6 +86,7 @@ def everything(site) -> list[str]:
     return [
         "/bundle.js", "/bundle.css", "/api/photos", "/api/photos?stack=on", "/api/facets",
         "/api/day?day=2024-01-01", f"/p/384/{site.sha}", "/index.html", "/data/key.json",
+        "/cards.js", f"/cards/{site.sha}",
     ]
 
 
@@ -148,6 +149,30 @@ def test_stacks_and_their_corrections_come_along(site):
     assert stack["s"] == first[:16]
     assert {frame["s"] for frame in stack["m"]} == {first[:16], second[:16]}
     assert third[:16] + "-alone" in {photo["k"] for photo in json.loads(body)["photos"]}
+
+
+def test_many_cards_come_in_one_answer(site):
+    shas = [row[1][: publish.SHORT] for row in site.rows[:3]]
+    for sha, picture in zip(shas, (b"one", b"three" * 60)):
+        name = sealed.picture_name(site.key, sha, 160)
+        (site.data / name).parent.mkdir(parents=True, exist_ok=True)
+        (site.data / name).write_bytes(sealed.seal(site.key, name, picture))
+    cookie = site.cookie()
+
+    whole = site.ask("GET", f"/cards/{shas[1]},{shas[0]}", cookie=cookie)
+    assert whole.status == 200
+    assert whole.body == (300).to_bytes(4, "big") + b"three" * 60 + (3).to_bytes(4, "big") + b"one"
+    assert "immutable" in whole.getheader("Cache-Control") and "private" in whole.getheader("Cache-Control")
+
+    # One that is not there is empty, and the answer is not kept, for it may come yet.
+    part = site.ask("GET", f"/cards/{shas[2]},{shas[0]}", cookie=cookie)
+    assert part.body == bytes(4) + (3).to_bytes(4, "big") + b"one"
+    assert part.getheader("Cache-Control") == "private, no-store"
+
+    most = ",".join([shas[0]] * hosted.MAX_CARDS)
+    assert site.ask("GET", f"/cards/{most}", cookie=cookie).status == 200
+    for path in (f"/cards/{most},{shas[0]}", "/cards/", f"/cards/{shas[0]},", f"/cards/{shas[0]},../../key.json"):
+        assert site.ask("GET", path, cookie=cookie).status == 404, path
 
 
 def test_nothing_may_be_kept_by_a_cache_in_between(site):

@@ -149,7 +149,7 @@ Screenshots stay in the scratchpad: never in git, a PR, an artifact or anything 
 cd ui && npm run check && npm run build
 ```
 
-`photolib/static/bundle.{js,css}` are build output and are committed, so the server runs without
+`photolib/static/bundle.{js,css}` and `cards.js` are build output and are committed, so the server runs without
 node. Edit `ui/src`, rebuild, and commit both. The build refuses to run in the main checkout. No
 literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `style:` directives.
 

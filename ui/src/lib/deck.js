@@ -15,7 +15,6 @@ const UNDER = 18; // how far it goes on below the top of the cover, whose corner
 const RADIUS = 5;
 const CORNER = 24; // as far along a card as its corner's shadow is any different
 const DRAW_MS = 3; // of a frame, for the decks out of sight that have their pictures now
-const AT_ONCE = 40; // and at a time, which leaves the covers their share of the connection
 
 // As app.css has it for a tile's own cards: the front one sets off first.
 const OPEN_MS = 380;
@@ -75,14 +74,15 @@ function castOf(light, dpr) {
   return cast;
 }
 
-/** @param {(s: string) => string} address where one's small picture is
- * @param {(el: HTMLElement) => boolean} seen whether a deck's canvas is in the window
- * @param {number} most how many pictures to keep. A third of them may be for decks to come. */
-export function createDecks(address, seen, most) {
+/** @param {{ address: (s: string) => string, online: boolean, seen: (el: HTMLElement) => boolean,
+ *   most: number }} from where one card's picture is, whether this is the hosted site, whether a
+ *   deck's canvas is in the window, and how many pictures to keep */
+export function createDecks({ address, online, seen, most }) {
   const kept = new Map(); // hash -> its picture, the longest unused first
-  const coming = new Map(); // hash -> {halt, decks} waiting for it
-  const failed = new Set(); // hashes not to ask for again until a deck wants them
-  let queue = []; // hashes to fetch when there is room, the nearest first
+  const wanted = new Map(); // hash -> the decks waiting for its picture
+  const images = new Map(); // hash -> the image that is bringing it
+  let worker = null; // `cards.js`, from when it is first of use
+  let broken = false;
   const dirty = new Set();
   const moving = new Set();
   const all = new Set(); // those that show anything
@@ -106,53 +106,59 @@ export function createDecks(address, seen, most) {
     });
   }
 
-  // One that is `urgent` is an image, as its cover is: the browser has those of the last visit
-  // in memory, and then it is in when this returns. The others are decoded beside the page.
-  async function fetchOne(s, decks, urgent = false) {
-    const halt = new AbortController();
-    let picture = null;
-    let img = null;
-    if (urgent) {
-      img = new Image();
-      img.fetchPriority = "low"; // than the covers
-      img.src = address(s);
-      if (img.complete && img.naturalWidth) {
-        keep(s, img);
-        return;
-      }
-      halt.signal.addEventListener("abort", () => img.removeAttribute("src"));
-    }
-    coming.set(s, { halt, decks });
-    try {
-      if (img) {
-        await img.decode();
-        picture = img;
-      } else {
-        const answer = await fetch(address(s), { priority: "low", signal: halt.signal });
-        if (answer.ok) picture = await createImageBitmap(await answer.blob());
-      }
-    } catch {
-      // Called off, or not to be had: the card stays its cover's colour.
-    }
-    if (halt.signal.aborted) return;
-    coming.delete(s);
-    if (picture) keep(s, picture);
-    else failed.add(s);
-    goOn();
-    for (const deck of decks) deck.came(s);
-  }
-
   function keep(s, picture) {
-    failed.delete(s);
     kept.set(s, picture);
     if (kept.size > most) kept.delete(kept.keys().next().value);
   }
 
-  function goOn() {
-    while (queue.length && coming.size < AT_ONCE) {
-      const s = queue.shift();
-      if (!has(s) && !coming.has(s) && !failed.has(s)) fetchOne(s, new Set());
+  // It is in, or is not to be had.
+  function tell(s) {
+    const decks = wanted.get(s);
+    wanted.delete(s);
+    for (const deck of decks ?? []) deck.came(s);
+  }
+
+  // The worker, or null if there is none to be had.
+  function helper() {
+    if (worker || broken) return worker;
+    worker = new Worker(online ? "/cards.js" : "/cards.js?home");
+    worker.onmessage = ({ data }) => {
+      for (const [s, picture] of data) {
+        if (picture) keep(s, picture);
+        else if (wanted.has(s)) bringNow(s);
+        if (kept.has(s)) tell(s);
+      }
+    };
+    worker.onerror = () => {
+      broken = true;
+      worker = null;
+      for (const s of [...wanted.keys()]) {
+        bringNow(s);
+        if (kept.has(s)) tell(s);
+      }
+    };
+    return worker;
+  }
+
+  // As an image, as its cover is: the browser has those of the last visit in memory, and then
+  // it is in when this returns.
+  function bringNow(s) {
+    if (images.has(s)) return;
+    const img = new Image();
+    img.fetchPriority = "low"; // than the covers
+    img.src = address(s);
+    if (img.complete && img.naturalWidth) {
+      keep(s, img);
+      return;
     }
+    images.set(s, img);
+    const done = (is) => {
+      if (images.get(s) !== img) return; // called off
+      images.delete(s);
+      if (is) keep(s, img);
+      tell(s); // without one the card stays its cover's colour
+    };
+    img.decode().then(() => done(true), () => done(false));
   }
 
   // Whether it is in. It counts as just used, if so.
@@ -164,12 +170,29 @@ export function createDecks(address, seen, most) {
     return true;
   }
 
-  // Whether it is in. If not, `deck` is told when it is.
-  function ask(s, deck, urgent) {
-    if (has(s)) return true;
-    if (coming.has(s)) coming.get(s).decks.add(deck);
-    else fetchOne(s, new Set([deck]), urgent);
-    return kept.has(s);
+  // Which of these are not in. `deck` is told when each is. `among` says which others to fetch
+  // them with, and without that they are wanted at once.
+  function ask(list, deck, among = null) {
+    let lacking = list.filter((s) => !has(s));
+    const help = lacking.length && among ? helper() : null;
+    if (!help) lacking.forEach(bringNow);
+    lacking = lacking.filter((s) => !kept.has(s));
+    for (const s of lacking) {
+      if (!wanted.has(s)) wanted.set(s, new Set());
+      wanted.get(s).add(deck);
+    }
+    if (help) help.postMessage({ need: lacking, list: among() });
+    return lacking;
+  }
+
+  // `deck` does not want it any more.
+  function drop(s, deck) {
+    const decks = wanted.get(s);
+    decks?.delete(deck);
+    if (!decks || decks.size) return;
+    wanted.delete(s);
+    images.get(s)?.removeAttribute("src");
+    images.delete(s);
   }
 
   /** One for a tile, which shows nothing until `show`. */
@@ -293,30 +316,21 @@ export function createDecks(address, seen, most) {
     }
 
     function forget() {
-      for (const s of waiting) {
-        const one = coming.get(s);
-        if (!one) continue;
-        one.decks.delete(deck);
-        if (one.decks.size) continue;
-        one.halt.abort();
-        coming.delete(s);
-      }
+      for (const s of waiting) drop(s, deck);
       waiting.clear();
     }
 
     return {
       el,
-      /** Stand `frames` behind a cover `w` by `h`, whose average colour is `tint`. `urgent` is
-       * for one in the window. */
-      show(frames, w, h, look, tint, urgent = false) {
+      /** Stand `frames` behind a cover `w` by `h`, whose average colour is `tint`. `among`
+       * is for one out of the window: what its pictures may be fetched with. */
+      show(frames, w, h, look, tint, among = null) {
         forget();
         now = { frames, w, h, look, tint: tint ?? [0.12, 0.12, 0.14] };
         el.hidden = false;
         all.add(deck);
         [goal, began, from] = [0, 0, frames.map(() => 0)];
-        for (const { s } of frames) {
-          if (!ask(s, deck, urgent)) waiting.add(s);
-        }
+        for (const s of ask(frames.map(({ s }) => s), deck, among)) waiting.add(s);
         // Now and not in the next frame, or it would be a blank one.
         draw(performance.now(), waiting.size > 0);
       },
@@ -361,29 +375,26 @@ export function createDecks(address, seen, most) {
 
   return {
     create,
-    /** Fetch the pictures of decks that are coming, the nearest first, and no longer those that
-     * were coming the last time and are not now. */
-    ahead(list) {
-      const near = new Set(list.slice(0, most / 3));
-      for (const [s, { halt, decks }] of coming) {
-        if (decks.size || near.has(s)) continue;
-        halt.abort();
-        coming.delete(s);
-      }
-      queue = [...near];
-      goOn();
+    /** Fetch these lists of pictures before there are decks for them, the nearest first, and
+     * have those that are `close` ready to draw. What was coming the last time and is not now is
+     * called off. `first` is before the covers, for a sheet that is moving.
+     * @param {{ list: string[], close: boolean }[]} lists */
+    ahead(lists, first = false) {
+      if (!lists.length && !worker) return;
+      const needs = lists.flatMap(({ list, close }) => (close ? list.filter((s) => !has(s)) : []));
+      helper()?.postMessage({ lists: lists.map(({ list }) => list), needs, first });
     },
     /** Resolves when all of these are in, or are not to be had. */
     ready(list) {
       return new Promise((done) => {
-        const left = new Set(list);
+        const left = new Set();
         const waiter = {
           came(s) {
             left.delete(s);
             if (!left.size) done();
           },
         };
-        for (const s of list) if (ask(s, waiter, true)) left.delete(s);
+        for (const s of ask(list, waiter)) left.add(s);
         if (!left.size) done();
       });
     },
@@ -393,9 +404,7 @@ export function createDecks(address, seen, most) {
     },
     destroy() {
       cancelAnimationFrame(frame);
-      queue = [];
-      for (const { halt } of coming.values()) halt.abort();
-      coming.clear();
+      worker?.terminate();
       kept.clear();
     },
   };

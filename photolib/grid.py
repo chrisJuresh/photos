@@ -103,7 +103,7 @@ DEFAULT_LIMIT = 500
 MAX_LIMIT = 1000
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-# `bundle.js` and `bundle.css` are built from `ui/src` by `npm run build` and
+# `bundle.js`, `cards.js` and `bundle.css` are built from `ui/src` by `npm run build` and
 # committed, so the server runs from a clean checkout with no node toolchain.
 # `index.html` is hand-written and is not a build output.
 #
@@ -125,6 +125,7 @@ STATIC_ROUTES = {
     "/out": ("index.html", "text/html; charset=utf-8"),
     "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
     "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
+    "/cards.js": ("cards.js", "text/javascript; charset=utf-8"),
     "/glass": ("glass.html", "text/html; charset=utf-8"),
     "/glass.css": ("glass.css", "text/css; charset=utf-8"),
     "/glass.js": ("glass.js", "text/javascript; charset=utf-8"),
