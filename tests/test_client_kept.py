@@ -34,8 +34,17 @@ def test_a_picture_is_found_in_its_pack():
 
 @needs_node
 def test_each_offer_holds_every_smaller_size():
-    offered = call(KEPT, "offers", {"768": 30, "160": 1, "1536": 100, "384": 10})
+    told = {"photos": ["a"], "bytes": {"768": 30, "160": 1, "1536": 100, "384": 10}}
+    offered = call(KEPT, "offers", call(KEPT, "sizesOf", told))
     assert offered == [{"edge": 384, "bytes": 11}, {"edge": 768, "bytes": 41}, {"edge": 1536, "bytes": 141}]
+
+
+@needs_node
+def test_a_photograph_with_none_at_its_own_size_is_not_asked_for():
+    told = {"photos": ["a", "video", "b"], "bytes": {"full": 900, "160": 1}, "without": ["video"]}
+    small, full = call(KEPT, "sizesOf", told)
+    assert (small["edge"], small["photos"]) == (160, ["a", "video", "b"])
+    assert (full["bytes"], full["photos"]) == (900, ["a", "b"])  # last, being the largest
 
 
 @needs_node
@@ -45,9 +54,9 @@ def test_another_size_stands_in_the_next_larger_first():
 
 @needs_node
 def test_no_request_is_for_more_than_the_server_answers():
-    for edge in hosted.EDGES:
+    for edge in (*hosted.EDGES, 1 << 20):  # the last as any larger
         size = call(KEPT, "atOnce", edge)
         assert 0 < size <= hosted.MAX_CARDS
         ids = ["0" * 16] * size
-        assert hosted.MANY.fullmatch(f"/many/{edge}/{','.join(ids)}")
+        assert hosted.MANY.fullmatch(f"/many/{edge if edge in hosted.EDGES else 'full'}/{','.join(ids)}")
     assert [len(one) for one in call(KEPT, "batches", list(range(10)), 4)] == [4, 4, 2]

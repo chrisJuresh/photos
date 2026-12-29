@@ -10,7 +10,8 @@
     GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px, or `full`
     GET  /cards/<id>,<id>...  many of the 160px ones, for the cards behind the stacks
     GET  /many/<edge>/<id>,<id>...    many of any size, for a phone that keeps them
-    GET  /api/pictures        every photograph's id, and about how much each size of them all is
+    GET  /api/pictures        every photograph's id, about how much each size of them all is, and
+                              `without`, those that have no `full` one, once any has
     GET  /api/mark            which catalogue and which release this is, so that a phone knows
                               whether what it keeps still holds
     GET  /manifest.webmanifest, /icon-*.png      what a phone installs it by; anybody may see them
@@ -50,12 +51,13 @@ from cryptography.exceptions import InvalidTag
 from photolib import browse, fullsize, grid, sealed, taken_out
 
 EDGES = (160, 384, 768, 1536)
-PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, (*EDGES, fullsize.FULL))))
+_SIZES = "|".join(map(str, (*EDGES, fullsize.FULL)))
+PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % _SIZES)
 CARD_EDGE = EDGES[0]
 MAX_CARDS = 64  # to a request
 _LIST = r"([0-9a-f]{16}(?:,[0-9a-f]{16}){0,%d})" % (MAX_CARDS - 1)
 CARDS = re.compile("/cards/" + _LIST)
-MANY = re.compile(r"/many/(%s)/" % "|".join(map(str, EDGES)) + _LIST)
+MANY = re.compile(r"/many/(%s)/" % _SIZES + _LIST)
 WEIGHED = 400  # pictures of each size, to say how much all of them are
 KEY_FILE = "key.json"
 CATALOG_FILE = "catalog"
@@ -323,6 +325,15 @@ class HostedServer(grid.GridServer):
             self._weights = mark, weights
         return self._weights[1]
 
+    def full_sizes(self, key: bytes, photos: list[str]) -> dict[str, int]:
+        """How many bytes each is at its own size, of those that are here. Looked up each time:
+        `publish` goes on sending them for hours after the catalogue."""
+        found = {}
+        for sha in photos:
+            with contextlib.suppress(FileNotFoundError):
+                found[sha] = (self.data / sealed.picture_name(key, sha, fullsize.FULL)).stat().st_size
+        return found
+
     def picture(self, key: bytes, edge: int | str, sha: str) -> bytes | None:
         name = sealed.picture_name(key, sha, edge)
         try:
@@ -492,7 +503,7 @@ class HostedHandler(grid.GridHandler):
             self._cards(key, CARD_EDGE, asked[1].split(","))
             return
         if asked := MANY.fullmatch(path):
-            self._cards(key, int(asked[1]), asked[2].split(","), kept=False)
+            self._cards(key, asked[1], asked[2].split(","), kept=False)
             return
         if path in self.server.assets:
             body, content_type = self.server.assets[path]
@@ -522,7 +533,11 @@ class HostedHandler(grid.GridHandler):
             self._day(query)
         elif path == "/api/pictures":
             photos = self.server.photographs()
-            self._json(200, {"photos": photos, "bytes": self.server.weights(key, photos)})
+            told = {"photos": photos, "bytes": self.server.weights(key, photos)}
+            if full := self.server.full_sizes(key, photos):
+                told["bytes"] = {**told["bytes"], fullsize.FULL: sum(full.values())}
+                told["without"] = [sha for sha in photos if sha not in full]
+            self._json(200, told)
         else:
             self._json(200, self.server.facets())
 
@@ -548,7 +563,7 @@ class HostedHandler(grid.GridHandler):
             ("Cache-Control", "private, max-age=31536000, immutable"),
         ))
 
-    def _cards(self, key: bytes, edge: int, shas: list[str], kept: bool = True) -> None:
+    def _cards(self, key: bytes, edge: int | str, shas: list[str], kept: bool = True) -> None:
         """Each picture after its length in four bytes, which is 0 for one that is not here. A
         scroll goes past hundreds of these a second, and one by one they come too late. Not `kept`
         by the browser are those that the page keeps itself."""

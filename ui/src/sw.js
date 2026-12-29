@@ -10,10 +10,10 @@
 // It answers nothing but what a signed-in page was given. Signing out has the browser drop all of
 // it (`Clear-Site-Data`), this included.
 
-import { LISTED, SHELL, answersIn, instead, listsIn, places, shellIn } from "./lib/kept.js";
+import { LISTED, SHELL, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
 import { openSize, sizesKept } from "./lib/packs.js";
 
-const PICTURE = /^\/p\/(\d+)\/([0-9a-f]{16})$/;
+const PICTURE = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/;
 const CARDS = /^\/cards\/([0-9a-f,]+)$/;
 const ANSWERS = ["/api/photos", "/api/facets", "/api/day"];
 const MOST_ANSWERS = 200; // every setting of a Style slider is another one
@@ -258,7 +258,7 @@ sw.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const asked = PICTURE.exec(pathname);
   const list = CARDS.exec(pathname);
-  if (asked) event.respondWith(picture(request, Number(asked[1]), asked[2]));
+  if (asked) event.respondWith(picture(request, edgeOf(asked[1]), asked[2]));
   else if (list) event.respondWith(cards(request, list[1].split(",")));
   else if (ANSWERS.includes(pathname)) event.respondWith(answer(event, pathname + search));
   else if (SHELL.includes(pathname)) event.respondWith(shell(request, pathname));

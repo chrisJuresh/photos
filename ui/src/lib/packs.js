@@ -5,8 +5,10 @@
 // Each size has a folder and in it an index, which says what each pack holds, in order:
 // `[{name, ids, sizes}]`. It is written after the packs it names, so it never says too much.
 
+import { edgeOf, nameOf } from "./kept.js";
+
 const INDEX = "index.json";
-const FOLDER = /^pictures-(\d+)$/;
+const FOLDER = /^pictures-(\d+|full)$/;
 
 const folders = () => navigator.storage.getDirectory();
 
@@ -14,8 +16,8 @@ const folders = () => navigator.storage.getDirectory();
 export async function sizesKept() {
   const found = [];
   for await (const name of /** @type {any} */ (await folders()).keys()) {
-    const edge = Number(FOLDER.exec(name)?.[1]);
-    if (edge) found.push(edge);
+    const size = FOLDER.exec(name)?.[1];
+    if (size) found.push(edgeOf(size));
   }
   return found;
 }
@@ -23,7 +25,7 @@ export async function sizesKept() {
 /** One size's folder and what is in it.
  * @param {number} edge @param {{create?: boolean}} [options] */
 export async function openSize(edge, { create = false } = {}) {
-  const folder = await (await folders()).getDirectoryHandle(`pictures-${edge}`, { create });
+  const folder = await (await folders()).getDirectoryHandle(`pictures-${nameOf(edge)}`, { create });
   let packs = [];
   try {
     packs = JSON.parse(await (await (await folder.getFileHandle(INDEX)).getFile()).text());
@@ -34,7 +36,7 @@ export async function openSize(edge, { create = false } = {}) {
 }
 
 /** @param {number} edge */
-export const dropSize = async (edge) => (await folders()).removeEntry(`pictures-${edge}`, { recursive: true });
+export const dropSize = async (edge) => (await folders()).removeEntry(`pictures-${nameOf(edge)}`, { recursive: true });
 
 async function write(folder, name, data) {
   const file = await (await folder.getFileHandle(name, { create: true })).createWritable();
