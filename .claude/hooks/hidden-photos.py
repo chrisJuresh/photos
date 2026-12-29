@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Claude does not open a photograph the owner marked as never to be looked at.
+"""Claude does not open a photograph that is hidden from it.
 
-The owner marks them on the website's `/out` page: see `photolib/hidden.py`. This runs before
-Claude reads a file or opens an address, and refuses a marked one wherever it is: a preview and a
+That is every one the owner marked on the website's `/out` page, and everything a triage rule took
+out: see `photolib/hidden.py`. This runs before Claude reads a file or opens an address, and refuses
+a hidden one wherever it is: a preview and a
 vault object have the sha256 in their name, and any other picture is known by its contents, so a
 copy elsewhere under another name is refused too.
 
-It cannot know a picture made from a marked one. CLAUDE.md covers those.
+It cannot know a picture made from a hidden one. CLAUDE.md covers those.
 
 With no library on this computer it refuses nothing. With one it cannot read, it refuses pictures.
 """
@@ -30,20 +31,37 @@ PICTURES = frozenset(
 )
 
 
-def marked() -> frozenset[str]:
-    config = Path(os.environ.get("PHOTOLIB_CONFIG") or Path(__file__).resolve().parents[2] / "config.toml")
-    if not config.is_file():
-        return frozenset()
-    state = Path(tomllib.loads(config.read_text(encoding="utf-8"))["state_db"])
-    if not state.is_file():
-        return frozenset()
-    conn = sqlite3.connect(f"{state.as_uri()}?mode=ro", uri=True, timeout=5)
-    try:
-        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'claude_hidden'").fetchone():
-            return frozenset()
-        return frozenset(row[0] for row in conn.execute("SELECT sha256 FROM claude_hidden"))
-    finally:
-        conn.close()
+class Library:
+    """What is hidden, read from the two databases `config.toml` names. Nothing, where there are none."""
+
+    def __init__(self) -> None:
+        self.marked: frozenset[str] = frozenset()
+        self._catalog = None
+        config = Path(os.environ.get("PHOTOLIB_CONFIG") or Path(__file__).resolve().parents[2] / "config.toml")
+        if not config.is_file():
+            return
+        named = tomllib.loads(config.read_text(encoding="utf-8"))
+        state, catalog = Path(named["state_db"]), Path(named["catalog_db"])
+        if state.is_file():
+            conn = self._open(state)
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'claude_hidden'").fetchone():
+                self.marked = frozenset(row[0] for row in conn.execute("SELECT sha256 FROM claude_hidden"))
+            if catalog.is_file():
+                self._catalog = self._open(catalog)
+                self._catalog.execute("ATTACH DATABASE ? AS state", (f"{state.as_uri()}?mode=ro",))
+
+    @staticmethod
+    def _open(path: Path) -> sqlite3.Connection:
+        return sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)
+
+    def hides(self, sha256: str) -> bool:
+        if sha256 in self.marked:
+            return True
+        return self._catalog is not None and self._catalog.execute(
+            "SELECT 1 FROM file AS f WHERE f.sha256 = ? AND f.state = 'excluded' AND (NOT EXISTS (SELECT 1 "
+            "FROM state.triage_override AS o WHERE o.sha256 = f.sha256 AND o.decision = 'exclude') OR EXISTS "
+            "(SELECT 1 FROM promotion AS p WHERE p.sha256 = f.sha256 AND p.decided_by LIKE 'rule %'))", (sha256,)
+        ).fetchone() is not None
 
 
 def target(tool_input: dict, cwd: str) -> tuple[str, Path | None]:
@@ -72,19 +90,18 @@ def refusal(tool_input: dict, cwd: str) -> str | None:
     if not picture and not named:
         return None
     try:
-        hidden = marked()
-        if not hidden:
-            return None
-        found = any(one in hidden for one in named)
+        library = Library()
+        found = any(library.hides(one) for one in named)
         if not found and picture:
             with open(path, "rb") as handle:
-                found = hashlib.file_digest(handle, "sha256").hexdigest() in hidden
+                found = library.hides(hashlib.file_digest(handle, "sha256").hexdigest())
     except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
-        return f"Cannot tell whether the owner marked this never to be looked at ({type(exc).__name__}), so it stays shut."
+        return f"Cannot tell whether this is hidden from Claude ({type(exc).__name__}), so it stays shut."
     if not found:
         return None
     return (
-        "The owner marked this photograph as one Claude must never look at unless it is blurred or censored. "
+        "This photograph is hidden from Claude: the owner marked it, or a triage rule took it out. It must never "
+        "be looked at unless it is blurred or censored. "
         "Do not open it, or a copy, crop or contact sheet of it, in any other way. If the work needs it, "
         "`python -m photolib.hidden blur <file> <new file>` makes a copy that may be looked at."
     )

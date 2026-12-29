@@ -1,13 +1,16 @@
 """What was triaged out, and which photographs Claude must never look at as they are.
 
     python -m photolib.hidden                     how many are marked
+    python -m photolib.hidden why <id> ...        why each was triaged out, without looking at it
     python -m photolib.hidden blur <file> <out>   a copy too blurred to make anything out in
 
-The owner marks them on `/out`, and only the owner does. A mark is a row in `state.sqlite3`, by
-sha256, never a file. What it does:
+Everything a rule took out is hidden from Claude, always: the owner said so of the whole list. Of the
+rest the owner marks them on `/out`, and only the owner does. A mark is a row in `state.sqlite3`, by
+sha256, never a file. What being hidden does:
 
-  * the website sends no picture of a marked photograph from any address, so no page and no
-    screenshot can show one. A page has its ThumbHash, about 30 bytes of blur;
+  * the website sends no picture of a hidden photograph from any address, so no page and no
+    screenshot can show one. A page has its ThumbHash, about 30 bytes of blur. The one exception
+    is `/o/<sha256>.webp?show`, which `/out` asks for while the owner has switched on seeing them;
   * `.claude/hooks/hidden-photos.py` refuses to let Claude open one, wherever the file is;
   * whatever draws pictures for Claude leaves them out: `photolib.verdicts`.
 
@@ -19,10 +22,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import re
 import sqlite3
 import sys
 import threading
+from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,21 +57,47 @@ class BadRequest(ValueError):
 
 
 def marked(conn: sqlite3.Connection, schema: str = "state") -> frozenset[str]:
-    """Every sha256 Claude may not look at."""
+    """Every sha256 the owner marked. What a rule took out is hidden too: `allowed` knows both."""
     if not conn.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE name = '{TABLE}'").fetchone():
         return frozenset()
     return frozenset(row[0] for row in conn.execute(f"SELECT sha256 FROM {schema}.{TABLE}"))
 
 
+_BY_HAND = "SELECT 1 FROM state.triage_override AS o WHERE o.sha256 = f.sha256 AND o.decision = 'exclude'"
+# Taking one out by hand as well changes nothing: it is still what a rule took out.
+_RULED = (
+    f"f.state = 'excluded' AND (NOT EXISTS ({_BY_HAND}) OR EXISTS "
+    "(SELECT 1 FROM promotion AS p WHERE p.sha256 = f.sha256 AND p.decided_by LIKE 'rule %'))"
+)
+
+
+def ruled(conn: sqlite3.Connection, photos: Iterable[str]) -> set[str]:
+    """Those of `photos` that a rule took out, so that Claude may never look at them."""
+    return {row[0] for row in conn.execute(
+        # CROSS, or SQLite reads every excluded file to answer for one.
+        f"SELECT f.sha256 FROM json_each(?) AS one CROSS JOIN file AS f ON f.sha256 = one.value WHERE {_RULED}",
+        (json.dumps(list(photos)),))}
+
+
+def allowed(conn: sqlite3.Connection, photos: Iterable[str]) -> list[str]:
+    """Those of `photos` that Claude may look at. For whatever draws pictures for it."""
+    photos = list(photos)
+    found = marked(conn) | ruled(conn, photos)
+    return [one for one in photos if one not in found]
+
+
 class Marks:
-    """The marks in several state databases together, as they are at this moment.
+    """What is hidden, at this moment, by the marks in several state databases together.
 
     A server on a copy of the state goes by the owner's marks in the real one too, and by one
     made a moment ago in another process. Asking whether anything changed takes microseconds.
     """
 
-    def __init__(self, *states: Path) -> None:
+    def __init__(self, catalog: Path, *states: Path) -> None:
         self._lock = threading.Lock()
+        self._catalog = sqlite3.connect(
+            f"{catalog.as_uri()}?mode=ro", uri=True, check_same_thread=False, isolation_level=None)
+        self._catalog.execute("ATTACH DATABASE ? AS state", (f"{states[0].as_uri()}?mode=ro",))
         self._conns = [
             sqlite3.connect(f"{state.as_uri()}?mode=ro", uri=True, check_same_thread=False, isolation_level=None)
             for state in {path.resolve() for path in states} if state.is_file()
@@ -82,28 +113,34 @@ class Marks:
                 self._seen = seen
             return self._found
 
+    def among(self, photos: Iterable[str]) -> set[str]:
+        """Those of `photos` no picture may be sent of: marked, or taken out by a rule."""
+        photos = set(photos)
+        found = photos & self.now()
+        with self._lock:
+            return found | ruled(self._catalog, photos - found)
+
     def close(self) -> None:
         with self._lock:
-            for conn in self._conns:
+            for conn in (self._catalog, *self._conns):
                 conn.close()
 
 
 # --- what the page shows ---------------------------------------------------------
 
-_BY_HAND = "SELECT 1 FROM state.triage_override AS o WHERE o.sha256 = f.sha256 AND o.decision = 'exclude'"
 _DATED = "coalesce(f.taken_at, '-')"
 
 # Each list: which files, and what they are in order of, the highest first. What a rule took
 # is mostly caches and icons, so there the largest come first.
 LISTS = {
-    "picked": (f"f.kind IS NOT NULL AND EXISTS ({_BY_HAND})", _DATED),
+    "picked": (f"f.kind IS NOT NULL AND EXISTS ({_BY_HAND}) AND NOT ({_RULED})", _DATED),
     "rules": (
-        f"f.state = 'excluded' AND f.kind IS NOT NULL AND f.thumbhash IS NOT NULL AND NOT EXISTS ({_BY_HAND})",
+        f"{_RULED} AND f.kind IS NOT NULL AND f.thumbhash IS NOT NULL",
         "max(coalesce(f.width, 0), coalesce(f.height, 0))",
     ),
     "marked": (f"EXISTS (SELECT 1 FROM state.{TABLE} AS c WHERE c.sha256 = f.sha256)", _DATED),
 }
-_NO_PREVIEW = f"f.state = 'excluded' AND f.kind IS NOT NULL AND f.thumbhash IS NULL AND NOT EXISTS ({_BY_HAND})"
+_NO_PREVIEW = f"{_RULED} AND f.kind IS NOT NULL AND f.thumbhash IS NULL"
 
 
 def _cursor(which: str, key: str | None, sha256: str | None) -> tuple | None:
@@ -141,7 +178,7 @@ def page(
                 "s": sha256, "k": kind, "w": width, "h": height,
                 "th": base64.b64encode(blur).decode("ascii") if blur else None,
                 "name": path.replace("/", "\\").rpartition("\\")[2] if path else None,
-                "hidden": sha256 in found,
+                "hidden": which == "rules" or sha256 in found,
             }
             for sha256, kind, width, height, blur, _, path in rows
         ],
@@ -229,6 +266,35 @@ def carry(old: Path, new: Path) -> None:
             conn.executemany(f"INSERT OR IGNORE INTO {TABLE} VALUES (?, ?)", found)
 
 
+# --- why ---------------------------------------------------------------------------
+
+
+def why(conn: sqlite3.Connection, start: str) -> str:
+    """What is recorded about one file being triaged out, from its sha256 or how that starts."""
+    if not re.fullmatch(r"[0-9a-f]{8,64}", start):
+        return "not an ID: they are 64 of 0-9 and a-f, and the first 8 will do"
+    rows = conn.execute(
+        "SELECT f.state, (SELECT min(path) FROM origin WHERE sha256 = f.sha256), p.decided_by, o.created_at "
+        "FROM file AS f LEFT JOIN promotion AS p ON p.sha256 = f.sha256 "
+        "LEFT JOIN state.triage_override AS o ON o.sha256 = f.sha256 AND o.decision = 'exclude' "
+        "WHERE f.sha256 >= ? AND f.sha256 < ? LIMIT 2", (start, f"{start}g")).fetchall()  # "g" is after every digit
+    if len(rows) != 1:
+        return "more than one file starts like that" if rows else "no such file"
+    state, path, rule, by_hand = rows[0]
+    if state == "excluded" and (rule or "").startswith("rule "):
+        reason = f"taken out by {rule}"
+    elif by_hand is not None:
+        with_it = conn.execute(
+            "SELECT count(*) FROM state.triage_override WHERE decision = 'exclude' AND substr(created_at, 1, 16) = ?",
+            (by_hand[:16],)).fetchone()[0]
+        reason = f"taken out by hand at {by_hand}, one of {with_it:,} in that minute. No reason was recorded"
+    elif state == "excluded":
+        reason = "taken out by a rule, and which was not recorded"
+    else:
+        reason = "not triaged out"
+    return f"{path or 'no name'}: {reason}"
+
+
 # --- a copy that may be looked at --------------------------------------------------
 
 
@@ -247,7 +313,9 @@ def blur(source: Path, target: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m photolib.hidden", description=__doc__.splitlines()[0])
-    copy = parser.add_subparsers(dest="command").add_parser("blur", help="write a blurred copy")
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("why", help="why files were triaged out").add_argument("ids", nargs="+")
+    copy = commands.add_parser("blur", help="write a blurred copy")
     copy.add_argument("source", type=Path)
     copy.add_argument("target", type=Path)
     args = parser.parse_args(argv)
@@ -259,7 +327,11 @@ def main(argv: list[str] | None = None) -> int:
     from photolib import db
 
     with closing(db.connect(read_only=True)) as conn:
-        print(f"{len(marked(conn)):,} files Claude may not look at")
+        if args.command == "why":
+            for one in args.ids:
+                print(f"{one}  {why(conn, one.lower())}")
+            return 0
+        print(f"{len(marked(conn)):,} files marked, besides everything a rule took out")
     return 0
 
 
