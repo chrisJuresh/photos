@@ -79,6 +79,23 @@ def test_a_wrong_face_is_taken_away_and_stays_away(library):
     assert whose(library) == {"Ann": library.ann[:2]}
 
 
+def test_what_was_wrongly_taken_for_somebody_is_kept_to_look_at_and_can_be_put_back(library):
+    ann = answer(library, action="name", name="Ann", faces=library.ann[:1])
+    bob = answer(library, action="name", name="Bob", faces=library.bob[:1])
+    assert names.not_them(library, ann) == []
+    answer(library, action="not", person=ann, faces=library.ann[1:])
+    assert sorted(face["id"] for face in names.not_them(library, ann)) == library.ann[1:]
+    assert names.not_them(library, bob) == []
+    answer(library, action="yes", person=ann, faces=library.ann[1:2])
+    assert [face["id"] for face in names.not_them(library, ann)] == library.ann[2:]
+    assert whose(library)["Ann"] == library.ann[:2]
+    # Not Bob, but Ann: once the two are one person, it is theirs.
+    answer(library, action="not", person=bob, faces=library.ann[:1])
+    answer(library, action="rename", person=bob, name="Ann")
+    assert [face["id"] for face in names.not_them(library, ann)] == library.ann[2:]
+    assert library.ann[0] in whose(library)["Ann"]
+
+
 def test_nobody_is_offered_again_and_does_not_count_as_known(library):
     grp = names.groups(library)[1]["grp"]
     library.execute("UPDATE face SET friend = 1")
@@ -187,9 +204,16 @@ def test_the_website_names_and_then_filters(make_grid):  # noqa: F811
     assert {photo["s"] for photo in photos} == set(shas)
     who = next(d for d in get_json(grid.port, "/api/facets")["dimensions"] if d["name"] == "person")
     assert [(option["label"], option["count"]) for option in who["options"]] == [("Anyone you know", 2), ("Ann", 2)]
-    listed = get_json(grid.port, f"/api/people/faces?person={answered['person']}")["faces"]
+    about = get_json(grid.port, f"/api/people/faces?person={answered['person']}")
+    listed = about["faces"]
+    assert about["wrong"] == []
     status, headers, picture = http_request(grid.port, "GET", f"/f/{listed[0]['id']}")
     assert (status, headers["Content-Type"], picture) == (200, "image/webp", b"\x01\x02")
+
+    assert post(grid, {"action": "not", "person": answered["person"], "faces": [listed[0]["id"]]})[0] == 200
+    about = get_json(grid.port, f"/api/people/faces?person={answered['person']}")
+    assert about["wrong"] == [{"id": listed[0]["id"], "s": listed[0]["s"]}]
+    assert [face["id"] for face in about["faces"]] == [listed[1]["id"]]
 
     assert http_request(grid.port, "GET", "/f/999")[0] == 404
     assert http_request(grid.port, "GET", "/api/people/faces?person=x")[0] == 400
