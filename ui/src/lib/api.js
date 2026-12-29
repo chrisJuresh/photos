@@ -1,6 +1,8 @@
 // Every call the client makes, in one place, plus the two guards that keep a
 // 250 ms endpoint usable behind a text field.
 
+import { holdBack } from "./pictures.js";
+
 // Only undefined and null are dropped, never the empty string. `ext = ''` is a
 // real predicate covering 641,764 paths in this corpus — the files with no
 // extension — and treating "" as absent would make screen 2's largest row the
@@ -33,7 +35,10 @@ async function get(path, params = {}) {
     const body = await response.json().catch(() => ({}));
     throw new Error(`${path} ${response.status}${body.error ? " (" + body.error + ")" : ""}`);
   }
-  return response.json();
+  const body = await response.json();
+  // Before anything can ask for a picture of what is in it. `/api/out` says it photo by photo.
+  if (Array.isArray(body.hidden)) holdBack(body.hidden);
+  return body;
 }
 
 async function post(path, payload) {
@@ -43,6 +48,7 @@ async function post(path, payload) {
     body: JSON.stringify(payload),
   });
   if (response.status === 204) return null;
+  if (response.status === 401) location.replace("/login");
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(`${path} ${response.status}${body.error ? " (" + body.error + ")" : ""}`);
@@ -109,8 +115,15 @@ export const api = {
   faces: (params) => get("/api/people/faces", params),
   name: (answer) => post("/api/people", answer),
 
+  // What was triaged out, a page at a time, and which of it Claude may never look at.
+  out: (params) => get("/api/out", params),
+  hide: (photos, hidden) => post("/api/out", { photos, hidden }),
+
   /** Correct a stack; the bodies are built in `fixes.js`. */
   fixStack: (fix) => post("/api/stack", fix),
+
+  // The hosted site's: leave these photographs out of everything, or put them back.
+  takeOut: (photos, out) => post("/api/take-out", { photos, out }),
 
   // The hosted site's. Its answer has the browser drop every picture it kept.
   signOut: async () => {

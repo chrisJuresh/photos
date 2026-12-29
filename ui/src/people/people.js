@@ -3,10 +3,11 @@
 /** How many groups are offered at a time: a library has thousands, most of them seen once. */
 export const PAGE = 40;
 
-/** The groups worth naming first, and everybody else. The server has them in order. */
+/** The groups worth naming first, the pets, and everybody else. The server has them in order. */
 export function split(groups) {
   return {
-    likely: groups.filter((group) => group.friend),
+    likely: groups.filter((group) => group.friend && !group.animal),
+    pets: groups.filter((group) => group.friend && group.animal),
     others: groups.filter((group) => !group.friend),
   };
 }
@@ -23,7 +24,7 @@ export function naming(name, group, faces, out) {
 // The levels of `photolib.names.level`, the one with most mistakes first.
 export const LEVELS = [
   { level: "unsure", title: "Unsure", about: "Looks a little like them. Expect strangers here." },
-  { level: "clothes", title: "By clothes and build", about: "The face does not show. They look like this person did within the hour." },
+  { level: "clothes", title: "By clothes and build", about: "Too little of the face shows. They look like this within the hour." },
   { level: "likely", title: "Likely", about: "A good match, now and then somebody who looks like them." },
   { level: "certain", title: "Nearly certain", about: "Rarely wrong." },
   { level: "said", title: "Confirmed", about: "You named these." },

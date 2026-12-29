@@ -55,7 +55,7 @@ def config(tmp_path: Path):
 
 @pytest.fixture
 def server(config, monkeypatch):
-    roots = Roots(**{f.name: getattr(config, f.name) for f in dataclasses.fields(Roots)})
+    roots = Roots(**{f.name: getattr(config, f.name, None) for f in dataclasses.fields(Roots)})
     instance = GridServer(("127.0.0.1", 0), GridHandler, roots, lambda *_: None)
     instance.children = []
 
@@ -241,7 +241,7 @@ def test_a_second_import_waits_for_the_first(server, config, tmp_path):
 
 
 def test_a_source_is_a_folder_outside_the_library(config, tmp_path):
-    roots = Roots(**{f.name: getattr(config, f.name) for f in dataclasses.fields(Roots)})
+    roots = Roots(**{f.name: getattr(config, f.name, None) for f in dataclasses.fields(Roots)})
     card = tmp_path / "card"
     card.mkdir()
     assert import_api.check_source(f' "{card}" ', roots) == str(card.resolve())

@@ -10,7 +10,8 @@ true however photographs are grouped. `photolib.stacks` applies a pair wherever 
 stack, so regrouping, new photographs and the levels never waste an answer.
 
 They are in `labels.sqlite3`, beside the catalog, because nothing can make them again.
-A photograph that looks like a screen or a paper is never put on a sheet.
+A photograph that looks like a screen or a paper is never put on a sheet, nor is one the owner marked as
+never for Claude to look at: `photolib.hidden`.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import db, looks, taste
+from photolib import db, hidden, looks, taste
 from photolib.config import Config, load, substrate_path
 
 LABELS = "labels.sqlite3"  # beside the catalog, where `backup` looks for it
@@ -198,10 +199,11 @@ def unjudged(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> tuple[lis
         members.setdefault(stack, []).append(sha256)
 
     private = taste.screens()
-    wanted, hidden = [], 0
+    marked = hidden.marked(conn)
+    wanted, left_out = [], 0
     for names in members.values():
         top = found[names[0]][1]
-        names = [n for n in names if found[n][1] > top - stacks.EVERYBODY / 2]
+        names = [n for n in names if found[n][1] > top - stacks.EVERYBODY / 2 and n not in marked]
         if len(names) < 2 or chosen & set(names):
             continue
         vectors = np.stack([np.frombuffer(found[n][3], "<f4") for n in names])
@@ -215,10 +217,10 @@ def unjudged(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> tuple[lis
         if len(apart) < 2 or any(seen.get(n, set()) & set(names) - cover for n in cover):
             continue
         if private(vectors).max() > PRIVATE:
-            hidden += 1
+            left_out += 1
         else:
             wanted.append(apart)
-    return wanted, hidden
+    return wanted, left_out
 
 
 def sheet(photos: list[Path], target: Path) -> None:
@@ -311,9 +313,9 @@ def run(argv: list[str] | None = None, config: Config | None = None) -> int:
         return 0
     verdicts = read(path(config))
     with closing(db.connect(config.catalog_db, config.state_db, read_only=True)) as conn:
-        wanted, hidden = unjudged(conn, verdicts)
+        wanted, left_out = unjudged(conn, verdicts)
     print(f"{len(verdicts):,} verdicts; {len(wanted):,} stacks have a cover nobody has compared, and "
-          f"{hidden:,} more look like a screen or a paper")
+          f"{left_out:,} more look like a screen or a paper")
     if args.command == "sheets":
         print(f"{write_sheets(wanted, args.folder, config.substrate_root):,} sheets in {args.folder}")
     return 0

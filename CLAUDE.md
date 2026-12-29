@@ -30,8 +30,8 @@ read or to write.
   win.
 - `photolib/faces.py` finds and groups every face, and matches them to whoever the owner named on
   `/people` (`names.py`, `ui/src/people/`). The names and answers are in `state.sqlite3`. The owner
-  would rather take a wrong face out than miss one, so it leans towards tagging. Names and faces are
-  never published to the hosted site.
+  would rather take a wrong face out than miss one, so it leans towards tagging. `pets.py` does the
+  same for animals, as rows of the same table. Names and faces are never published to the hosted site.
 - `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
   the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means
   unknown, never bad.
@@ -40,11 +40,15 @@ read or to write.
   models and not agents. `scripts/train_style.py` ran the large models once; new photographs get a
   small imitation of them. While a slider is moved a stack shows its best match for them, of the
   photographs its rules let on top.
+- `photolib/hidden.py` is `/out` (`ui/src/out/`): what was triaged out, and the owner's marks on what
+  Claude may never look at. See hard rule 10. The marks are in `state.sqlite3`. An ID the owner copies
+  there is a sha256: `python -m photolib.hidden why <id>` says why it went out, without looking at it.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py`, `backup_target.py` and `sealed_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
-- The website on the server, https://photo.chrisj.uk and https://gallery.chrisj.uk, is `photolib/hosted.py`: `grid`, read-only,
-  behind a password. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
+- The website on the server, https://photo.chrisj.uk and https://gallery.chrisj.uk, is `photolib/hosted.py`: `grid`,
+  behind a password. All it can write is what was taken out there, encrypted: `photolib/taken_out.py`, which Apply to
+  grid starts with, to triage the same photographs out here. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
   `sealed.py` and sends it. The server's disk holds nothing readable, whoever is logged in there,
   and must stay that way: nothing decrypted, no password and no key is ever written or logged there.
   `deploy/hosted/` is its container, and `update.sh` there runs each release of `main` (see
@@ -67,9 +71,10 @@ python -m photolib.grid --open          # the website, http://127.0.0.1:8770
 python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
 python -m photolib.stacks               # describe new photographs and regroup the stacks
-python -m photolib.faces                # find the faces in new photographs and match them to the names
+python -m photolib.faces                # find the faces and pets in new photographs and match them to the names
 python -m photolib.verdicts             # which covers nobody has compared; `sheets` draws them to be judged
 python -m photolib.pack --dry-run       # the grid's textures and 768px pictures; the website keeps them up to date
+python -m photolib.taken_out            # triage out what was taken out on the hosted site; Apply to grid runs it
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.volume lock          # closes the volume of the older backup, if a restore or a check left it open
@@ -147,7 +152,7 @@ Screenshots stay in the scratchpad: never in git, a PR, an artifact or anything 
 cd ui && npm run check && npm run build
 ```
 
-`photolib/static/bundle.{js,css}` are build output and are committed, so the server runs without
+`photolib/static/bundle.{js,css}` and `cards.js` are build output and are committed, so the server runs without
 node. Edit `ui/src`, rebuild, and commit both. The build refuses to run in the main checkout. No
 literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `style:` directives.
 
@@ -169,6 +174,13 @@ literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `st
    encrypted on this computer (`photolib/sealed_target.py`) and its key never goes there. What was backed up
    before that is in an encrypted volume (`photolib/volume.py`), which stays locked and is never written again.
    The owner's Immich shows HugeWD only, and is never given a photolib photograph.
+10. Only for triage and triaged-out photographs; the gallery has none of these, so ignore this rule there.
+   Never look at a photograph or video hidden from Claude (`photolib/hidden.py`) unless it is blurred or
+   censored, in any session or subagent. That is each one the owner marked, and everything taken out by a rule. The website sends no picture of one and a hook
+   refuses to open one, but neither knows a picture made from one: whatever draws pictures, crops,
+   frames or sheets for Claude keeps to `hidden.allowed(conn, photos)`, or uses `python -m photolib.hidden blur`.
+   Only the owner adds a mark, takes one off, presses "Show hidden photos" or asks for `/o/...?show`. Look at `/out` itself only with blurred copies, as
+   what the owner has yet to mark is there too.
 
 Keep changes small and do only what was asked. Validate at the boundaries (user input, files,
 subprocesses, HTTP) and not for things that cannot happen.

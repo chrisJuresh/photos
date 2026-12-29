@@ -56,6 +56,10 @@
     ondeselect = () => {},
     // Puts everything selected in one stack; null when there is nothing to put together.
     onstackthese = null,
+    // On the hosted site, takes everything selected out, or puts it back while that is what
+    // is being seen.
+    ontakeout = null,
+    seeingOut = false,
     fixing = false,
     ontriage = () => {},
     // On the hosted site, which has nothing to add to or to triage.
@@ -351,6 +355,9 @@
             <button class="item" data-item onclick={() => ontriage()}>
               <span class="name">Triage</span>
             </button>
+            <button class="item" data-item onclick={() => location.assign("/out")}>
+              <span class="name">Triaged out</span>
+            </button>
           {/if}
         </div>
       </Popover>
@@ -374,6 +381,11 @@
       {#if onstackthese}
         <button class="menu go" disabled={fixing} onclick={() => onstackthese()}>
           Stack these
+        </button>
+      {/if}
+      {#if ontakeout}
+        <button class="menu go" disabled={fixing} onclick={() => ontakeout()}>
+          {seeingOut ? "Put back" : "Take out"}
         </button>
       {/if}
       <button class="menu" onclick={() => oncopy()} title="Copy the ids of these photos, stack by stack">

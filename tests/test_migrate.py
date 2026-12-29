@@ -62,6 +62,7 @@ def test_applies_from_empty(pair):
         "stack",
         "face",
         "face_seen",
+        "pet_seen",
         "sqlite_sequence",
     }
     assert table_names(state) == STATE_TABLES

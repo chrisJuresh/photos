@@ -12,7 +12,7 @@ if (statSync(new URL("../.git", import.meta.url), { throwIfNoEntry: false })?.is
 // fixed unhashed names, and never empties it -- index.html lives there and is
 // hand-written, not generated.
 //
-// The two outputs are committed. They are the only build artefacts in the
+// The three outputs are committed. They are the only build artefacts in the
 // repository and they are here so that `python -m photolib.grid` works from a
 // clean checkout without a node toolchain; the source of truth is ui/src.
 export default defineConfig({
@@ -23,9 +23,9 @@ export default defineConfig({
     target: "es2022",
     cssCodeSplit: false,
     lib: {
-      entry: "src/main.js",
+      entry: { bundle: "src/main.js", cards: "src/cards.js" },
       formats: ["es"],
-      fileName: () => "bundle.js",
+      fileName: (_, name) => name + ".js",
     },
     rollupOptions: {
       output: {

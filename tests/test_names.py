@@ -199,8 +199,8 @@ def test_the_website_names_and_then_filters(make_grid):  # noqa: F811
 
 @needs_node
 def test_the_page_names_a_group_or_what_is_left_of_it():
-    kept = [{"grp": 7, "friend": True}, {"grp": 8, "friend": False}]
-    assert call(PEOPLE, "split", kept) == {"likely": kept[:1], "others": kept[1:]}
+    kept = [{"grp": 7, "friend": True}, {"grp": 9, "friend": True, "animal": "bird"}, {"grp": 8, "friend": False}]
+    assert call(PEOPLE, "split", kept) == {"likely": kept[:1], "pets": kept[1:2], "others": kept[2:]}
     levels = call(PEOPLE, "review", [{"id": 1, "level": "clothes"}, {"id": 2, "level": "said"}, {"id": 3, "level": "unsure"}])
     assert [(part["level"], [face["id"] for face in part["faces"]]) for part in levels] == [
         ("unsure", [3]), ("clothes", [1]), ("said", [2])]

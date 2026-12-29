@@ -114,7 +114,7 @@
         <div class="box">
           <img
             class="now"
-            src="/d/{twin.s}.webp"
+            src="/d/{twin.s}.webp?now"
             alt=""
             draggable="false"
             style:width="{size.w}px"

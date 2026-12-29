@@ -1,6 +1,6 @@
 """The photographs on the owner's server, for whoever has the password and nobody else.
 
-    python -m photolib.hosted --data DIR --sessions DIR --origin https://gallery.example
+    python -m photolib.hosted --data DIR --sessions DIR --out DIR --origin https://gallery.example
 
     GET  /login               the sign-in page, the only thing anybody else can see
     POST /login               the password, which is what decrypts the library: `photolib.sealed`
@@ -8,9 +8,13 @@
     GET  /                    the same client as `photolib.grid`, told it is `data-hosted`
     GET  /api/photos, /api/facets, /api/day      as `photolib.grid` answers them
     GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px
+    GET  /cards/<id>,<id>...  many of the 160px ones, for the cards behind the stacks
+    POST /api/take-out        take photographs out, or put them back: `photolib.taken_out`
 
-It only reads. Triage, importing, corrections and Explorer are not here, and neither is any
-original: `photolib.publish` sends small pictures and a catalogue without paths or places.
+What it can write is which photographs were taken out, and nothing else: they leave the page at
+once, and the owner's computer triages them out when it next applies its triage. Triage itself,
+importing, corrections and Explorer are not here, and neither is any original: `photolib.publish`
+sends small pictures and a catalogue without paths or places.
 
 It runs behind a Cloudflare tunnel, which carries it to the internet and is not what guards
 it: whoever is on the server, or in another container, meets this same sign-in.
@@ -19,6 +23,7 @@ it: whoever is on the server, or in another container, meets this same sign-in.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import gzip
 import hashlib
@@ -30,22 +35,28 @@ import sys
 import threading
 import time
 import zlib
+from collections.abc import Iterable
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from cryptography.exceptions import InvalidTag
 
-from photolib import grid, sealed
+from photolib import browse, grid, sealed, taken_out
 
 EDGES = (160, 384, 768, 1536)
 PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, EDGES)))
+CARD_EDGE = EDGES[0]
+MAX_CARDS = 64  # to a request
+CARDS = re.compile(r"/cards/([0-9a-f]{16}(?:,[0-9a-f]{16}){0,%d})" % (MAX_CARDS - 1))
 KEY_FILE = "key.json"
 CATALOG_FILE = "catalog"
 COMMIT = os.environ.get("PHOTOLIB_COMMIT", "")  # the release, from deploy/hosted/Dockerfile
 
 COOKIE = "__Host-photos"
 MAX_FORM = 8192  # a password of MAX_PASSWORD, percent-encoded, is smaller than this
+MAX_TAKEN = 1 << 20  # bytes to a request; the whole gallery by name is half of it
+SHORT = re.compile(r"[0-9a-f]{16}")
 FORM_SECONDS = 10  # for all of it
 MAX_CONNECTIONS = 400  # a thread each, under the container's limit
 TRIES = 8  # wrong passwords from one address
@@ -59,6 +70,7 @@ IDLE_SECONDS = 15 * 60  # how long the decrypted catalogue outlives the last req
 ASSETS = {
     "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
     "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
+    "/cards.js": ("cards.js", "text/javascript; charset=utf-8"),
 }
 _ZIPPED = ("text/", "application/json")
 
@@ -126,8 +138,9 @@ class HostedServer(grid.GridServer):
 
     allow_reuse_address = True  # on Linux this only skips TIME_WAIT
 
-    def __init__(self, address, data: Path, sessions: Path, origins: list[str]) -> None:
+    def __init__(self, address, data: Path, sessions: Path, origins: list[str], out: Path | None = None) -> None:
         self.data, self.sessions = data, sealed.Sessions(sessions)
+        self.out = out  # where what is taken out is kept; without it nothing can be
         self.tries = Tries()
         self.scrypt = threading.Lock()  # 256 MB each, so one at a time
         self.room = threading.BoundedSemaphore(MAX_CONNECTIONS)
@@ -146,7 +159,8 @@ class HostedServer(grid.GridServer):
         plain = b'<html lang="en">'
         if page.count(plain) != 1:
             raise ValueError("index.html has changed; hosted.py marks its <html>")
-        self.assets = {"/": (page.replace(plain, b'<html lang="en" data-hosted>'), "text/html; charset=utf-8")}
+        hosted = b'<html lang="en" data-hosted="%s">' % (b"out" if out else b"")
+        self.assets = {"/": (page.replace(plain, hosted), "text/html; charset=utf-8")}
         for route, (name, content_type) in ASSETS.items():
             self.assets[route] = ((static / name).read_bytes(), content_type)
         self.login_page = (static / "login.html").read_text("utf-8")
@@ -205,16 +219,46 @@ class HostedServer(grid.GridServer):
         path = self.data / CATALOG_FILE
         with self._loading:
             self.used = time.monotonic()
-            found = path.stat()
-            stamp = (found.st_mtime_ns, found.st_size, found.st_ino)
+            stamp = (_stamp(path), self._out_stamp())
             if self._conn is not None and stamp == self._stamp:
                 return
             blob = path.read_bytes()
-            conn = open_catalog(zlib.decompress(sealed.unseal(key, CATALOG_FILE, blob)))
-            self.invalidate()
+            marks = taken_out.read(self.out, key) if self.out else {}
+            out = {sha for sha, (what, _) in marks.items() if what == taken_out.OUT}
+            conn = open_catalog(zlib.decompress(sealed.unseal(key, CATALOG_FILE, blob)), out)
+            here = {sha for (sha,) in conn.execute("SELECT sha256 FROM file WHERE kind = ?", (browse.OUT,))}
+            if gone := out - here:
+                # Triaged out at home, so one brought back there is shown again here.
+                with contextlib.suppress(OSError):
+                    taken_out.write(self.out, key, {
+                        sha: (taken_out.GONE if sha in gone else what, when) for sha, (what, when) in marks.items()
+                    })
+                stamp = (stamp[0], self._out_stamp())
+            # In this order, or an answer from the old one could be remembered as the new one's.
             self._conn, self._stamp = conn, stamp
-            self.catalog_mark = _mark(blob, self.build.encode())
+            self.invalidate()
+            # When it was written and not what it says: taking one out and putting it back would
+            # be the same again, and a browser could then keep an answer from in between.
+            self.catalog_mark = _mark(blob, self.build.encode(), repr(stamp[1]).encode())
         threading.Thread(target=self._warm, args=(conn,), daemon=True).start()
+
+    def _out_stamp(self) -> tuple | None:
+        try:
+            return _stamp(self.out / taken_out.MARKS) if self.out else None
+        except FileNotFoundError:
+            return None
+
+    def take_out(self, key: bytes, photos: list[str], out: bool) -> None:
+        """Take these out, or put them back. The next request has the catalogue read again."""
+        self.ready(key)
+        with self._loading:
+            marks = taken_out.read(self.out, key)
+            here = {sha for (sha,) in self._conn.execute("SELECT sha256 FROM file")}
+            for sha in here.intersection(photos):
+                # Only what changes. One put back is said to be, as home may have acted on it already.
+                if (marks.get(sha, ("",))[0] == taken_out.OUT) != out:
+                    marks[sha] = (taken_out.OUT if out else taken_out.BACK, taken_out.now())
+            taken_out.write(self.out, key, marks)
 
     def _warm(self, conn) -> None:
         if self._conn is conn:
@@ -244,8 +288,17 @@ class HostedServer(grid.GridServer):
             return None
 
 
-def open_catalog(database: bytes) -> sqlite3.Connection:
-    """The catalogue `publish.catalogue` made, shared by every thread and never written."""
+def _stamp(path: Path) -> tuple:
+    found = path.stat()
+    return found.st_mtime_ns, found.st_size, found.st_ino
+
+
+def open_catalog(database: bytes, out: Iterable[str] = ()) -> sqlite3.Connection:
+    """The catalogue `publish.catalogue` made, shared by every thread and never written.
+
+    What was taken out becomes a kind of its own, which no view shows unless it is asked for,
+    as with videos.
+    """
     if sqlite3.threadsafety != 3:
         raise RuntimeError("this SQLite cannot share a connection between threads")
     conn = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
@@ -255,6 +308,7 @@ def open_catalog(database: bytes) -> sqlite3.Connection:
     for table in ("stack_fix", "stack_cover"):
         conn.execute(f"CREATE TABLE state.{table} (sha256 TEXT PRIMARY KEY, stack TEXT) WITHOUT ROWID")
         conn.execute(f"INSERT INTO state.{table} SELECT sha256, stack FROM main.{table}")
+    conn.executemany("UPDATE file SET kind = ? WHERE sha256 = ?", [(browse.OUT, sha) for sha in out])
     conn.execute("PRAGMA query_only = ON")
     return conn
 
@@ -387,6 +441,9 @@ class HostedHandler(grid.GridHandler):
         if asked := PICTURE.fullmatch(path):
             self._picture(key, int(asked[1]), asked[2])
             return
+        if asked := CARDS.fullmatch(path):
+            self._cards(key, asked[1].split(","))
+            return
         if path in self.server.assets:
             body, content_type = self.server.assets[path]
             self._kept(self.server.build, content_type, lambda: body)
@@ -433,6 +490,18 @@ class HostedHandler(grid.GridHandler):
             ("Cache-Control", "private, max-age=31536000, immutable"),
         ))
 
+    def _cards(self, key: bytes, shas: list[str]) -> None:
+        """Each picture after its length in four bytes, which is 0 for one that is not here. A
+        scroll goes past hundreds of these a second, and one by one they come too late."""
+        pictures = [self.server.picture(key, CARD_EDGE, sha) for sha in shas]
+        parts = [part for body in pictures for part in (len(body or b"").to_bytes(4, "big"), body or b"")]
+        # The next backup may bring one that is missing.
+        kept = "private, no-store" if None in pictures else "private, max-age=31536000, immutable"
+        self._respond(200, b"".join(parts), (
+            ("Content-Type", "application/octet-stream"),
+            ("Cache-Control", kept),
+        ))
+
     # -- signing in and out -----------------------------------------------
 
     def _go(self, where: str, headers: tuple = ()) -> None:
@@ -451,6 +520,8 @@ class HostedHandler(grid.GridHandler):
             return
         if self.path == "/login":
             self._sign_in()
+        elif self.path == "/api/take-out" and self.server.out:
+            self._take_out()
         elif self.path == "/logout":
             self._refuse_body()
             if token := self._token():
@@ -462,6 +533,53 @@ class HostedHandler(grid.GridHandler):
         else:
             self._refuse_body()
             self._fail(404)
+
+    def _take_out(self) -> None:
+        """`{"photos": [id, ...], "out": true | false}`"""
+        key = self.server.key(self._token())
+        if key is None:
+            self._refuse_body()
+            self._fail(401, "session")
+            return
+        if (body := self._body(MAX_TAKEN, "application/json")) is None:
+            return
+        try:
+            asked = grid.json.loads(body)
+            photos, out = asked["photos"], asked["out"]
+        except (ValueError, KeyError, TypeError):
+            self._fail(400, "body")
+            return
+        if not isinstance(photos, list) or not all(isinstance(one, str) and SHORT.fullmatch(one) for one in photos):
+            self._fail(400, "photos")
+            return
+        if not isinstance(out, bool):
+            self._fail(400, "out")
+            return
+        try:
+            self.server.take_out(key, photos, out)
+        except InvalidTag:
+            self._fail(500, "library")
+            return
+        except OSError:
+            self._fail(503, "out")
+            return
+        self._respond(204)
+
+    def _body(self, most: int, kind: str) -> bytes | None:
+        """The body, or None having answered."""
+        length = self.headers.get("Content-Length") or ""
+        if not re.fullmatch(r"[0-9]{1,9}", length):
+            self._refuse_body()
+            self._fail(411, "body")
+            return None
+        given = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if int(length) > most or given != kind:
+            self._refuse_body()
+            self._fail(413 if int(length) > most else 415, "body")
+            return None
+        if (body := self._form(int(length))) is None:
+            self._fail(408, "body")
+        return body
 
     def _form(self, length: int) -> bytes | None:
         """The body, or None if it is not all here in time, however it trickles."""
@@ -483,18 +601,7 @@ class HostedHandler(grid.GridHandler):
         return body
 
     def _sign_in(self) -> None:
-        length = self.headers.get("Content-Length") or ""
-        kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if not re.fullmatch(r"[0-9]{1,6}", length):
-            self._refuse_body()
-            self._fail(411, "body")
-            return
-        if int(length) > MAX_FORM or kind != "application/x-www-form-urlencoded":
-            self._refuse_body()
-            self._fail(413 if int(length) > MAX_FORM else 415, "body")
-            return
-        if (body := self._form(int(length))) is None:
-            self._fail(408, "body")
+        if (body := self._body(MAX_FORM, "application/x-www-form-urlencoded")) is None:
             return
         try:
             password = parse_qs(body.decode("utf-8", "replace"), max_num_fields=8).get("password", [""])[0]
@@ -543,6 +650,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data", type=Path, required=True, help="what photolib.publish sends")
     parser.add_argument("--sessions", type=Path, required=True)
     parser.add_argument(
+        "--out", type=Path, default=os.environ.get("PHOTOLIB_OUT"),
+        help="where to keep what is taken out; without it, or PHOTOLIB_OUT, nothing can be",
+    )
+    parser.add_argument(
         "--origin", required=True, action="append", help="https://name, as a browser writes it; one or more"
     )
     parser.add_argument("--bind", default="127.0.0.1")
@@ -551,7 +662,7 @@ def main(argv: list[str] | None = None) -> int:
     if not all(re.fullmatch(r"https://[a-z0-9.-]+", origin) for origin in args.origin):
         parser.error("--origin is https:// and a name")
     _private_memory()
-    server = HostedServer((args.bind, args.port), args.data, args.sessions, args.origin)
+    server = HostedServer((args.bind, args.port), args.data, args.sessions, args.origin, args.out)
     threading.Thread(target=server.tend, daemon=True).start()
     print(f"serving {" and ".join(args.origin)} on {args.bind}:{args.port}", flush=True)
     server.serve_forever()

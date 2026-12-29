@@ -8,7 +8,9 @@ regenerated, so it is a typed command, and refuses when
   * the database will not take an exclusive lock;
   * the snapshot does not open or lacks the decision tables.
 
-The current state is snapshotted first, so a restore can itself be undone.
+The current state is snapshotted first, so a restore can itself be undone. The photographs marked
+as never for Claude to look at stay marked, whatever the snapshot says, and what was taken out on the
+website is not taken out again by the next Apply to grid.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from photolib import hidden, taken_out
 from photolib.config import load
 from photolib.grid import DEFAULT_PORT
 from photolib.rebuild import REPO_ROOT
@@ -152,7 +155,17 @@ def restore(
 
     incoming = state_db.with_name(state_db.name + ".incoming")
     shutil.copy2(snapshot, incoming)
-    incoming.replace(state_db)
+    if state_db.is_file():
+        hidden.carry(state_db, incoming)
+        taken_out.carry(state_db, incoming)
+    try:
+        incoming.replace(state_db)
+    except PermissionError as exc:  # Windows, while anything has it open to read
+        incoming.unlink(missing_ok=True)
+        raise RestoreRefused(
+            f"{state_db} is open in another program: another `python -m photolib.grid`, on any "
+            "port, reads it. Stop them all and try again."
+        ) from exc
     for suffix in ("-wal", "-shm"):
         state_db.with_name(state_db.name + suffix).unlink(missing_ok=True)
     return restored
@@ -228,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nrestored at {stamp}")
     print("the grid still holds the tile set built from the state you just replaced.")
     print("start it and press Apply to grid, or run `python -m photolib.pipeline.group`.")
+    print("what was taken out on the website stays out there until it is put back there.")
     return 0
 
 
