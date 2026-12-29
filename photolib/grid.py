@@ -198,6 +198,8 @@ REBUILD_ROUTE = "/api/triage/rebuild"
 STACK_ROUTE = "/api/stack"
 MAX_STACK_BODY = 512 * 1024
 PEOPLE_ROUTE = "/api/people"
+# Put on every page of a server on a copy of the owner's state, which looks just like the real one.
+COPY_BANNER = b'<p class="copy" role="note">Test copy. Nothing you change here reaches your library.</p>'
 MAX_PEOPLE_BODY = 128 * 1024
 OUT_ROUTE = "/api/out"
 MAX_OUT_BODY = 1024 * 1024
@@ -599,6 +601,11 @@ def origin_source_path(conn: sqlite3.Connection, origin_id: int) -> tuple | None
 
 # --------------------------------------------------------------------------
 # server
+
+
+def on_a_copy(roots: Roots) -> bool:
+    """Whether what is answered here goes to a copy of the owner's state, not to the state itself."""
+    return roots.marks_db is not None and roots.state_db.resolve() != roots.marks_db.resolve()
 
 
 def serves_config(roots: Roots) -> bool:
@@ -1023,6 +1030,8 @@ class GridHandler(BaseHTTPRequestHandler):
         except OSError:
             self._fail(404)
             return
+        if name == "index.html" and on_a_copy(self.server.roots):
+            body = body.replace(b"<body>", b"<body>\n" + COPY_BANNER, 1)
         self._respond(
             200,
             body,

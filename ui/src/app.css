@@ -45,6 +45,9 @@
   --keep: #4caf7d;
   --drop: #e0644a;
   --error: #e0644a;
+  /* The same on either page, as it is not part of the site. */
+  --copy: #f2b632;
+  --copy-ink: #1c1300;
 
   /* ------------------------------------------------------------------ type */
   /* The interface is a sans, and the mono is kept for the things that are
@@ -1598,6 +1601,31 @@ h1 {
 
 .status.beside {
   left: var(--side);
+}
+
+/* `photolib.grid` puts this on a server that is on a copy of the owner's state. What is at
+   the top of the window starts under it; lib/glass.js writes the header's margin inline. */
+.copy {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 29;
+  margin: 0;
+  padding: 5px var(--s-3);
+  text-align: center;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+  color: var(--copy-ink);
+  background: var(--copy);
+}
+:root:has(> body > .copy) {
+  --header-top: 44px !important;
+}
+:root:has(> body > .copy) .side {
+  top: 30px;
+}
+:root:has(> body > .copy) .shell:not(.bare) {
+  padding-top: 30px;
 }
 
 /* Signing out of the hosted site: nothing of the library is on the screen while it does. */

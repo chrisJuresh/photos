@@ -13,7 +13,7 @@ import socket
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -2232,3 +2232,17 @@ def test_the_photograph_at_its_own_size_is_opened_with_the_key_here(make_grid):
     assert http_request(grid.port, "GET", f"{path}?hidden")[1]["Cache-Control"] == "no-store"
     held.write_bytes(sealed.new_key())
     assert http_request(grid.port, "GET", path)[0] == 404
+
+
+def test_a_server_on_a_copy_of_the_state_says_so_on_every_page(make_grid):
+    grid = make_grid(count=1)
+    own = grid.roots.state_db
+    for route in ("/", "/people", "/out", "/add"):
+        assert b"Test copy" not in http_request(grid.port, "GET", route)[2]
+        grid.server.roots = replace(grid.roots, marks_db=own)
+        assert b"Test copy" not in http_request(grid.port, "GET", route)[2]
+        grid.server.roots = replace(grid.roots, marks_db=own.with_name("the owner's.sqlite3"))
+        assert http_request(grid.port, "GET", route)[2].count(b"Test copy") == 1
+        grid.server.roots = grid.roots
+    grid.server.roots = replace(grid.roots, marks_db=own.with_name("the owner's.sqlite3"))
+    assert http_request(grid.port, "GET", "/bundle.js")[2] == (grid_module.STATIC_DIR / "bundle.js").read_bytes()
