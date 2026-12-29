@@ -36,6 +36,11 @@ export function review(faces) {
     .filter((part) => part.faces.length);
 }
 
+/** The marks whose faces are still among these. */
+export function still(marks, faces) {
+  return new Set(faces.map((face) => face.id).filter((face) => marks.has(face)));
+}
+
 /** A set with one thing put in or taken out. A new one, as `$state` does not see into a Set. */
 export function flip(set, value) {
   const next = new Set(set);

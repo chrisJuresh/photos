@@ -1297,8 +1297,10 @@ class GridHandler(BaseHTTPRequestHandler):
             self._fail(400, "person")
             return
         conn = self.server.connection()
-        found = names.of(conn, **{which[0]: int(params[which[0]][-1])}) if names.ready(conn) else []
-        self._json(200, self._told({"faces": found}, found))
+        field, value = which[0], int(params[which[0]][-1])
+        found = names.of(conn, **{field: value}) if names.ready(conn) else []
+        wrong = names.not_them(conn, value) if field == "person" and names.ready(conn) else []
+        self._json(200, self._told({"faces": found, "wrong": wrong}, found + wrong))
 
     def _face(self, face: int) -> None:
         conn = self.server.connection()

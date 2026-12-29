@@ -2,7 +2,7 @@
   // Faces to look over. Pressing one marks it; resting on one shows the photograph it is in.
   import { thumb } from "../lib/pictures.js";
 
-  let { faces, marked = new Set(), onpress = () => {}, word = "marked" } = $props();
+  let { faces, marked = new Set(), onpress = () => {}, word = "marked", good = false } = $props();
 
   const REST_MS = 350;
   let shown = $state(null); // `{s, x, y}`
@@ -32,7 +32,7 @@
 
 <svelte:window onscroll={leave} />
 
-<div class="faces">
+<div class="faces" class:good>
   {#each faces as face, at (face.id)}
     <button
       class:marked={marked.has(face.id)}
@@ -83,6 +83,14 @@
 
   .marked img {
     opacity: 0.35;
+  }
+
+  .good .marked {
+    outline-color: var(--keep);
+  }
+
+  .good .marked img {
+    opacity: 1;
   }
 
   .whole {

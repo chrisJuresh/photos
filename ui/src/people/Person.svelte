@@ -2,13 +2,15 @@
   // One named person: the faces taken for them, by how sure each is, to put right.
   import { api, count } from "../lib/api.js";
   import Faces from "./Faces.svelte";
-  import { flip, review, tidy } from "./people.js";
+  import { flip, review, still, tidy } from "./people.js";
 
   // `version` changes when something was answered or matched, and then the faces are read again.
   let { person, people, version, busy = false, onanswer, onfail } = $props();
 
   let faces = $state.raw(null);
+  let rejected = $state.raw([]); // what was taken for them and is not
   let wrong = $state(new Set());
+  let right = $state(new Set()); // of the rejected, those that are them after all
   let other = $state("");
   let name = $state("");
   let renaming = $state(false);
@@ -21,8 +23,9 @@
       (found) => {
         if (!live) return;
         faces = found.faces;
-        const here = new Set(faces.map((face) => face.id));
-        wrong = new Set([...wrong].filter((face) => here.has(face)));
+        rejected = found.wrong;
+        wrong = still(wrong, faces);
+        right = still(right, rejected);
       },
       (err) => live && onfail(err),
     );
@@ -55,7 +58,7 @@
   }
 
   // The marked ones stay marked, to be put right next.
-  const confirmed = (right) => onanswer({ action: "yes", person: person.id, faces: right });
+  const confirmed = (these) => onanswer({ action: "yes", person: person.id, faces: these });
 </script>
 
 <header>
@@ -87,18 +90,23 @@
         {part.title} <span>{count(part.faces.length)}</span>
       </button>
     {/each}
+    {#if rejected.length}
+      <button onclick={() => document.getElementById("rejected")?.scrollIntoView({ behavior: "smooth" })}>
+        Not {person.name} <span>{count(rejected.length)}</span>
+      </button>
+    {/if}
   </nav>
   <p>Press the ones that are not {person.name}.</p>
 {/if}
 
 {#each parts as part (part.level)}
-  {@const right = part.faces.filter((face) => !wrong.has(face.id)).map((face) => face.id)}
+  {@const unmarked = part.faces.filter((face) => !wrong.has(face.id)).map((face) => face.id)}
   <section id={part.level}>
     <div class="head">
       <h2>{part.title}</h2>
       {#if part.level !== "said"}
-        <button disabled={busy || !right.length} onclick={() => confirmed(right)}>
-          {right.length < part.faces.length ? "The unmarked ones are right" : "These are all right"}
+        <button disabled={busy || !unmarked.length} onclick={() => confirmed(unmarked)}>
+          {unmarked.length < part.faces.length ? "The unmarked ones are right" : "These are all right"}
         </button>
       {/if}
     </div>
@@ -106,6 +114,21 @@
     <Faces faces={part.faces} marked={wrong} word="not them" onpress={press} />
   </section>
 {/each}
+
+{#if rejected.length}
+  <section id="rejected">
+    <div class="head">
+      <h2>Not {person.name}</h2>
+      {#if right.size}
+        <button disabled={busy} onclick={() => confirmed([...right])}>
+          {right.size === 1 ? "This one is" : `These ${count(right.size)} are`} {person.name}
+        </button>
+      {/if}
+    </div>
+    <p>Taken for {person.name} until you said otherwise. Press any that are {person.name} after all.</p>
+    <Faces faces={rejected} marked={right} word="them after all" good onpress={(face) => (right = flip(right, face.id))} />
+  </section>
+{/if}
 
 {#if wrong.size}
   <form
