@@ -15,8 +15,6 @@ const UNDER = 18; // how far it goes on below the top of the cover, whose corner
 const RADIUS = 5;
 const CORNER = 24; // as far along a card as its corner's shadow is any different
 const DRAW_MS = 3; // of a frame, for the decks out of sight that have their pictures now
-const KEEP = 1200; // pictures, 77 KB each at most
-const AHEAD = 400; // of those, how many are asked for before there is a deck for them
 const AT_ONCE = 40; // and at a time, which leaves the covers their share of the connection
 
 // As app.css has it for a tile's own cards: the front one sets off first.
@@ -78,10 +76,12 @@ function castOf(light, dpr) {
 }
 
 /** @param {(s: string) => string} address where one's small picture is
- * @param {(el: HTMLElement) => boolean} seen whether a deck's canvas is in the window */
-export function createDecks(address, seen) {
+ * @param {(el: HTMLElement) => boolean} seen whether a deck's canvas is in the window
+ * @param {number} most how many pictures to keep. A third of them may be for decks to come. */
+export function createDecks(address, seen, most) {
   const kept = new Map(); // hash -> its picture, the longest unused first
   const coming = new Map(); // hash -> {halt, decks} waiting for it
+  const failed = new Set(); // hashes not to ask for again until a deck wants them
   let queue = []; // hashes to fetch when there is room, the nearest first
   const dirty = new Set();
   const moving = new Set();
@@ -136,20 +136,22 @@ export function createDecks(address, seen) {
     }
     if (halt.signal.aborted) return;
     coming.delete(s);
-    goOn();
     if (picture) keep(s, picture);
+    else failed.add(s);
+    goOn();
     for (const deck of decks) deck.came(s);
   }
 
   function keep(s, picture) {
+    failed.delete(s);
     kept.set(s, picture);
-    if (kept.size > KEEP) kept.delete(kept.keys().next().value);
+    if (kept.size > most) kept.delete(kept.keys().next().value);
   }
 
   function goOn() {
     while (queue.length && coming.size < AT_ONCE) {
       const s = queue.shift();
-      if (!has(s) && !coming.has(s)) fetchOne(s, new Set());
+      if (!has(s) && !coming.has(s) && !failed.has(s)) fetchOne(s, new Set());
     }
   }
 
@@ -362,7 +364,7 @@ export function createDecks(address, seen) {
     /** Fetch the pictures of decks that are coming, the nearest first, and no longer those that
      * were coming the last time and are not now. */
     ahead(list) {
-      const near = new Set(list.slice(0, AHEAD));
+      const near = new Set(list.slice(0, most / 3));
       for (const [s, { halt, decks }] of coming) {
         if (decks.size || near.has(s)) continue;
         halt.abort();

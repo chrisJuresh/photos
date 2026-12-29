@@ -179,8 +179,12 @@ export function createSheet(canvas, sentinel, options) {
   const spare = []; // the same, still in the page; empty except while `fill` runs
   const pending = []; // mounted, still owed a ThumbHash placeholder
   let painter = null; // draws the sheet while it moves; null where the browser cannot
-  // The stacks' cards without one.
-  const decks = createDecks(sliver, (el) => inView.has(Number(el.parentElement?.dataset.index)));
+  // The stacks' cards without one. A picture is 77 KB on the hosted site and 390 KB at home.
+  const decks = createDecks(
+    sliver,
+    (el) => inView.has(Number(el.parentElement?.dataset.index)),
+    hosted ? 1200 : 400,
+  );
 
   let packed = 0; // items consumed into rows
   let look = options.look ?? "plain";
@@ -1030,6 +1034,8 @@ export function createSheet(canvas, sentinel, options) {
     order = sorted;
     beside = aside;
     for (const [index, el] of Array.from(mounted)) release(index, el);
+    decks.ahead([]);
+    ranTo = -1;
     items.length = 0;
     rows.length = 0;
     dropHeads();
