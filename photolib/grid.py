@@ -198,6 +198,8 @@ REBUILD_ROUTE = "/api/triage/rebuild"
 STACK_ROUTE = "/api/stack"
 MAX_STACK_BODY = 512 * 1024
 PEOPLE_ROUTE = "/api/people"
+# Put on every page of a server on a copy of the owner's state, which looks just like the real one.
+COPY_BANNER = b'<p class="copy" role="note">Test copy. Nothing you change here reaches your library.</p>'
 MAX_PEOPLE_BODY = 128 * 1024
 OUT_ROUTE = "/api/out"
 MAX_OUT_BODY = 1024 * 1024
@@ -316,6 +318,7 @@ class Stack(NamedTuple):
     members: tuple
     name: str  # stable across filters, sorts and rebuilds, unlike the ids
     cover: int
+    tier: int = 0  # the surest of its members': see `names.TIERS`
 
 
 def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
@@ -329,13 +332,16 @@ def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
     sort = query.ordering
     sql, params = browse.assignment_sql(query)
     stacks: dict[str, list] = {}
-    for photo_id, key, name, chosen, score in conn.execute(sql, params):
+    tiers: dict[str, int] = {}
+    for photo_id, key, name, chosen, score, *tier in conn.execute(sql, params):
         if query.mix:
             match = key if abs(key) < -browse.NULL_NUMBER else browse.NULL_NUMBER
             rank = (chosen, browse.standing(score), match, score)
         else:
             rank = (chosen, score)
         stack = stacks.get(name)
+        if tier:
+            tiers[name] = min(tiers.get(name, tier[0]), tier[0])
         if stack is None:
             stacks[name] = [photo_id, key, [photo_id], photo_id, rank]
             continue
@@ -345,11 +351,13 @@ def build_assignment(conn: sqlite3.Connection, query: browse.Query) -> tuple:
             if sort.by_cover:
                 stack[0], stack[1] = photo_id, key
     placed = [
-        Stack(photo_id, key, tuple(members), name, cover)
+        Stack(photo_id, key, tuple(members), name, cover, tiers.get(name, 0))
         for name, (photo_id, key, members, cover, _) in stacks.items()
     ]
     if sort.by_cover:
         placed.sort(key=lambda stack: (stack.key, stack.photo_id), reverse=sort.descending)
+    if tiers:
+        placed.sort(key=lambda stack: stack.tier)
     return tuple(placed)
 
 
@@ -409,7 +417,14 @@ def _plain_page(conn: sqlite3.Connection, query: browse.Query, cursor, limit: in
     following = None
     if has_more and rows:
         following = {"before": rows[-1][browse.KEY], "before_id": rows[-1][0]}
-    return [_photo(row) for row in rows], following
+        if query.named:
+            following["before_tier"] = rows[-1][browse.KEY + 1]
+    return [{**_photo(row), **_tier(*row[browse.KEY + 1:])} for row in rows], following
+
+
+def _tier(tier: int = 0) -> dict:
+    """`{"t": ...}` for a tile that is not in the first part of its view."""
+    return {"t": tier} if tier else {}
 
 
 def _assigned(
@@ -433,8 +448,11 @@ def _assigned(
     if cursor is not None:
         descending = query.ordering.descending
         while start < len(stacks):
-            here = (stacks[start].key, stacks[start].photo_id)
-            if here < cursor if descending else here > cursor:
+            stack, tier = stacks[start], cursor[2] if query.named else 0
+            here = (stack.key, stack.photo_id)
+            if stack.tier > tier or (
+                stack.tier == tier and (here < cursor[:2] if descending else here > cursor[:2])
+            ):
                 break
             start += 1
     wanted = stacks[start:start + limit]
@@ -444,6 +462,7 @@ def _assigned(
             **_photo(rows[stack.cover]),
             "n": len(stack.members),
             "k": stack.name,
+            **_tier(stack.tier),
             **_frames(rows, stack.members),
         }
         for stack in wanted
@@ -451,6 +470,8 @@ def _assigned(
     following = None
     if wanted and start + limit < len(stacks):
         following = {"before": wanted[-1].key, "before_id": wanted[-1].photo_id}
+        if query.named:
+            following["before_tier"] = wanted[-1].tier
     return photos, following
 
 
@@ -505,7 +526,24 @@ def page(
         envelope["stacks"] = len(assignment)
         envelope["stacked"] = sum(len(stack.members) > 1 for stack in assignment)
         envelope["level"] = query.level
+    if query.named and cursor is None:
+        parts = _parts(conn, query, assignment)
+        if len(parts) > 1 or (parts and parts[0]["t"]):
+            envelope["parts"] = parts
     return envelope
+
+
+def _parts(conn: sqlite3.Connection, query: browse.Query, assignment: tuple | None) -> list[dict]:
+    """The parts of somebody's photographs, the surest first: `t` as their tiles have it, and how
+    many photographs and tiles each holds. A stack is all in one."""
+    if query.stack:
+        held = [(tier, sum(len(stack.members) for stack in own), len(own))
+                for tier in range(len(names.TIERS))
+                if (own := [stack for stack in assignment if stack.tier == tier])]
+    else:
+        held = [(tier, count, count) for tier, count in conn.execute(*browse.tiers_sql(query))]
+    return [{"t": tier, "title": names.TIERS[tier][0], "about": names.TIERS[tier][1],
+             "photos": photos, "tiles": tiles} for tier, photos, tiles in held]
 
 
 def reveal_relpath(conn: sqlite3.Connection, photo_id: int) -> tuple | None:
@@ -563,6 +601,11 @@ def origin_source_path(conn: sqlite3.Connection, origin_id: int) -> tuple | None
 
 # --------------------------------------------------------------------------
 # server
+
+
+def on_a_copy(roots: Roots) -> bool:
+    """Whether what is answered here goes to a copy of the owner's state, not to the state itself."""
+    return roots.marks_db is not None and roots.state_db.resolve() != roots.marks_db.resolve()
 
 
 def serves_config(roots: Roots) -> bool:
@@ -987,6 +1030,8 @@ class GridHandler(BaseHTTPRequestHandler):
         except OSError:
             self._fail(404)
             return
+        if name == "index.html" and on_a_copy(self.server.roots):
+            body = body.replace(b"<body>", b"<body>\n" + COPY_BANNER, 1)
         self._respond(
             200,
             body,
@@ -1003,6 +1048,7 @@ class GridHandler(BaseHTTPRequestHandler):
             cursor = browse.parse_cursor(
                 view.ordering, params.get("before", []), params.get("before_id", [])
             )
+            cursor = browse.parse_tier(cursor, params.get("before_tier", []), view)
         except (BadRequest, browse.BadFilter) as exc:
             self._fail(400, exc.field)
             return
@@ -1251,8 +1297,10 @@ class GridHandler(BaseHTTPRequestHandler):
             self._fail(400, "person")
             return
         conn = self.server.connection()
-        found = names.of(conn, **{which[0]: int(params[which[0]][-1])}) if names.ready(conn) else []
-        self._json(200, self._told({"faces": found}, found))
+        field, value = which[0], int(params[which[0]][-1])
+        found = names.of(conn, **{field: value}) if names.ready(conn) else []
+        wrong = names.not_them(conn, value) if field == "person" and names.ready(conn) else []
+        self._json(200, self._told({"faces": found, "wrong": wrong}, found + wrong))
 
     def _face(self, face: int) -> None:
         conn = self.server.connection()

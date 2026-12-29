@@ -157,6 +157,15 @@ def parse_sort(values: list[str]) -> str:
     return name
 
 
+def parse_tier(cursor, values: list[str], query: Query):
+    """`parse_cursor`'s answer with the part of the view it is in, where the view has parts."""
+    if cursor is None or not query.named:
+        return cursor
+    if not values or values[-1] not in map(str, range(len(names.TIERS))):
+        raise BadFilter("cursor")
+    return *cursor, int(values[-1])
+
+
 def parse_cursor(sort: Sort, before: list[str], before_id: list[str]):
     """The keyset cursor, or None for the first page.
 
@@ -329,6 +338,12 @@ class Query:
     day: str | None = None  # YYYY-MM-DD, one calendar day
     people: tuple[str, ...] = ()  # `FRIENDS`, `PETS`, or the ids of `state.person`
     mix: tuple[tuple[str, int], ...] = ()  # the sliders moved, on the sorts `best` scores
+
+    @property
+    def named(self) -> tuple[int, ...]:
+        """Who was asked for by name, if nobody was asked for any other way. The view is then in
+        parts, the surest of them first: `names.TIERS`."""
+        return () if _WITH_ANY.keys() & set(self.people) else tuple(map(int, self.people))
 
     @property
     def ordering(self) -> Sort:
@@ -548,6 +563,18 @@ def where(query: Query) -> tuple[list[str], list]:
 # the paging silently.
 KEY = 6
 
+# How sure it is that somebody asked for by name is in a photograph.
+_TIERED = f"""
+JOIN (SELECT sha256, min({names.TIER}) AS tier FROM ({names.WHOSE}) WHERE person IN ({{}})
+  GROUP BY sha256) AS sr ON sr.sha256 = f.sha256"""
+
+
+def _tiered(query: Query) -> tuple[str, list]:
+    """What a view in parts joins to, for `sr.tier`, and its parameters. They come first."""
+    ids = list(query.named)
+    return (_TIERED.format(_placeholders(len(ids))), ids) if ids else ("", [])
+
+
 # Which stack a tile is in: the owner's correction, else the computed one, else alone.
 _STACK = "coalesce(sx.stack, st.stack, f.sha256)"
 _STACKED = """LEFT JOIN stack AS st ON st.level = ? AND st.sha256 = f.sha256
@@ -565,20 +592,37 @@ def page_sql(query: Query, cursor) -> tuple[str, list]:
     sort = query.ordering
     terms, params = where(query)
     direction = _direction(sort)
+    tiers, ids = _tiered(query)
     if cursor is not None:
         comparison = "<" if sort.descending else ">"
-        terms.append(f"({sort.key}, p.id) {comparison} (?, ?)")
+        after = f"({sort.key}, p.id) {comparison} (?, ?)"
+        if tiers:
+            terms.append(f"sr.tier > ? OR (sr.tier = ? AND {after})")
+            params += [cursor[2], cursor[2]]
+        else:
+            terms.append(after)
         params += [cursor[0], cursor[1]]
     columns = f"p.id, f.sha256, f.width, f.height, f.thumbhash, p.sort_key, {sort.key}"
     sql = (
-        f"SELECT {columns}\n"
+        f"SELECT {columns}{', sr.tier' if tiers else ''}\n"
         "FROM photo AS p\n"
-        "JOIN file AS f ON f.sha256 = p.rep_sha256\n"
+        f"JOIN file AS f ON f.sha256 = p.rep_sha256{tiers}\n"
         f"WHERE {' AND '.join(f'({term})' for term in terms)}\n"
-        f"ORDER BY {sort.key} {direction}, p.id {direction}\n"
+        f"ORDER BY {'sr.tier, ' if tiers else ''}{sort.key} {direction}, p.id {direction}\n"
         "LIMIT ?"
     )
-    return sql, params
+    return sql, [*ids, *params]
+
+
+def tiers_sql(query: Query) -> tuple[str, list]:
+    """How many photographs each part of a view in parts has: `(tier, count)`."""
+    terms, params = where(query)
+    tiers, ids = _tiered(query)
+    return (
+        f"SELECT sr.tier, count(*) FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256{tiers} "
+        f"WHERE {' AND '.join(f'({term})' for term in terms)} GROUP BY sr.tier ORDER BY sr.tier",
+        [*ids, *params],
+    )
 
 
 def count_sql(query: Query) -> tuple[str, list]:
@@ -601,18 +645,20 @@ def standing(score: float) -> int:
 
 def assignment_sql(query: Query) -> tuple[str, list]:
     """Every tile in the view as `(id, sort key, stack, chosen cover, cover score)`, in
-    the page's own order. Memoise it per view: it visits every tile the view holds."""
+    the page's own order but for its parts, whose number comes last where it has them. Memoise
+    it per view: it visits every tile the view holds."""
     terms, params = where(query)
+    tiers, ids = _tiered(query)
     sort = query.ordering
     direction = _direction(sort)
     return (
-        f"SELECT p.id, {sort.key}, {_STACK}, sc.sha256 IS NOT NULL, coalesce(st.score, -1e9)\n"
+        f"SELECT p.id, {sort.key}, {_STACK}, sc.sha256 IS NOT NULL, coalesce(st.score, -1e9){', sr.tier' if tiers else ''}\n"
         "FROM photo AS p\n"
-        "JOIN file AS f ON f.sha256 = p.rep_sha256\n"
+        f"JOIN file AS f ON f.sha256 = p.rep_sha256{tiers}\n"
         f"{_STACKED}\n"
         f"WHERE {' AND '.join(f'({term})' for term in terms)}\n"
         f"ORDER BY {sort.key} {direction}, p.id {direction}",
-        [query.level, *params],
+        [*ids, query.level, *params],
     )
 
 
@@ -765,8 +811,7 @@ def _who(conn) -> list[dict]:
     return [
         *({"value": value, "label": label, "count": any_of[value]}
           for value, label in ((FRIENDS, "Anyone you know"), (PETS, "Any pet")) if any_of[value]),
-        *({"value": str(one["id"]), "label": one["name"], "count": one["photos"]}
-          for one in names.everybody(conn) if one["photos"]),
+        *({"value": str(person), "label": name, "count": photos} for person, name, photos in names.counted(conn)),
     ]
 
 

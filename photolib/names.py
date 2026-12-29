@@ -36,6 +36,18 @@ WHERE s.spot IS NOT NULL OR NOT EXISTS (
   SELECT 1 FROM state.face_not AS x WHERE x.sha256 = f.sha256 AND x.spot = f.spot AND x.person = f.person)
 """
 
+# Where a photograph goes in the grid of somebody's, by the surest face of theirs in it. The same
+# levels as `level`, in the order of how often they are wrong; what the owner said and what is
+# nearly certain are one, as neither is to be looked over. `TIER` is one of `TIERS` by number.
+TIERS = (
+    ("Sure", ""),
+    ("Likely", "Good matches, now and then somebody who looks like them."),
+    ("By clothes and build", "Too little of the face shows. They look like this within the hour."),
+    ("Unsure", "Looks a little like them. Expect strangers here."),
+)
+TIER = (f"CASE WHEN sure IS NULL OR sure >= {SURE} THEN 0 WHEN sure >= {LIKELY} THEN 1"
+        f" WHEN sure >= {UNSURE} THEN 3 ELSE 2 END")
+
 # The faces nobody has answered for and nobody was matched to.
 _UNNAMED = f"""
 FROM main.face AS f JOIN main.photo AS p ON p.rep_sha256 = f.sha256
@@ -52,7 +64,7 @@ class BadName(ValueError):
 
 
 def ready(conn: sqlite3.Connection) -> bool:
-    """Whether there are faces to name: the hosted site has none, nor has a library never looked at."""
+    """Whether anybody was found: not in a library never looked at, nor on a site published before they were."""
     table = conn.execute("SELECT 1 FROM main.sqlite_master WHERE name = 'face'").fetchone()
     return bool(table and conn.execute("SELECT 1 FROM main.face LIMIT 1").fetchone())
 
@@ -63,6 +75,15 @@ def ready(conn: sqlite3.Connection) -> bool:
 _SHOWS = """CASE WHEN f.animal IS NULL THEN f.clear * min(f.h * 8, 1)
   ELSE f.score * f.clear * min(f.h * 2, 1) * CASE
     WHEN min(f.x, f.y, 1 - f.x - f.w, 1 - f.y - f.h) > 0.02 THEN 1 ELSE 0.8 END END"""
+
+
+def counted(conn: sqlite3.Connection) -> list[tuple[int, str, int]]:
+    """Everybody named who is in a photograph: id, name and how many, the most first."""
+    rows = conn.execute(f"""
+        SELECT n.id, n.name, count(DISTINCT w.sha256) FROM ({WHOSE}) AS w
+        JOIN main.photo AS p ON p.rep_sha256 = w.sha256
+        JOIN state.person AS n ON n.id = w.person GROUP BY n.id""")
+    return sorted(rows, key=lambda one: (-one[2], one[1].casefold()))
 
 
 def everybody(conn: sqlite3.Connection) -> list[dict]:
@@ -117,6 +138,18 @@ def of(conn: sqlite3.Connection, *, person: int | None = None, grp: int | None =
             ORDER BY w.one IS NOT NULL, coalesce(w.one, 0), w.sure, w.id""", (person,))
         return [{"id": face, "s": sha256, "level": level(sure)} for face, sha256, sure, _ in rows]
     rows = conn.execute(f"SELECT f.id, f.sha256 {_UNNAMED} AND f.grp = ? ORDER BY f.clear, f.id", (grp,))
+    return [{"id": face, "s": sha256} for face, sha256 in rows]
+
+
+def not_them(conn: sqlite3.Connection, person: int) -> list[dict]:
+    """The faces taken for somebody that the owner said are not theirs, the latest first."""
+    rows = conn.execute("""
+        SELECT f.id, f.sha256 FROM state.face_not AS x
+        JOIN main.face AS f ON f.sha256 = x.sha256 AND f.spot = x.spot
+        JOIN main.photo AS p ON p.rep_sha256 = f.sha256
+        WHERE x.person = ? AND NOT EXISTS (  -- both can be there once two names are joined
+          SELECT 1 FROM state.face_said AS s WHERE s.sha256 = x.sha256 AND s.spot = x.spot AND s.person = x.person)
+        ORDER BY x.created_at DESC, f.id""", (person,))
     return [{"id": face, "s": sha256} for face, sha256 in rows]
 
 

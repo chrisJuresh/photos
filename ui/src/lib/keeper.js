@@ -8,7 +8,7 @@
 
 import { apart } from "./apart.js";
 import { LISTED, atOnce, batches, nameOf, offers, owed, sizesOf } from "./kept.js";
-import { dropSize, openSize, packsIn, remove, sizesKept, writeIndex, writePack } from "./packs.js";
+import { NoRoom, dropSize, openSize, packsIn, remove, sizesKept, writeIndex, writePack } from "./packs.js";
 
 const KEY = "photos.keep";
 const VIEWS_KEY = "photos.keep.views";
@@ -87,7 +87,7 @@ export function createKeeper({ onState, onSaid, views }) {
     const alone = () => navigator.locks.request("keep", { signal }, () => run(signal, mark));
     running = running.then(alone).catch((error) => {
       if (signal.aborted) return;
-      const full = error?.name === "QuotaExceededError";
+      const full = error instanceof NoRoom;
       show({ state: full ? "full" : error instanceof Halted ? "wifi" : "offline" });
       if (!full && !(error instanceof Halted)) timer = setTimeout(() => sync(mark), AGAIN);
     });
@@ -110,9 +110,11 @@ export function createKeeper({ onState, onSaid, views }) {
       const { folder, packs } = await openSize(edge, { create: true });
       const there = await packsIn(folder);
       const { good, missing } = owed(photos, packs.filter(({ name }) => there.has(name)));
-      if (good.length < packs.length) await writeIndex(folder, good);
       for (const { name } of good) there.delete(name);
-      await remove(folder, there); // dropped, or never written down by a page that was closed
+      // Dropped, or never written down by a page that was closed. Before the index, which a full phone
+      // has no room for until they are gone.
+      await remove(folder, there);
+      if (good.length < packs.length) await writeIndex(folder, good);
       const size = { folder, packs: good };
       const each = bytes / photos.length;
       total += bytes;
@@ -130,8 +132,8 @@ export function createKeeper({ onState, onSaid, views }) {
       waiting = listsOwed(mark); // for Wi-Fi, though there is nothing to say about it
       return;
     }
-    const { quota = Infinity, usage = 0 } = (await navigator.storage?.estimate?.()) ?? {};
-    if (left > quota - usage) return show({ state: "full" });
+    // Not asked first whether it fits: Chrome's `estimate()` says 10 GiB are left on any phone, so that
+    // nobody is told apart by it. A write that does not fit says so.
     const lock = left > LONG ? await stayOn() : null;
     try {
       await listAll(signal, mark);
