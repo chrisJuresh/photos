@@ -103,24 +103,14 @@ const ALONE = 1.5; // what rows aim for: a 2:3 portrait's
 const ALONE_TALLEST = 3; // in place of `TALLEST`, so that a tall screenshot fills its row too
 
 // Somebody's photographs come in parts, the surest first: a tile's `t` is which it is in, if not
-// the first. Each part has rows to itself under its own heading, and is drawn smaller and fainter
-// than the one before, as it is more likely to be somebody else.
-// PROTOTYPE: ?parts=fade|small|folded, until the owner has chosen.
-const asked = globalThis.location && new URLSearchParams(location.search).get("parts");
-if (asked) sessionStorage.setItem("parts", asked);
-export const VARIANT = (globalThis.sessionStorage && sessionStorage.getItem("parts")) || "fade";
-export const PARTS = {
-  fade: [{ size: 1, light: 1 }, { size: 0.8, light: 0.88 }, { size: 0.66, light: 0.7 }, { size: 0.55, light: 0.5 }],
-  small: [{ size: 1, light: 1 }, { size: 0.7, light: 1 }, { size: 0.5, light: 1 }, { size: 0.36, light: 1 }],
-  folded: [{ size: 1, light: 1 }, { size: 0.9, light: 1 }, { size: 0.8, light: 1 }, { size: 0.7, light: 1 }],
-}[VARIANT];
+// the first. Each part has rows to itself under its own heading, a little smaller than those of
+// the one before, as it is more likely to be somebody else.
+const PART_SIZES = [1, 0.9, 0.8, 0.7];
 const PART = 76; // the room for a part's heading, with what sets it apart from the last one
 const PART_HEAD = 48; // the heading itself
 
 /** Which part a tile is in. */
 export const partOf = (item) => item.t ?? 0;
-/** How brightly it is drawn, 1 being as it is. */
-export const lightOf = (item) => PARTS[partOf(item)].light;
 
 /** Whether a day starts at `at`: it is another than the one before, or in another part. */
 export function startsDay(items, at, order) {
@@ -286,7 +276,7 @@ export function stackRows(
     while (end < items.length && partOf(items[end]) === part) end++;
     const over = end < items.length;
     const own = over ? items.slice(0, end) : items;
-    packed = packPart(rows, own, packed, avail, over || atEnd, look, order, beside, tall * PARTS[part].size);
+    packed = packPart(rows, own, packed, avail, over || atEnd, look, order, beside, tall * PART_SIZES[part]);
     if (!over) return packed;
   }
 }

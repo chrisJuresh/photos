@@ -14,6 +14,9 @@ export function createBearings() {
   let beside = false;
   let tall = 0;
 
+  // Whether a row is in a part whose days start over, so not of the first there is.
+  const again = (row) => partOf(items[row.from]) !== partOf(items[0]);
+
   return {
     /** Catch up with the sheet. Rows never change once packed, so a page only adds some;
      * another first item is another view. */
@@ -38,12 +41,12 @@ export function createBearings() {
     dayAt(y) {
       const span = visibleRows(rows, y, y);
       if (!span) return undefined;
-      const { from } = rows[span[0]];
-      return partOf(items[from]) ? null : dayOf(items, from, order);
+      const row = rows[span[0]];
+      return again(row) ? null : dayOf(items, row.from, order);
     },
     /** Every month of the first part and how far down it starts: `{day, top}`. */
     months: () =>
-      rows.filter((row) => !partOf(items[row.from])).flatMap((row) =>
+      rows.filter((row) => !again(row)).flatMap((row) =>
         (row.days ?? [])
           .filter((one) => one.month)
           .map((one) => ({ day: one.day, top: row.top - row.lead })),

@@ -8,8 +8,8 @@
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
 `photolib.webpics`, a small catalogue, and then each photograph at its own size, to zoom into,
 made from its original by `photolib.fullsize`. The catalogue has the names of the people and pets the
-owner named, and which photographs they are in. What does not go: an original, a path, a place, a
-face or where it is, or anything of a photograph that was triaged out. One triaged out later is taken off the server
+owner named, which photographs they are in and roughly how sure that is. What does not go: an
+original, a path, a place, a face or where it is, or anything of a photograph that was triaged out. One triaged out later is taken off the server
 by the next run.
 
 Each file is encrypted here (`photolib.sealed`) before it is sent, and kept beside the

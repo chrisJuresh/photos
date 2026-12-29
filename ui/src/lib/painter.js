@@ -11,7 +11,7 @@
 // only redrawn when the reader nears its edge.
 
 import { createCloseups } from "./closeups.js";
-import { behind, cards, lightOf, rowBoxes } from "./layout.js";
+import { behind, cards, rowBoxes } from "./layout.js";
 
 const SIDE = 256;
 const BYTES = (SIDE * SIDE) / 2;
@@ -39,18 +39,18 @@ const TALL = 5;
 const BEHIND = 1;
 
 // x y w h, the same in the arrangement it is going to, u v scale in each, layer, radius, deep,
-// fade, r g b, how much is drawn in each and how brightly
-const ATTRIBUTES = [4, 4, 4, 4, 3, 3];
-const FLOATS = 22;
+// fade, r g b, how much is drawn in each
+const ATTRIBUTES = [4, 4, 4, 4, 3, 2];
+const FLOATS = 21;
 
 // How a stack's cards are told apart. These are app.css's `--print-*` over again, and have
 // to agree with them, or a deck changes when its tile takes over from the painter. `drops` is
 // two shadows, each how far down it falls, half its blur, and how dark it is.
 export const LIGHTING = {
-  dark: { rim: [0, 0, 0, 0.6], ink: [0, 0, 0], drops: [-1, 3.5, 0.55, 0, 1, 0], shine: 0.2, dim: 0.1, page: [0, 0, 0] },
+  dark: { rim: [0, 0, 0, 0.6], ink: [0, 0, 0], drops: [-1, 3.5, 0.55, 0, 1, 0], shine: 0.2, dim: 0.1 },
   light: {
     rim: [1, 1, 1, 0.9], ink: [20 / 255, 20 / 255, 40 / 255],
-    drops: [1, 1, 0.28, 6, 8, 0.2], shine: 0, dim: 0.07, page: [1, 1, 1],
+    drops: [1, 1, 0.28, 6, 8, 0.2], shine: 0, dim: 0.07,
   },
 };
 const SPREAD = 12; // how far round a card its shadow is drawn
@@ -61,7 +61,7 @@ layout(location=1) in vec4 there;
 layout(location=2) in vec4 crops; // u and v scale, here and there
 layout(location=3) in vec4 look; // layer, radius, how deep in its stack or -1, fade
 layout(location=4) in vec3 flat_;
-layout(location=5) in vec3 parts; // how much of its height is drawn, here and there, and its light
+layout(location=5) in vec2 parts; // how much of its height is drawn, here and there
 uniform vec2 size;
 uniform float from; // how far down each arrangement is
 uniform float to;
@@ -74,7 +74,6 @@ flat out vec2 extent;
 flat out float radius;
 flat out vec3 colour;
 flat out float deep;
-flat out float light;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
   vec4 box = mix(here + vec4(0.0, from, 0.0, 0.0), there + vec4(0.0, to, 0.0, 0.0), turn);
@@ -94,7 +93,6 @@ void main() {
   extent = box.zw * 0.5;
   radius = look.y;
   colour = flat_;
-  light = parts.z;
 }`;
 
 const FRAGMENT = `#version 300 es
@@ -108,8 +106,6 @@ flat in float radius;
 flat in vec3 colour;
 flat in float deep;
 flat in float seen;
-flat in float light;
-uniform vec3 page; // what is behind it all, which a faint one is nearer to
 uniform highp float spread;
 uniform highp float px; // a CSS pixel
 uniform highp float side; // of the pictures
@@ -156,7 +152,6 @@ void main() {
     c = mix(c, vec3(1.0), shine * clamp(0.5 + outside(spot - vec2(0.0, px)), 0.0, 1.0));
     c *= 1.0 - dim * deep;
   }
-  c = mix(page, c, light);
   ink = vec4(c * cover, cover) * seen;
 }`;
 
@@ -398,14 +393,13 @@ export function createPainter(host, options) {
     const now = document.documentElement.dataset.theme === "light" ? "light" : "dark";
     if (now === theme && !stale) return false;
     theme = now;
-    const { rim, ink, drops, shine, dim, page } = LIGHTING[theme];
+    const { rim, ink, drops, shine, dim } = LIGHTING[theme];
     gl.uniform1f(uniform("px"), sharp);
     gl.uniform4fv(uniform("rim"), rim);
     gl.uniform3fv(uniform("shadow"), ink);
     gl.uniform3fv(uniform("drops"), drops);
     gl.uniform1f(uniform("shine"), shine);
     gl.uniform1f(uniform("dim"), dim);
-    gl.uniform3fv(uniform("page"), page);
     return true;
   }
 
@@ -480,7 +474,7 @@ export function createPainter(host, options) {
     const depths = [[], []];
     let count = 0;
     // `stand` is drawn for a photograph whose own picture has not come.
-    const put = (item, stand, tint, a, b, deep, fade, light) => {
+    const put = (item, stand, tint, a, b, deep, fade) => {
       let slot = slots.get(item.s);
       if (slot === undefined) {
         missing.add(item.s);
@@ -507,7 +501,7 @@ export function createPainter(host, options) {
         ua, va, ub, vb,
         layer, (deep < 0 ? 3 : 5) * dpr, deep, fade,
         tint[0], tint[1], tint[2],
-        Math.min(a.shown ?? a.h, a.h) * dpr, Math.min(b.shown ?? b.h, b.h) * dpr, light,
+        Math.min(a.shown ?? a.h, a.h) * dpr, Math.min(b.shown ?? b.h, b.h) * dpr,
       );
       count++;
     };
@@ -519,11 +513,11 @@ export function createPainter(host, options) {
         continue;
       }
       const frames = behind(look, item);
-      put(item, item, tint, a, b, frames.length ? 0 : -1, fade, lightOf(item));
+      put(item, item, tint, a, b, frames.length ? 0 : -1, fade);
       if (!frames.length) continue;
       const inA = deck(look, frames.length, a);
       const inB = a === b ? inA : deck(look, frames.length, b);
-      frames.forEach((frame, i) => put(frame, item, tint, inA[i], inB[i], i + 1, fade, lightOf(item)));
+      frames.forEach((frame, i) => put(frame, item, tint, inA[i], inB[i], i + 1, fade));
     }
     for (const own of depths) own.reverse(); // the furthest cards first, the covers last
     const data = new Float32Array(count * FLOATS);

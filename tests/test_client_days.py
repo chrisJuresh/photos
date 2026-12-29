@@ -389,3 +389,38 @@ def test_very_wide_photographs_do_not_make_a_row_tall():
     assert first["loose"]
     assert first["height"] == 160
     assert first["boxes"][-1]["x"] + first["boxes"][-1]["w"] > 1972 * 0.8
+
+
+def parted(*counts, wide=3, high=2):
+    """So many photographs in each part, whose days start over with it."""
+    return [
+        {**item, "t": part} for part, count in enumerate(counts)
+        for item in day("2026-03-02", count - count // 2, wide, high) + day("2026-03-01", count // 2, wide, high)
+    ]
+
+
+@pytest.mark.parametrize("beside", [False, True])
+@pytest.mark.parametrize("order", [None, "newest"])
+def test_each_part_of_somebodys_photographs_has_its_own_rows_and_heading(order, beside):
+    items = parted(23, 9, 0, 7)
+    rows = pack(items, order=order, beside=beside)
+    assert [(row["from"], row["part"]) for row in rows if row["part"]] == [(23, 1), (32, 3)]
+    for row in rows:
+        assert len({items[at]["t"] for at in range(row["from"], row["to"])}) == 1
+        assert [head["part"] for head in row["heads"] if head.get("part")] == ([row["part"]] if row["part"] else [])
+    days = [head["at"] for row in rows for head in row["heads"] if not head.get("part")]
+    assert days == ([0, 12, 23, 28, 32, 36] if order else [])
+    for one, after in zip(rows, rows[1:]):
+        assert one["top"] + one["height"] <= after["top"] - after["lead"]
+
+
+def test_parts_are_laid_out_the_same_however_they_arrive():
+    cases = [{"items": parted(40, 17, 5, 11), "first": first, "page": page}
+             for first, page in ((10**6, 10**6), (1, 1), (7, 10), (39, 2))]
+    whole, *paged = pack_all(cases)
+    assert all(rows == whole for rows in paged)
+
+
+def test_a_view_that_starts_at_a_later_part_says_so():
+    rows = pack([{**item, "t": 2} for item in day("2026-03-02", 5)])
+    assert rows[0]["part"] == 2

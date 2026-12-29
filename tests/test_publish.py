@@ -293,6 +293,9 @@ def test_the_site_filters_by_who_is_named_as_home_does_and_is_sent_no_face(libra
     for asked in ([ann], [bob], [cat], [ann, bob], [browse.FRIENDS], [browse.PETS]):
         assert found(site, *asked) == found(conn, *asked)
     assert found(site, bob) == {shas[1][:publish.SHORT]}
+    # Only which level a match is, and nothing where the owner said who it is.
+    levels = "SELECT person, sure FROM main.face WHERE person IS NOT NULL ORDER BY person"
+    assert [tuple(row) for row in site.execute(levels)] == [(ann, names.SURE), (bob, names.SURE), (cat, None)]
 
     columns = [row[1] for row in site.execute("PRAGMA main.table_info(face)")]
     assert columns == ["id", "sha256", "spot", "person", "sure", "friend", "animal"]

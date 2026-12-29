@@ -526,7 +526,7 @@ def page(
         envelope["level"] = query.level
     if query.named and cursor is None:
         parts = _parts(conn, query, assignment)
-        if len(parts) > 1:
+        if len(parts) > 1 or (parts and parts[0]["t"]):
             envelope["parts"] = parts
     return envelope
 
