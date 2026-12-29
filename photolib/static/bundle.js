@@ -7577,7 +7577,7 @@ function lm({ onState: t, onSaid: n, views: a }) {
       const we = new AbortController(), ye = AbortSignal.any([x, we.signal]), de = async () => {
         for (let De; !ye.aborted && (De = ge.shift()); ) {
           if (d()) throw new Is();
-          if (ho() !== D) return s.abort();
+          if (ho() !== D) return void _();
           await C(De, ye), te += De.each * De.list.length, ye.aborted || u({ done: te }), !(performance.now() - U < rm) && (U = performance.now(), await M(De.size));
         }
       };

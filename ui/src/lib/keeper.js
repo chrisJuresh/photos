@@ -140,7 +140,7 @@ export function createKeeper({ onState, onSaid, views }) {
       const next = async () => {
         for (let job; !until.aborted && (job = work.shift()); ) {
           if (metered()) throw new Halted();
-          if (wanted() !== level) return halt.abort(); // chosen in another tab, which waits for this
+          if (wanted() !== level) return void sync(); // chosen in another tab, which goes first
           await bring(job, until);
           done += job.each * job.list.length;
           if (!until.aborted) show({ done });
