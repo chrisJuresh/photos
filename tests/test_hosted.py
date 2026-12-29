@@ -86,7 +86,8 @@ def everything(site) -> list[str]:
     return [
         "/bundle.js", "/bundle.css", "/api/photos", "/api/photos?stack=on", "/api/facets",
         "/api/day?day=2024-01-01", f"/p/384/{site.sha}", f"/p/full/{site.sha}", "/index.html", "/data/key.json",
-        "/cards.js", f"/cards/{site.sha}", "/sw.js", f"/many/384/{site.sha}", "/api/pictures", "/api/mark",
+        "/cards.js", f"/cards/{site.sha}", "/sw.js", f"/many/384/{site.sha}", f"/many/full/{site.sha}",
+        "/api/pictures", "/api/mark",
     ]
 
 
@@ -190,6 +191,20 @@ def test_a_phone_is_given_what_it_keeps(site):
     whole = site.ask("GET", f"/many/384/{site.sha}", cookie=cookie)
     assert whole.body == len(SECRET).to_bytes(4, "big") + SECRET
     assert whole.getheader("Cache-Control") == "private, no-store"  # the page keeps it, and not twice
+    # Those at their own size come after the rest, and not every photograph gets one.
+    assert "full" not in told
+    name = sealed.picture_name(site.key, site.sha, "full")
+    (site.data / name).parent.mkdir(parents=True, exist_ok=True)
+    (site.data / name).write_bytes(sealed.seal(site.key, name, SECRET * 2))
+    answer = site.ask("GET", "/api/pictures", cookie=cookie)
+    assert answer.getheader("ETag") is None  # nothing in the catalogue says that more have come
+    later = json.loads(answer.body)
+    assert later["bytes"] == told["bytes"]  # all that a page from before there were any reads
+    assert later["full"]["bytes"] == (site.data / name).stat().st_size
+    assert sorted(later["full"]["without"]) == sorted(set(told["photos"]) - {site.sha})
+    whole = site.ask("GET", f"/many/full/{site.sha}", cookie=cookie)
+    assert whole.body == (2 * len(SECRET)).to_bytes(4, "big") + SECRET * 2
+
     for path in (f"/many/385/{site.sha}", "/many/384/", f"/many/384/{site.sha},../../key.json"):
         assert site.ask("GET", path, cookie=cookie).status == 404, path
 
@@ -198,7 +213,7 @@ def test_a_phone_can_tell_when_what_it_keeps_is_out_of_date(site):
     cookie = site.cookie()
     mark = lambda: json.loads(site.ask("GET", "/api/mark", cookie=cookie).body)
     first = mark()
-    for path in ("/api/photos", "/api/facets", "/api/pictures"):
+    for path in ("/api/photos", "/api/facets"):
         answer = site.ask("GET", path, cookie=cookie)
         assert answer.getheader("X-Mark") == first["mark"], path
         again = site.ask("GET", path, cookie=cookie, If_None_Match=answer.getheader("ETag"))

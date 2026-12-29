@@ -260,6 +260,19 @@ def test_adding_twice_changes_nothing(library, card):
     assert [library.conn.execute(f"SELECT * FROM {t}").fetchall() for t in tables] == before
 
 
+def test_the_stacks_are_made_even_where_looking_at_the_faces_fails(library, card, capsys):
+    class Broken(list):
+        def append(self, _):
+            library.looked = True
+            raise Exception("no such operator")  # as onnxruntime does
+
+    library.faces = Broken()
+    library.scan()
+    library.add()
+    assert library.looked and "no such operator" in capsys.readouterr().out
+    assert library.conn.execute("SELECT count(*) FROM stack").fetchone()[0]
+
+
 def test_a_file_turned_down_before_can_be_taken_back(library, card):
     library.scan()
     assert not importer.staged(library.config, "t", card["NO.JPG"]).exists()  # it has its old one

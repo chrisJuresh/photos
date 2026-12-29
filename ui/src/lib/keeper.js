@@ -1,13 +1,13 @@
 // Keeps the photographs on a phone, as many of them as were asked for, and starts `sw.js`, which
 // shows them from there.
 //
-// What is asked for is a size in pixels: every photograph at that size and at every smaller one,
+// What is asked for is a size in pixels, or `FULL`: every photograph at that size and at every smaller one,
 // or 0 for none. It is brought in only while the page is open and never over mobile data, and it
 // goes on from where it stopped. Afterwards each start fetches what is new and drops what has left
 // the gallery.
 
 import { apart } from "./apart.js";
-import { LISTED, atOnce, batches, offers, owed } from "./kept.js";
+import { LISTED, atOnce, batches, nameOf, offers, owed, sizesOf } from "./kept.js";
 import { dropSize, openSize, packsIn, remove, sizesKept, writeIndex, writePack } from "./packs.js";
 
 const KEY = "photos.keep";
@@ -71,9 +71,9 @@ export function createKeeper({ onState, onSaid, views }) {
   async function read(signal) {
     const answer = await fetch("/api/pictures", { signal });
     if (!answer.ok) throw new Error(`/api/pictures ${answer.status}`);
-    const told = await answer.json();
-    show({ offers: offers(told.bytes) });
-    return told;
+    const sizes = sizesOf(await answer.json());
+    show({ offers: offers(sizes) });
+    return sizes;
   }
 
   /** Bring what is kept in step with the server. One at a time: a later one replaces it. */
@@ -101,11 +101,11 @@ export function createKeeper({ onState, onSaid, views }) {
     for (const edge of await sizesKept()) if (edge > level) await dropSize(edge);
     resized();
     if (!level) return show({ state: "", done: 0, total: 0 });
-    const { photos, bytes } = await read(signal);
+    const all = await read(signal);
     const work = [];
     let done = 0;
     let total = 0;
-    for (const edge of Object.keys(bytes).map(Number).sort((a, b) => a - b)) {
+    for (const { edge, bytes, photos } of all) {
       if (edge > level || !photos.length) continue;
       const { folder, packs } = await openSize(edge, { create: true });
       const there = await packsIn(folder);
@@ -114,8 +114,8 @@ export function createKeeper({ onState, onSaid, views }) {
       for (const { name } of good) there.delete(name);
       await remove(folder, there); // dropped, or never written down by a page that was closed
       const size = { folder, packs: good };
-      const each = bytes[edge] / photos.length;
-      total += bytes[edge];
+      const each = bytes / photos.length;
+      total += bytes;
       done += each * (photos.length - missing.length);
       for (const list of batches(missing, atOnce(edge))) work.push({ size, edge, list, each });
     }
@@ -172,7 +172,7 @@ export function createKeeper({ onState, onSaid, views }) {
   let packed = 0;
 
   async function bring({ edge, size, list }, signal) {
-    const answer = await fetch(`/many/${edge}/${list.join(",")}`, { signal });
+    const answer = await fetch(`/many/${nameOf(edge)}/${list.join(",")}`, { signal });
     if (!answer.ok) throw new Error(`/many ${answer.status}`);
     const body = new Uint8Array(await answer.arrayBuffer());
     const found = apart(body);

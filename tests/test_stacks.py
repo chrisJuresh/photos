@@ -170,9 +170,9 @@ def test_the_larger_network_knows_a_thing_again_where_the_smaller_does_not():
 def test_what_a_stricter_rule_holds_together_is_never_divided_by_who_is_in_it(monkeypatch):
     """One of the four is said to be of somebody else, which the looser rule would divide by."""
     held = np.array([0, 0, 2, 3])
-    monkeypatch.setattr(stacks, "by_people", lambda stack, found, answers: (
+    monkeypatch.setattr(stacks, "by_people", lambda stack, found, answers, known: (
         [([0], [1]), (stack[1:], [1] * (len(stack) - 1))] if 0 in stack else [(stack, [1] * len(stack))]))
-    kept = stacks.keeping([0, 1, 2, 3], held, np.array([7, 8, 9, 9]), [], [])
+    kept = stacks.keeping([0, 1, 2, 3], held, np.array([7, 8, 9, 9]), [], [], [])
     assert kept == [([0, 1], [7, 8]), ([2, 3], [1, 1])]
 
 
@@ -427,7 +427,56 @@ def test_a_reviewer_who_saw_the_whole_stack_is_believed_over_the_detector():
         frozenset({"p0", "p1", "p2"}), frozenset({"p3"})}
     joined = [*photos, photo("p4", 4, near(a, 0.05), who="A")]  # taken since, so not reviewed
     assert set(map(frozenset, covers(joined).values())) == {
-        frozenset({"p0", "p1", "p4"}), frozenset({"p2"}), frozenset({"p3"})}
+        frozenset({"p0", "p1", "p4"}), frozenset({"p2", "p3"})}  # that nobody is in p3 holds all the same
+
+
+def test_a_stranger_the_reviewer_saw_does_not_count():
+    a = scene(1)
+    photos = [photo("ann", 0, near(a, 0.05), told="s1:A", taste=0.0), photo("him", 1, near(a, 0.05), told="s1:B"),
+              photo("none", 2, near(a, 0.05), told="s1:", taste=2.0)]
+    friend, stranger, unsure = (np.array([(kind, 0)]) for kind in (stacks.FRIEND, stacks.STRANGER, stacks.UNSURE))
+    for him, stacked in ((friend, 3), (stranger, 2), (unsure, 2)):
+        known = {"ann": friend, "him": him, "none": np.zeros((0, 2), int)}
+        rows = stacks.assign(photos, known=known)["subject"]
+        assert len({stack for _, stack, _ in rows}) == stacked
+
+
+def test_somebody_the_detector_missed_in_one_photograph_still_counts():
+    friend, stranger, missed = (
+        np.array(rows, int).reshape(-1, 2) for rows in ([(stacks.FRIEND, 1)], [(stacks.STRANGER, 0)], []))
+    assert [cast.sure for cast in stacks.told(["s:A", "s:A", "s:"], [friend, missed, missed])] == [{"A"}, {"A"}, set()]
+    assert all("A" in cast.sure for cast in stacks.told(["s:A", "s:AB"], [friend, stranger]))
+
+
+def test_only_people_the_owner_knows_have_to_be_in_the_photograph_on_top():
+    a = scene(1)
+    photos = [photo("both", 0, near(a, 0.05), who="AB"), photo("ann", 1, near(a, 0.05), who="A", taste=2.0),
+              photo("bob", 2, near(a, 0.05), who="B")]
+    friend, other, stranger, unsure = (
+        (stacks.FRIEND, 1), (stacks.FRIEND, 2), (stacks.STRANGER, 0), (stacks.UNSURE, 0))
+
+    def stacked(ann, bob):
+        known = {"both": np.array([ann, bob]), "ann": np.array([ann]), "bob": np.array([bob])}
+        rows = stacks.assign(photos, known=known)["subject"]
+        tops: dict[str, tuple[float, str]] = {}
+        for name, stack, score in rows:
+            tops[stack] = max(tops.get(stack, (-np.inf, "")), (score, name))
+        return sorted(name for _, name in tops.values()), len({stack for _, stack, _ in rows})
+
+    assert stacked(friend, other) == (["both"], 1)
+    assert stacked(stranger, stranger) == (["ann"], 1)  # the best one, whoever is in it
+    assert stacked(unsure, unsure) == (["ann"], 1)
+    # Bob does not count, so his photograph is of nobody, and that is not stacked with somebody.
+    assert stacked(friend, stranger) == (["ann", "bob"], 2)
+
+
+def test_somebody_whose_face_says_nothing_is_known_by_another_photograph_of_them():
+    turned_away = np.array([(stacks.UNSURE, 0)])
+    facing, stranger = np.array([(stacks.FRIEND, 1)]), np.array([(stacks.STRANGER, 0)])
+    bodies = [np.array([person("A")], people.FOUND)] * 2
+    assert all(cast.sure for cast in stacks.recognise(bodies, [turned_away, facing]))
+    assert not any(cast.seen for cast in stacks.recognise(bodies, [turned_away, stranger]))
+    assert all(cast.sure for cast in stacks.recognise(bodies, [None, facing]))
 
 
 # -- describing a photograph ----------------------------------------------

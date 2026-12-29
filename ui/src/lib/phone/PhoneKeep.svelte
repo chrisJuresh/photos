@@ -2,6 +2,7 @@
   // What is kept on the phone: how much of the gallery, and how far along it is.
   import { onMount } from "svelte";
   import { bytes } from "../api.js";
+  import { FULL } from "../kept.js";
 
   let { keeping, onkeep, onlook } = $props();
 
@@ -10,7 +11,8 @@
   const WORDS = {
     384: ["Small photos", "The grid is there at once"],
     768: ["Medium photos", "Sharp when zoomed in on the grid"],
-    1536: ["Everything", "Full screen as well"],
+    1536: ["Large photos", "Full screen as well"],
+    [FULL]: ["Everything", "Zoomed all the way in as well"],
   };
 
   const choices = $derived([
