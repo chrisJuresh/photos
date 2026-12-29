@@ -97,6 +97,20 @@ def test_a_named_pet_is_found_again_and_never_as_another_kind(conn):
     assert other and cat
 
 
+def test_a_pet_is_shown_by_a_picture_of_all_of_it(conn):
+    kiwi = creature()
+    cut, whole, far = (add(conn, photo, like(kiwi), score=score)[0] for photo, score in ((1, 1), (2, 0.95), (3, 1)))
+    for face, box in ((cut, (0, 0.2, 0.5, 0.6)), (whole, (0.2, 0.2, 0.5, 0.6)), (far, (0.4, 0.4, 0.1, 0.1))):
+        conn.execute("UPDATE face SET x = ?, y = ?, w = ?, h = ? WHERE id = ?", (*box, face))
+    pets.regroup(conn)
+    group, = names.groups(conn)
+    assert group["faces"] == [whole, cut, far]
+    person = named(conn, "Kiwi")
+    for face in (cut, whole, far):
+        say(conn, face, person)
+    assert [one["face"] for one in names.everybody(conn)] == [whole]
+
+
 def test_a_blur_within_the_hour_is_the_pet_that_was_there(conn):
     kiwi = creature()
     known, = add(conn, 1, like(kiwi), when="2025-01-01T10:00:00")

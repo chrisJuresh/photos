@@ -59,6 +59,11 @@ def ready(conn: sqlite3.Connection) -> bool:
 
 # --- reading ------------------------------------------------------------------
 
+# How well a picture shows who it is of: a clear face, or a whole animal, and neither far away.
+_SHOWS = """CASE WHEN f.animal IS NULL THEN f.clear * min(f.h * 8, 1)
+  ELSE f.score * f.clear * min(f.h * 2, 1) * CASE
+    WHEN min(f.x, f.y, 1 - f.x - f.w, 1 - f.y - f.h) > 0.02 THEN 1 ELSE 0.8 END END"""
+
 
 def everybody(conn: sqlite3.Connection) -> list[dict]:
     """Everybody named, the one in most photographs first."""
@@ -72,7 +77,7 @@ def everybody(conn: sqlite3.Connection) -> list[dict]:
         people[person] |= {"photos": photos, "unsure": unsure or 0}
     # The clearest of the faces the owner answered for.
     for person, face, _ in conn.execute(f"""
-        SELECT w.person, w.id, max((w.one IS NOT NULL) * 1000 + f.clear * min(f.h * 8, 1))
+        SELECT w.person, w.id, max((w.one IS NOT NULL) * 1000 + {_SHOWS})
         FROM ({WHOSE}) AS w JOIN main.face AS f ON f.id = w.id GROUP BY w.person"""):
         people[person]["face"] = face
     return sorted(people.values(), key=lambda one: (-one["photos"], one["name"].casefold()))
@@ -82,8 +87,7 @@ def groups(conn: sqlite3.Connection) -> list[dict]:
     """The groups nobody has named, whoever looks like a friend first and then by size."""
     found: dict[int, dict] = {}
     for grp, face, sha256, friend, animal, _ in conn.execute(
-        f"SELECT f.grp, f.id, f.sha256, f.friend, f.animal, f.clear * CASE WHEN f.animal IS NULL THEN 1 ELSE f.score END "
-        f"* min(f.h * CASE WHEN f.animal IS NULL THEN 8 ELSE 2 END, 1) {_UNNAMED} ORDER BY 6 DESC"
+        f"SELECT f.grp, f.id, f.sha256, f.friend, f.animal, {_SHOWS} {_UNNAMED} ORDER BY 6 DESC"
     ):
         one = found.setdefault(grp, {"grp": grp, "friend": False, "animal": animal, "faces": [], "shas": set(), "count": 0})
         one["friend"] |= bool(friend)
