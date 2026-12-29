@@ -22,9 +22,11 @@ QUALITY = 70  # measured with the owner's photographs: about 1.1 MB for 15 megap
 SPEED = 8  # 6 takes three times as long to save 4%
 MAX_PIXELS = 64_000_000  # four stitched panoramas are larger, and a browser may not open them
 
-# A RAW is developed to look as the camera's own preview does, which every other size of it is made from.
+# A RAW is developed to look as the camera's own preview does, which every other size of it is made
+# from. All of this was measured against the camera's JPEGs of photographs that have both.
 MATCHES = 60  # points in common, and fewer say nothing about the lens
 MAX_OFF = 1.5  # preview pixels between the two, at the median
+CLEAN = 1.4  # how hard its grain is smoothed, as a share of how much there is
 
 
 def sources(conn: sqlite3.Connection, larger_than: int) -> dict[str, str]:
@@ -77,6 +79,8 @@ def _developed(path: Path):
 
     from photolib.pipeline import derive
 
+    # Of LibRaw's methods, DCB came closest to what the camera makes of the same RAW.
+    how = {"use_camera_wb": True, "demosaic_algorithm": rawpy.DemosaicAlgorithm.DCB}
     with rawpy.imread(io.BytesIO(path.read_bytes())) as raw:
         flip = raw.sizes.flip
         try:
@@ -87,47 +91,63 @@ def _developed(path: Path):
         if thumb is not None and thumb.format == rawpy.ThumbFormat.JPEG:
             preview = Image.open(io.BytesIO(thumb.data)).convert("RGB")
         if preview is None or max(preview.size) < derive.RAW_PREVIEW_MIN_EDGE:
-            return Image.fromarray(raw.postprocess(use_camera_wb=True, output_bps=8))  # as its 1536px one was
-        rgb = raw.postprocess(use_camera_wb=True, output_bps=8, user_flip=0)
+            return Image.fromarray(raw.postprocess(output_bps=8, **how))  # with the colours of its 1536px one
+        rgb = raw.postprocess(output_bps=16, no_auto_bright=True, user_flip=0, **how)
     fitted = fit(rgb, np.asarray(preview))
     return derive._apply_flip(preview if fitted is None else Image.fromarray(fitted), flip)
 
 
 def fit(rgb, preview):
-    """`rgb` with the lens corrected and the colours of `preview`, or None if they cannot be lined up.
+    """16-bit `rgb` as the camera would have finished it, or None if it cannot be lined up with `preview`.
 
     The camera straightens what its lens bends and LibRaw does not, which is up to 20 pixels
-    at a corner: the picture would move as the larger one came in.
+    at a corner: the picture would move as the larger one came in. Its colours are its own too.
     """
+    import cv2
+
+    cv2.setNumThreads(1)  # `publish` runs one of these on each core already
+    found = _bend(rgb, preview)
+    return None if found is None else _finish(_toned(_straight(rgb, preview, found), preview), preview)
+
+
+def _bend(rgb, preview):
+    """Where `rgb` has each part of `preview`: `here = there * (a + b r^2 + c r^4) + shift`, or None."""
     import cv2
     import numpy as np
 
-    cv2.setNumThreads(1)  # `publish` runs one of these on each core already
     height, width = preview.shape[:2]
-    across, scale = rgb.shape[1], rgb.shape[1] / width
     centre, radius = np.array([width / 2, height / 2]), np.hypot(width, height) / 2
+    small = _toned(cv2.resize(rgb, (width, height), interpolation=cv2.INTER_AREA), preview)
 
-    def points(picture):
-        grey = cv2.createCLAHE(3, (8, 8)).apply(cv2.cvtColor(picture, cv2.COLOR_RGB2GRAY))
-        return cv2.SIFT_create(3000).detectAndCompute(grey, None)
+    # The second asks for fainter marks, for a photograph of little but sky or wall.
+    for most, faintest in ((3000, 0.04), (8000, 0.01)):
+        finder = cv2.SIFT_create(most, contrastThreshold=faintest)
+        (from_, said), (to, wanted) = (
+            finder.detectAndCompute(
+                cv2.createCLAHE(3, (8, 8)).apply(cv2.cvtColor(picture, cv2.COLOR_RGB2GRAY)), None)
+            for picture in (small, preview))
+        if said is None or wanted is None or min(len(said), len(wanted)) < MATCHES:
+            continue
+        pairs = [a for a, b in cv2.BFMatcher().knnMatch(said, wanted, k=2) if a.distance < 0.7 * b.distance]
+        if len(pairs) < MATCHES:
+            continue
+        here = (np.array([from_[pair.queryIdx].pt for pair in pairs]) - centre) / radius
+        there = (np.array([to[pair.trainIdx].pt for pair in pairs]) - centre) / radius
+        found = _least_squares(here, there, radius)
+        if found is not None:
+            return found
+    return None
 
-    small = cv2.resize(rgb, (width, height), interpolation=cv2.INTER_AREA)
-    (from_, said), (to, wanted) = points(small), points(preview)
-    if said is None or wanted is None or min(len(said), len(wanted)) < MATCHES:
-        return None
-    pairs = [a for a, b in cv2.BFMatcher().knnMatch(said, wanted, k=2) if a.distance < 0.7 * b.distance]
-    if len(pairs) < MATCHES:
-        return None
-    here = (np.array([from_[pair.queryIdx].pt for pair in pairs]) - centre) / radius
-    there = (np.array([to[pair.trainIdx].pt for pair in pairs]) - centre) / radius
 
-    # here = there * (a + b r^2 + c r^4) + shift, by least squares, leaving out what disagrees.
+def _least_squares(here, there, radius):
+    import numpy as np
+
     r2 = (there**2).sum(1, keepdims=True)
     terms = np.zeros((2 * len(there), 5))
     terms[:, :3] = np.stack([there, there * r2, there * r2**2], 2).reshape(-1, 3)
     terms[0::2, 3] = terms[1::2, 4] = 1
     good = np.linalg.norm(here - there, axis=1) * radius < 60
-    for _ in range(8):
+    for _ in range(8):  # leaving out what disagrees
         if good.sum() < MATCHES:
             return None
         rows = np.repeat(good, 2)
@@ -135,25 +155,62 @@ def fit(rgb, preview):
         off = np.linalg.norm((terms @ found).reshape(-1, 2) - here, axis=1) * radius
         middling = np.median(off[good])
         good = off < max(1.0, 2.5 * middling)
-    if middling > MAX_OFF:
-        return None
+    return found if middling <= MAX_OFF else None
 
-    down, right = np.mgrid[0 : rgb.shape[0], 0:across].astype(np.float32)
-    right = (right / scale - centre[0]) / radius
-    down = (down / scale - centre[1]) / radius
+
+def _straight(rgb, preview, found):
+    """`rgb` with the lens corrected, in the shape of `preview`."""
+    import cv2
+    import numpy as np
+
+    height, width = preview.shape[:2]
+    centre, radius = (width / 2, height / 2), np.hypot(width, height) / 2
+    scale = rgb.shape[1] / width
+    down, right = np.mgrid[0 : round(height * scale), 0 : rgb.shape[1]].astype(np.float32)
+    right = ((right + 0.5) / scale - 0.5 - centre[0]) / radius
+    down = ((down + 0.5) / scale - 0.5 - centre[1]) / radius
     r2 = right**2 + down**2
     bend = found[0] + r2 * (found[1] + r2 * found[2])
-    out = cv2.remap(
-        rgb,
-        (((right * bend + found[3]) * radius + centre[0]) * scale).astype(np.float32),
-        (((down * bend + found[4]) * radius + centre[1]) * scale).astype(np.float32),
-        cv2.INTER_CUBIC,
-        borderMode=cv2.BORDER_REPLICATE,
-    )
-    # And as many pixels of each brightness, in each colour, as the preview has.
-    small = cv2.resize(out, (width, height), interpolation=cv2.INTER_AREA)
+    across = ((right * bend + found[3]) * radius + centre[0] + 0.5) * scale - 0.5
+    along = ((down * bend + found[4]) * radius + centre[1] + 0.5) * (rgb.shape[0] / height) - 0.5
+    return cv2.remap(rgb, across.astype(np.float32), along.astype(np.float32), cv2.INTER_LANCZOS4,
+                     borderMode=cv2.BORDER_REPLICATE)
+
+
+def _toned(rgb, preview):
+    """16-bit `rgb` in 8, with as many pixels of each brightness, in each colour, as `preview` has."""
+    import cv2
+    import numpy as np
+
+    small = cv2.resize(rgb, preview.shape[1::-1], interpolation=cv2.INTER_AREA)
+    out = np.empty(rgb.shape, np.uint8)
     for colour in range(3):
-        have, want = (np.cumsum(np.bincount(one[..., colour].ravel(), minlength=256)) for one in (small, preview))
-        curve = np.interp(have, want, np.arange(256)).round().astype(np.uint8)
-        out[..., colour] = curve[out[..., colour]]
+        have = np.bincount(small[..., colour].ravel() >> 4, minlength=4096)
+        want = np.bincount(preview[..., colour].ravel(), minlength=256)
+        # Halfway up each step. The sliver on each keeps what `np.interp` reads rising.
+        steps = np.cumsum(want) - want / 2 + np.arange(256) * 1e-3
+        curve = np.interp(np.cumsum(have) - have / 2, steps, np.arange(256)).astype(np.float32)
+        curve = cv2.GaussianBlur(curve.reshape(1, -1), (0, 0), 6).ravel()
+        out[..., colour] = (curve + 0.5).astype(np.uint8)[rgb[..., colour] >> 4]
     return out
+
+
+def _finish(rgb, preview):
+    """The fine detail of `rgb` over the colour and light of `preview`.
+
+    No curve gives a night photograph the camera's colours, and all the RAW has that the
+    preview lacks is detail smaller than its pixels.
+    """
+    import cv2
+    import numpy as np
+
+    size = rgb.shape[1::-1]
+    light = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)[..., 0]
+    grain = np.median(np.abs(cv2.Laplacian(light.astype(np.float32), cv2.CV_32F))) / 0.6745 / 20**0.5
+    light = cv2.fastNlMeansDenoising(light, None, h=max(1.0, float(CLEAN * grain)), templateWindowSize=5,
+                                     searchWindowSize=11).astype(np.float32)
+    theirs = cv2.cvtColor(preview, cv2.COLOR_RGB2YCrCb).astype(np.float32)
+    theirs[..., 0] -= cv2.resize(light, preview.shape[1::-1], interpolation=cv2.INTER_AREA)
+    out = cv2.resize(theirs, size, interpolation=cv2.INTER_CUBIC)
+    out[..., 0] += light
+    return cv2.cvtColor(np.clip(out + 0.5, 0, 255).astype(np.uint8), cv2.COLOR_YCrCb2RGB)
