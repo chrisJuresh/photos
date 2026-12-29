@@ -60,7 +60,7 @@
       <p>{said}</p>
     </div>
   {/if}
-  <p class="quiet">Kept photos open without a connection. Signing out removes them.</p>
+  <p class="quiet">Kept photos open without a connection. Signing out locks them until you sign in again. Choose Nothing to remove them.</p>
 </div>
 
 <style>

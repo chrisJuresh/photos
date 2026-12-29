@@ -301,8 +301,13 @@ def test_signing_out_ends_the_session_and_empties_the_browser(site):
     cookie, other = site.cookie(), site.cookie()
     answer = site.ask("POST", "/logout", cookie=cookie, Origin=ORIGIN)
     assert answer.status == 204 and "cache" in answer.getheader("Clear-Site-Data")
+    assert "storage" in answer.getheader("Clear-Site-Data")
     assert site.ask("GET", f"/p/384/{site.sha}", cookie=cookie).status == 401
     assert site.ask("GET", f"/p/384/{site.sha}", cookie=other).status == 200
+    # A phone holds on to the pictures it was asked to keep, and to nothing else.
+    answer = site.ask("POST", "/logout", cookie=other, Origin=ORIGIN, X_Stay="1")
+    assert answer.status == 204 and answer.getheader("Clear-Site-Data") == '"cache"'
+    assert site.ask("GET", f"/p/384/{site.sha}", cookie=other).status == 401
 
 
 def test_a_new_password_signs_everybody_out(site):

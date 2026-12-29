@@ -128,13 +128,16 @@ export const api = {
   // The hosted site's: leave these photographs out of everything, or put them back.
   takeOut: (photos, out) => post("/api/take-out", { photos, out }),
 
-  // The hosted site's. Its answer has the browser drop every picture it kept.
-  signOut: async () => {
+  // The hosted site's. Its answer has the browser drop every picture it has, unless there is
+  // `lock`, for a phone that keeps them: that puts them out of reach, and is done after it.
+  /** @param {(() => Promise<void>) | null} lock */
+  signOut: async (lock) => {
     const page = document.documentElement;
     page.classList.add("leaving"); // at once: a browser can take seconds to clear its cache before it answers
     try {
-      const response = await fetch("/logout", { method: "POST" });
+      const response = await fetch("/logout", { method: "POST", headers: lock ? { "X-Stay": "1" } : {} });
       if (!response.ok) throw new Error(`/logout ${response.status}`);
+      await lock?.().catch(() => {}); // the next check finds nobody signed in, and does it then
       location.replace("/login");
     } catch (error) {
       page.classList.remove("leaving");

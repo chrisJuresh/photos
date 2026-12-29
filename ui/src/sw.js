@@ -7,8 +7,8 @@
 //                     `/api/mark` alone says; the last ones known where there is no connection.
 //   pictures          from the phone if they are kept, else from the server.
 //
-// It answers nothing but what a signed-in page was given. Signing out has the browser drop all of
-// it (`Clear-Site-Data`), this included.
+// It answers nothing but what a signed-in page was given. Signing out drops all of it, this
+// included, but for the pictures a phone was asked to keep: `lock` in `lib/keeper.js`.
 
 import { LISTED, SHELL, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
 import { openSize, sizesKept } from "./lib/packs.js";
