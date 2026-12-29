@@ -9,7 +9,7 @@
 #
 # Wait for <out>\pytest.done, which holds the exit code, then read <out>\pytest.out. Both
 # paths are printed on start and are this checkout's own. The last lines of pytest.out name
-# whatever failed.
+# whatever failed. A whole suite waits for any other on this computer, and pytest.out says so.
 
 param(
     # Defaults to a directory of this checkout's own under %TEMP%.
@@ -38,6 +38,18 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $out = Join-Path $OutDir 'pytest.out'
 $done = Join-Path $OutDir 'pytest.done'
+
+# A run holds its transcript open until it ends, and a second one here would spoil both files.
+if ((Test-Path $out) -and -not (Test-Path $done)) {
+    try {
+        [System.IO.File]::Open($out, 'Open', 'ReadWrite', 'None').Close()
+    } catch [System.IO.IOException] {
+        Write-Output "NOT started: the run started earlier in this checkout is still going."
+        Write-Output "  wait for   $done"
+        Write-Output "  or give this one a folder of its own with -OutDir"
+        exit 1
+    }
+}
 Remove-Item $out, $done -ErrorAction SilentlyContinue
 
 # Out-File rather than `*>`, which writes UTF-16 in PowerShell 5.1 and leaves the
@@ -48,6 +60,9 @@ $inner = "python scripts\run_tests.py $Target 2>&1 | Out-File -Encoding utf8 '$o
 Start-Process -FilePath 'powershell.exe' `
     -ArgumentList '-NoProfile', '-NonInteractive', '-Command', $inner `
     -WorkingDirectory $repo -WindowStyle Hidden
+
+# Until the transcript exists, the check above cannot see this run.
+for ($i = 0; $i -lt 100 -and -not (Test-Path $out); $i++) { Start-Sleep -Milliseconds 100 }
 
 Write-Output "started: $Target"
 Write-Output "  transcript $out"
