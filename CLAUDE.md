@@ -26,9 +26,9 @@ read or to write.
   pairs, once each. It learned from the agents' answers; its training is in `E:\photolib\archive\stack-judge-2026-12`.
   It has three rules: `subject`, `row` and `day`. The stackings before it are in `archive/`. The
   owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
-  and passers-by do not count. `edits` finds what was made from another photograph (Lightroom,
-  Snapseed, a white frame, back from Instagram or the web): it always stacks under its original,
-  whatever its date, and is never on top. `stack_fixes` holds the owner's corrections, which always
+  and only people the owner knows count (`faces.known`: named, or looks like a friend), never strangers.
+  `edits` finds what was made from another photograph (Lightroom, Snapseed, a white frame, back from
+  Instagram or the web): it always stacks under its original, whatever its date, and is never on top. `stack_fixes` holds the owner's corrections, which always
   win.
 - `photolib/faces.py` finds and groups every face, and matches them to whoever the owner named on
   `/people` (`names.py`, `ui/src/people/`). The names and answers are in `state.sqlite3`. The owner
@@ -79,7 +79,7 @@ Instagram with agents' marks. Copy a live database with SQLite's backup API or `
 python -m photolib.grid --open          # the website, http://127.0.0.1:8770
 python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
-python -m photolib.stacks               # describe new photographs and regroup the stacks
+python -m photolib.stacks               # describe new photographs, find their faces and regroup the stacks
 python -m photolib.faces                # find the faces and pets in new photographs and match them to the names
 python -m photolib.verdicts             # which covers nobody has compared; `sheets` draws them to be judged
 python -m photolib.pack --dry-run       # the grid's textures and 768px pictures; the website keeps them up to date

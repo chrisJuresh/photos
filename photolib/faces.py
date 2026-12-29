@@ -33,7 +33,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import db, looks, people, stacks
+from photolib import db, looks, names, people, stacks
 from photolib.config import load, substrate_path
 
 VERSION = 1
@@ -655,6 +655,39 @@ def _friends(conn: sqlite3.Connection) -> set[int]:
         WHERE f.grp IS NOT NULL GROUP BY f.grp""")
     return {grp for grp, friend, stranger, days, photos in rows
             if friend or (not stranger and (days > 1 or photos >= OFTEN))}
+
+
+def known(conn: sqlite3.Connection) -> dict[str, np.ndarray]:
+    """Whether the owner knows each body `stacks.once` keeps of each photograph looked at, and who it is.
+
+    `(FRIEND, STRANGER or UNSURE, name)`: the name is a person, or minus a group, or 0 for neither.
+    Somebody is known who has a name or looks like a friend. A stranger has a plain face that nobody
+    knows, or the owner said they are nobody to be named."""
+    friends, said = _friends(conn), said_of(conn)
+    named = {face: person for face, _, animal, person, *_ in conn.execute(names.WHOSE) if animal is None}
+    about = {row[0]: row[1:] for row in conn.execute(
+        "SELECT id, sha256, spot, grp, friend, clear >= ? AND score >= ? FROM face WHERE animal IS NULL",
+        (CLEAR, FACE))}
+    faces, backs = _rows(conn)
+    out = {}
+    for sha256, found in conn.execute(
+        "SELECT w.sha256, w.found FROM people AS w JOIN face_seen AS s ON s.sha256 = w.sha256"
+    ):
+        rows = []
+        bodies = stacks.once(people.unpack(found))
+        for face in _whose(bodies, faces.get(sha256, []), backs.get(sha256, {})) if len(bodies) else ():
+            _, place, grp, friend, plain = about.get(face, (None,) * 5)
+            name = -grp if grp is not None and plain else 0
+            if face in named:
+                rows.append((stacks.FRIEND, named[face]))
+            elif said.get((sha256, place), 0) is None:
+                rows.append((stacks.STRANGER, name))
+            elif friend or grp in friends:
+                rows.append((stacks.FRIEND, name))
+            else:
+                rows.append((stacks.STRANGER if plain and grp is not None else stacks.UNSURE, name))
+        out[sha256] = np.array(rows, int).reshape(-1, 2)
+    return out
 
 
 def run(conn: sqlite3.Connection, substrate_root: Path, **models) -> tuple[int, int, int]:

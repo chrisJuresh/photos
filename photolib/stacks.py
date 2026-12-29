@@ -107,6 +107,8 @@ CLEAR_FACE = 0.1  # one this tall has its full say, a smaller one half, a larger
 TWICE = 0.8  # of a body inside another: the detector found one person twice
 EVERYBODY = 100.0  # what each person adds to a cover's score: more than taste and verdicts ever can
 MADE = 1e6  # what an edit is behind its original by: more than people, taste and verdicts together
+# What `faces.known` says of each body. Only people the owner knows have to be in the photograph on top.
+STRANGER, UNSURE, FRIEND = -1, 0, 1
 BEATEN = 0.5  # how far above a photograph the ones that beat it go
 RAISED, PASSES = 20.0, 8  # as high as that can take one: less than half of what being an edit costs
 UNSCORED = -20.0  # a photograph `taste` has not seen goes under every one it has
@@ -322,18 +324,28 @@ def same_person(found: np.ndarray) -> np.ndarray:
     )
 
 
-def recognise(photos: list[np.ndarray]) -> list[Cast]:
+def recognise(photos: list[np.ndarray], known: list[np.ndarray | None] | None = None) -> list[Cast]:
     """Who is in each photograph of one stack.
 
     The likest two are taken for one person until none are likely to be, and two people
-    in one photograph never are.
+    in one photograph never are. `known` has `faces.known` of each photograph, or None where
+    nobody looked at its faces, and then everybody in it counts. A stranger does not, and somebody
+    whose face says nothing counts only where they are one of those known in another photograph.
     """
     photos = [once(found) for found in photos]
+    known = [
+        np.array([(FRIEND, 0)] * len(found), int).reshape(-1, 2) if one is None else one
+        for found, one in zip(photos, known or [None] * len(photos))
+    ]
+    kind, name = np.concatenate(known).T
     everyone = np.concatenate(photos)
     photo = np.repeat(np.arange(len(photos)), [len(found) for found in photos])
     who = np.arange(len(everyone))
     if len(everyone):
         score = same_person(everyone).astype(float)
+        both = (name[:, None] != 0) & (name != 0)
+        score[both & (name[:, None] == name)] = SAID
+        score[both & (name[:, None] != name) & (name[:, None] > 0) & (name > 0)] = -np.inf
         score[photo[:, None] == photo] = -np.inf
         size = np.ones(len(everyone))
         while True:
@@ -344,9 +356,11 @@ def recognise(photos: list[np.ndarray]) -> list[Cast]:
             score[j] = score[:, j] = -np.inf
             size[i] += size[j]
             who[who == who[j]] = who[i]
-    sure = is_subject(everyone)
+    friends = np.isin(who, who[kind == FRIEND])
+    here = friends | ~np.isin(who, who[kind == STRANGER])
+    sure = is_subject(everyone) & friends
     return [
-        Cast(frozenset(who[(photo == index) & sure].tolist()), frozenset(who[photo == index].tolist()))
+        Cast(frozenset(who[(photo == index) & sure].tolist()), frozenset(who[(photo == index) & here].tolist()))
         for index in range(len(photos))
     ]
 
@@ -538,15 +552,19 @@ def look_alike(
     return labels
 
 
-def by_people(stack: list[int], found: list, answers: list[str | None]) -> list[tuple[list[int], list[int]]]:
-    """Divide a stack until everybody in each part is in the photograph on top of it.
+def by_people(
+    stack: list[int], found: list, answers: list[str | None], known: list[np.ndarray | None]
+) -> list[tuple[list[int], list[int]]]:
+    """Divide a stack until everybody the owner knows in each part is in the photograph on top of it.
 
     Each part comes with what its members add to their score for the people they show."""
     looked = [index for index in stack if found[index] is not None]
-    casts = (
-        told([answers[index] for index in looked]) or recognise([found[index] for index in looked])
-        if len(stack) > 1 and looked else []
-    )
+    casts = []
+    if len(stack) > 1 and looked:
+        # A reviewer could tell people apart, but not who the owner knows.
+        if all(known[index] is None for index in looked):
+            casts = told([answers[index] for index in looked])
+        casts = casts or recognise([found[index] for index in looked], [known[index] for index in looked])
     if not any(one.seen for one in casts):
         return [(stack, [0] * len(stack))]
     tops = divide(casts)
@@ -568,13 +586,14 @@ def by_people(stack: list[int], found: list, answers: list[str | None]) -> list[
 
 
 def keeping(
-    stack: list[int], held: np.ndarray, shown: np.ndarray, found: list, answers: list[str | None]
+    stack: list[int], held: np.ndarray, shown: np.ndarray, found: list, answers: list[str | None],
+    known: list[np.ndarray | None],
 ) -> list[tuple[list[int], list[int]]]:
     """`by_people`, but what the level before holds together, as `held` names it, stays together.
 
     Where who is in it would cut through one of its stacks, that stack comes out whole. The
     photograph on top of it there shows everybody in it, by `shown`, and does here."""
-    parts = by_people(stack, found, answers)
+    parts = by_people(stack, found, answers, known)
     under = {index: at for at, (part, _) in enumerate(parts) for index in part}
     whole: dict[int, list[int]] = {}
     for index in stack:
@@ -584,7 +603,7 @@ def keeping(
         return parts
     rest = [index for index in stack if index not in set().union(*cut)]
     return [(part, [shown[index] for index in part]) for part in cut] + (
-        keeping(rest, held, shown, found, answers) if rest else [])
+        keeping(rest, held, shown, found, answers, known) if rest else [])
 
 
 def raised(scores: np.ndarray, contests: list[tuple[int, list[int]]]) -> np.ndarray:
@@ -612,6 +631,7 @@ def assign(
     made: dict[str, str | None] | None = None,
     matched: matches.Found | None = None,
     judged: judge.Judged | None = None,
+    known: dict[str, np.ndarray] | None = None,
 ) -> dict[str, list[tuple[str, str, float]]]:
     """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned.
 
@@ -619,7 +639,7 @@ def assign(
     many of its people, go up until they are above it. So they do above a copy of it, which nobody
     was shown. Going up and not down keeps them above everything `taste` put below it, too.
     `parts` is `details.read`, `said` is `together.pairs`, `made` is `edits.read`, `matched`
-    is what `matches` found, and `judged` answers what is left open.
+    is what `matches` found, `judged` answers what is left open, and `known` is `faces.known`.
     """
     if not photos:
         return {level: [] for level in LEVELS}
@@ -635,6 +655,7 @@ def assign(
     # None before anybody has looked: that photograph stays with the nearest one that was.
     found = [None if row[16] is None else people.unpack(row[16]) for row in photos]
     answers = [row[17] for row in photos]
+    whom = [(known or {}).get(name) for name in names]
     wide = np.array([np.nan if row[19] is None else row[19] for row in photos], dtype=float)
     detail = [None if (blob := (parts or {}).get(name)) is None else details.unpack(blob) for name in names]
 
@@ -681,7 +702,7 @@ def assign(
         order = whole[np.argsort(labels[whole], kind="stable")]
         crowd = np.zeros(len(photos))
         for stack in np.split(order, np.flatnonzero(np.diff(labels[order])) + 1):
-            for part, shown in keeping(stack.tolist(), held, shown_before, found, answers):
+            for part, shown in keeping(stack.tolist(), held, shown_before, found, answers, whom):
                 labels[part], crowd[part] = part[0], shown
         held, shown_before = labels.copy(), crowd
         for one, original in under.items():
@@ -720,8 +741,10 @@ def store(conn: sqlite3.Connection, assigned: dict[str, list[tuple[str, str, flo
 def run(
     config: Config | None = None, *, finder=people.load_finder, taster=taste.load_taster,
     reader=details.load_encoder, seer=best.load_seer, matcher=matches.load_matcher,
-    judge_loader=judge.load_judge, **fill
+    judge_loader=judge.load_judge, facer=None, **fill
 ) -> int:
+    from photolib import faces  # it reads this module
+
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db)
     try:
@@ -731,6 +754,13 @@ def run(
             print(f"  no readable preview: {sha256}")
         people.fill(conn, config.substrate_root, finder=finder)
         count_people(conn)
+        try:  # first, as who the owner knows decides what can be on top
+            (facer or faces.everything)(conn, config.substrate_root)
+        except (ImportError, OSError, RuntimeError, sqlite3.Error) as exc:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            # The next run looks at whatever this did not, and until then everybody in those counts.
+            print(f"The faces and pets were not all looked at: {exc}", flush=True)
         taste.fill(conn, config.substrate_root, taster=taster)
         details.fill(conn, config.substrate_root, encoder=reader)
         matches.fill(conn, config.substrate_root, matcher=matcher)
@@ -746,7 +776,8 @@ def run(
         with closing(judge.Judged(conn, config.substrate_root, judge_loader)) as judged:
             assigned = assign(
                 photos, verdicts.beaten(conn, verdicts.read(labels)), details.read(conn),
-                together.pairs(conn, together.read(labels)), edits.read(conn), matches.Found(conn), judged)
+                together.pairs(conn, together.read(labels)), edits.read(conn), matches.Found(conn), judged,
+                faces.known(conn))
         print(f"asked the vision model about {judged.asked:,} pairs"
               + (f", and {judged.missed:,} are left for the next run" if judged.missed else ""))
         store(conn, assigned)
