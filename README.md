@@ -9,7 +9,7 @@ has no backup.**
 
 ## Opening it
 
-Double-click **`Open Photo Vault.cmd`**, or run:
+Double-click **`Open Photo Vault.cmd`**, which opens the page if the vault is already running, or run:
 
 ```bash
 python -m photolib.grid --open
