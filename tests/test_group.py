@@ -240,8 +240,8 @@ def test_raw_and_jpeg_on_one_stem_collapse_to_one_tile(conn: sqlite3.Connection)
     assert report.kept_files == 2
     assert report.tiles == 1
     assert report.collapsed == 1
-    assert tiles(conn) == {raw}  # more pixels, more bytes
-    assert members_of(conn, raw) == {jpeg, raw}
+    assert tiles(conn) == {jpeg}  # though the RAW has more pixels and more bytes
+    assert members_of(conn, jpeg) == {jpeg, raw}
 
 
 def test_the_same_stem_in_a_different_directory_is_a_different_photo(
@@ -310,12 +310,13 @@ def test_pairing_is_transitive_across_copies(conn: sqlite3.Connection) -> None:
 # --- representative and sort_key ----------------------------------------------
 
 
-def test_representative_prefers_pixels_then_bytes_then_exif(conn: sqlite3.Connection) -> None:
+def test_representative_is_a_jpeg_before_a_raw_then_the_largest(conn: sqlite3.Connection) -> None:
+    raw = add(conn, "r", paths=("d\\A.RW2",), ext=".rw2", kind="raw_image", width=400, height=400)
     small = add(conn, "s", paths=("d\\A.JPG",), ext=".jpg", width=100, height=100)
-    large = add(conn, "l", paths=("d\\A.RW2",), ext=".rw2", kind="raw_image", width=400, height=400)
+    large = add(conn, "l", paths=("d\\A.JPEG",), ext=".jpeg", width=200, height=200)
     rebuild(conn)
     assert tiles(conn) == {large}
-    assert members_of(conn, large) == {small, large}
+    assert members_of(conn, large) == {small, large, raw}
 
 
 def test_unedited_beats_edited() -> None:
@@ -450,7 +451,7 @@ def test_extend_joins_an_existing_tile(conn: sqlite3.Connection) -> None:
     extend(conn, [second])
 
     assert conn.execute("SELECT count(*) FROM photo").fetchone()[0] == 1
-    assert members_of(conn, raw) == {jpeg, raw, second}
+    assert members_of(conn, jpeg) == {jpeg, raw, second}
     assert conn.execute("SELECT id FROM photo").fetchone()[0] == before
 
 

@@ -16,7 +16,7 @@ from conftest import file_version, table_names
 
 from photolib import db, migrate
 
-LATEST = 27
+LATEST = 28
 STATE_TABLES = {"schema_version", "triage_rule", "triage_override", "stack_fix", "stack_cover", "import_choice",
                 "person", "face_said", "face_not", "face_friend", "sqlite_sequence"}
 
@@ -204,6 +204,43 @@ def test_the_stack_rewrite_keeps_fingerprints_and_every_decision(pair, tmp_path)
         assert conn.execute("SELECT sha256 FROM fingerprint").fetchall() == [("a",)]
         assert conn.execute("SELECT sha256, decision FROM state.triage_override").fetchall() == [("a", "exclude")]
         assert conn.execute("SELECT count(*) FROM stack").fetchone() == (0,)
+    finally:
+        conn.close()
+
+
+def test_what_was_said_of_a_raw_goes_to_the_jpeg_put_before_it(pair, tmp_path):
+    catalog, state = pair
+    before = tmp_path / "before"
+    before.mkdir()
+    for _, path in migrate.discover()[:27]:
+        shutil.copy(path, before)
+    assert migrate.apply(catalog, state, migrations_dir=before) == 27
+
+    conn = db.connect(catalog, state)
+    try:
+        for sha, kind, size in (("raw", "raw_image", 9), ("jpeg", "image", 2), ("alone", "raw_image", 9)):
+            conn.execute("INSERT INTO file (sha256, size, ext, kind, width, height, state, feature_ver)"
+                         " VALUES (?, ?, '.x', ?, 40, 30, 'published', '{}')", (sha, size, kind))
+        conn.executemany("INSERT INTO photo (id, rep_sha256, sort_key) VALUES (?, ?, '')", [(1, "raw"), (2, "alone")])
+        conn.executemany("INSERT INTO photo_member (sha256, photo_id) VALUES (?, ?)",
+                         [("raw", 1), ("jpeg", 1), ("alone", 2)])
+        for sha in ("raw", "alone"):
+            conn.execute("INSERT INTO people (sha256, version, found, who) VALUES (?, 1, x'', 'set:A')", (sha,))
+            conn.execute("INSERT INTO state.face_friend VALUES (?, 5, 1)", (sha,))
+            conn.execute("INSERT INTO state.face_said VALUES (?, 5, NULL, 1, 'now')", (sha,))
+            conn.execute("INSERT INTO state.stack_cover VALUES (?, 'now')", (sha,))
+            conn.execute("INSERT INTO state.stack_fix VALUES (?, 'raw', 'now')", (sha,))
+    finally:
+        conn.close()
+
+    assert migrate.apply(catalog, state) == LATEST
+
+    conn = db.connect(catalog, state)
+    try:
+        assert {sha for (sha,) in conn.execute("SELECT rep_sha256 FROM photo")} == {"jpeg", "alone"}
+        for table in ("people", "state.face_friend", "state.face_said", "state.stack_cover", "state.stack_fix"):
+            assert {sha for (sha,) in conn.execute(f"SELECT sha256 FROM {table}")} == {"jpeg", "alone"}
+        assert conn.execute("SELECT DISTINCT stack FROM state.stack_fix").fetchall() == [("jpeg",)]
     finally:
         conn.close()
 
