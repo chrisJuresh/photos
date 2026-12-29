@@ -1,9 +1,11 @@
 """Finds the pets, and works out which is which from the ones the owner named.
 
 An animal is a row of `face` like a person's, named and put right on the same page. The detector
-that finds people finds them, at a larger size, as a bird on a curtain rail is small. What tells
+that finds people finds them, at a larger size, as a bird on a curtain rail is small. It takes a
+leaf for a bird and a cockatiel for a cat, so its word is only that something is there. What tells
 one from another is Avito's SigLIP2-giant, taught on 695,000 cats and dogs to reunite lost pets
-with their owners: the picture half of it, which is all that is kept.
+with their owners: the picture half of it, which is all that is kept. What each is, and whether it
+is a pet at all, is read off the same vector by `KINDS_FILE`, which `scripts/train_pets.py` made.
 
 It was never taught birds, and any animal is harder to tell apart than a person. So one that is
 like nobody in particular goes to a named one of its kind that was there within the hour, if only
@@ -33,7 +35,11 @@ MODEL_URL = "https://huggingface.co/AvitoTech/SigLIP2-giant/resolve/main/model.s
 MODEL_SHA256 = "f89ebe42d5f059c265f68d9bd2edacce3c9819d6b90b49d5723045e59338c90c"
 PART = "vision_model."
 
-ANIMALS = {16: "bird", 17: "cat", 18: "dog", 19: "horse"}  # of the detector's categories
+KINDS_FILE = "photolib_pets_1.pth"
+
+ANIMALS = range(16, 26)  # the detector's categories, bird to giraffe
+KINDS = ("bird", "cat", "dog", "small pet")  # what is kept; the last column of the weights is the rest
+PET = 0.2  # the least chance of being one of them
 SIDES = (960, 1536)  # what the short and the long edge are brought to, at most
 SCORE = 0.3
 LEAST = 24  # pixels of the 1536 across
@@ -42,7 +48,7 @@ WIDTH, HEADS, LAYERS, INNER, PATCH = 1536, 16, 40, 6144, 16
 BATCH = 12
 EDGE = 1.1  # how much of what is round it is kept
 
-PLAIN = 0.6  # the least the detector was sure of one that founds a group
+PLAIN, SURELY = 0.6, 0.8  # the least sure the detector was, and that it is a pet, of one that founds a group
 GROUPED = 0.75  # the mean likeness at which two groups are one animal
 JOINS = 0.7
 ALIKE = (0.65, 0.75, 0.85)  # taken for somebody named, likely them, nearly certain...
@@ -52,7 +58,6 @@ SURENESS = (faces.LIKELY, 0.38, 0.45)  # ...on the scale `names.level` reads
 class Found(NamedTuple):
     box: tuple[float, float, float, float]
     score: float
-    animal: str
     square: np.ndarray  # `SIDE` across, for the network
     crop: bytes
 
@@ -78,18 +83,16 @@ def load_finder() -> Callable[[np.ndarray], list[Found]]:
         with torch.inference_mode():
             planes = torch.from_numpy(rgb.copy()).to(device).permute(2, 0, 1).float() / 255
             seen = {name: value.cpu().numpy() for name, value in detect([planes])[0].items()}
-        kept = [(label, score, box) for label, score, box in zip(seen["labels"].tolist(), seen["scores"], seen["boxes"])
-                if label in ANIMALS and min(box[2] - box[0], box[3] - box[1]) >= LEAST]
-        # Two kinds are often seen in one animal. The surest is first.
-        rows = np.array([[score, *box, *[0] * 10] for _, score, box in kept], np.float32).reshape(-1, 15)
-        once = {row.tobytes() for row in faces.distinct(rows)}
-        return [_cut(rgb, box, float(score), ANIMALS[label])
-                for (label, score, box), row in zip(kept, rows) if row.tobytes() in once]
+        rows = np.array([
+            [score, *box, *[0] * 10] for label, score, box in zip(seen["labels"].tolist(), seen["scores"], seen["boxes"])
+            if label in ANIMALS and min(box[2] - box[0], box[3] - box[1]) >= LEAST], np.float32).reshape(-1, 15)
+        # Two kinds are often seen in one animal.
+        return [cut(rgb, row[1:5], float(row[0])) for row in faces.distinct(rows)]
 
     return find
 
 
-def _cut(rgb: np.ndarray, box: np.ndarray, score: float, animal: str) -> Found:
+def cut(rgb: np.ndarray, box: np.ndarray, score: float) -> Found:
     import cv2
 
     height, width = rgb.shape[:2]
@@ -99,7 +102,7 @@ def _cut(rgb: np.ndarray, box: np.ndarray, score: float, animal: str) -> Found:
     inside = rgb[top:int(min(down + side / 2, height)) + 1, left:int(min(across + side / 2, width)) + 1]
     shrinks = max(inside.shape[:2]) > SIDE
     square = cv2.resize(inside, (SIDE, SIDE), interpolation=cv2.INTER_AREA if shrinks else cv2.INTER_LINEAR)
-    return Found((x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height), score, animal, square,
+    return Found((x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height), score, square,
                  faces.picture(rgb, across, down, side))
 
 
@@ -225,6 +228,21 @@ def load_describer() -> Callable[[np.ndarray], np.ndarray]:
     return describe
 
 
+def load_teller() -> Callable[[np.ndarray], np.ndarray]:
+    """Vectors to the chance that each is of one of `KINDS`, and in the last column of none."""
+    import torch
+
+    weights = torch.load(Path(torch.hub.get_dir()) / "checkpoints" / KINDS_FILE, weights_only=True)
+    weight, bias = weights["weight"].numpy(), weights["bias"].numpy()
+
+    def tell(vectors: np.ndarray) -> np.ndarray:
+        sums = vectors @ weight.T + bias
+        chances = np.exp(sums - sums.max(1, keepdims=True))
+        return chances / chances.sum(1, keepdims=True)
+
+    return tell
+
+
 # --- looking ------------------------------------------------------------------
 
 _WANTED = """
@@ -237,12 +255,13 @@ ORDER BY 1
 def fill(
     conn: sqlite3.Connection, substrate_root: Path, *,
     finder: Callable[[], Callable] = load_finder, describer: Callable[[], Callable] = load_describer,
+    teller: Callable[[], Callable] = load_teller,
 ) -> int:
     """Look for animals in every photograph not looked at yet. Commits as it goes."""
     todo = [row[0] for row in conn.execute(_WANTED, (VERSION,))]
     if not todo:
         return 0
-    find, describe = finder(), None
+    find, tell, describe = finder(), teller(), None
     started = said = time.perf_counter()
     with ThreadPoolExecutor(faces.WORKERS) as pool:
         for start in range(0, len(todo), BATCH):
@@ -255,9 +274,9 @@ def fill(
                 describe = describe or describer()
                 vectors = describe(np.stack([pet.square for _, pet in pets]))
                 rows = [
-                    (name, faces.spot(pet.box), *pet.box, pet.score, pet.score, vector.astype("<f2").tobytes(),
-                     pet.crop, pet.animal)
-                    for (name, pet), vector in zip(pets, vectors)]
+                    (name, faces.spot(pet.box), *pet.box, pet.score, float(1 - chances[-1]),
+                     vector.astype("<f2").tobytes(), pet.crop, KINDS[int(chances[:-1].argmax())])
+                    for (name, pet), vector, chances in zip(pets, vectors, tell(vectors)) if 1 - chances[-1] >= PET]
             conn.execute("BEGIN")
             conn.executemany("DELETE FROM face WHERE sha256 = ? AND animal IS NOT NULL", [(name,) for name, _ in seen])
             conn.executemany(
@@ -280,7 +299,8 @@ def _animals(conn: sqlite3.Connection, animal: str) -> tuple[np.ndarray, list[tu
     """As `faces._faces`, for one kind of animal. `faces.likeness` is of two vectors a face, so
     these are made as long as those: what it gives is then their cosine."""
     rows = conn.execute(
-        "SELECT id, sha256, spot, score >= ?, vector FROM face WHERE animal = ? ORDER BY id", (PLAIN, animal)).fetchall()
+        "SELECT id, sha256, spot, score >= ? AND clear >= ?, vector FROM face WHERE animal = ? ORDER BY id",
+        (PLAIN, SURELY, animal)).fetchall()
     vectors = np.frombuffer(b"".join(row[4] for row in rows), "<f2").reshape(len(rows), -1).astype(np.float32)
     return (np.array([row[0] for row in rows], int), [row[1:3] for row in rows],
             np.array([row[3] for row in rows], bool), vectors * np.float32(2 ** 0.5))

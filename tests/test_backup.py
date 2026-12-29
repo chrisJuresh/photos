@@ -176,6 +176,7 @@ class Site:
             "checkpoints/lvface_b_glint360k.onnx",
             "checkpoints/adaface_ir101_webface12m.safetensors",
             "checkpoints/avito_siglip2_giant_vision.safetensors",
+            "checkpoints/photolib_pets_1.pth",
             "checkpoints/unrelated.pth",
             "facebookresearch_dinov2_main/hubconf.py",
             "facebookresearch_dinov2_main/dinov2/hub/__init__.py",
@@ -388,6 +389,7 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
         f"checkpoints/{faces.VIT_FILE}",
         f"checkpoints/{faces.IR_FILE}",
         f"checkpoints/{pets.MODEL_FILE}",
+        f"checkpoints/{pets.KINDS_FILE}",
     }
     # As torch hub names the folder of a commit: owner, repository, commit.
     assert matches.CODE.replace("/", "_").replace(":", "_") in backup.MODEL_CODE

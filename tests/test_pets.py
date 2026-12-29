@@ -54,10 +54,15 @@ def test_an_animal_is_looked_for_once_and_kept_beside_the_faces(conn, tmp_path):
         def find(rgb):
             looked.append(int(rgb[0, 0, 0]) // 60)
             square = np.zeros((8, 8, 3), np.uint8)
-            return [pets.Found((0.5, 0.5, 0.2, 0.2), 0.9, "cat", square, b"crop")] if looked[-1] == 1 else []
+            leaf = pets.Found((0.1, 0.1, 0.2, 0.2), 0.9, square + 1, b"leaf")
+            return [pets.Found((0.5, 0.5, 0.2, 0.2), 0.9, square, b"crop"), leaf] if looked[-1] == 1 else []
         return find
 
-    models = {"finder": finder, "describer": lambda: lambda squares: np.ones((len(squares), SIZE))}
+    models = {
+        "finder": finder,
+        "describer": lambda: lambda squares: np.ones((len(squares), SIZE)) * (1 + squares[:, 0, 0, :1]),
+        "teller": lambda: lambda vectors: np.array([[0, 0.3, 0, 0, 0.7] if one[0] == 1 else [0.1, 0, 0, 0, 0.9] for one in vectors]),
+    }
     assert pets.fill(conn, tmp_path, **models) == 2
     assert pets.fill(conn, tmp_path, **models) == 0
     assert looked == [1, 2]
