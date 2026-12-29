@@ -28,6 +28,10 @@ read or to write.
   Snapseed, a white frame, back from Instagram or the web): it always stacks under its original,
   whatever its date, and is never on top. `stack_fixes` holds the owner's corrections, which always
   win.
+- `photolib/faces.py` finds and groups every face, and matches them to whoever the owner named on
+  `/people` (`names.py`, `ui/src/people/`). The names and answers are in `state.sqlite3`. The owner
+  would rather take a wrong face out than miss one, so it leans towards tagging. Names and faces are
+  never published to the hosted site.
 - `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
   the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means
   unknown, never bad.
@@ -63,6 +67,7 @@ python -m photolib.grid --open          # the website, http://127.0.0.1:8770
 python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
 python -m photolib.stacks               # describe new photographs and regroup the stacks
+python -m photolib.faces                # find the faces in new photographs and match them to the names
 python -m photolib.verdicts             # which covers nobody has compared; `sheets` draws them to be judged
 python -m photolib.pack --dry-run       # the grid's textures and 768px pictures; the website keeps them up to date
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
@@ -191,6 +196,27 @@ it has often merged. Never `git stash`; every worktree shares it.
 Updating the main checkout is the session's job, never the owner's: do not hand them git commands
 for it. `update_main.py` clears files that differ only in line endings, and pulls. If it stops on a real edit, find out whose it is and leave it. A running site needs a
 restart to pick up changed Python.
+
+### Leave `development` ready to release
+
+Whoever lands on `development` checks then that it can be released, so that a release is only
+waiting for CI and merging. Give a tricky judgment like this one to an Opus 5.6 agent
+(`model: "opus"`): the question and the code, not your own answer.
+
+Before landing a change to what the server runs or is built from (`photolib/`, `ui/`,
+`deploy/hosted/`, `.github/workflows/release.yml`), have it judge `git diff origin/main` in the
+worktree, which includes what else is waiting to be released:
+
+- Does the new code run on the data already on the server? `publish` may not have renewed it, so a
+  new table or column can be missing there.
+- Does it import anything the server's image lacks?
+- Can anything private (names, faces, paths, anything unencrypted) now reach the server or a
+  stranger?
+- Does the hosted page show a control that cannot work there?
+- Is there a step for the owner, such as `python -m photolib.publish site`?
+
+Fix what it finds, and put any step for the owner in the PR. After landing, wait for
+`development`'s run to pass; if it fails, fix that too.
 
 ## Releasing
 

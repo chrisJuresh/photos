@@ -59,6 +59,10 @@ const PREFETCH_PX = 2500;
 // where they are, and the painter out, which would fetch every one.
 const READ_AHEAD_ROWS = 60_000;
 
+// Another order or filter: the photographs that are up stay until the first window of the new
+// ones is in, but after its page has come for no longer than this.
+const TURN_MS = 1500;
+
 // How many thumbnails are fetched into the browser's cache at once, ahead of being needed.
 // A browser gives one origin six connections, and the tiles on screen get the rest.
 const WARMERS = 2;
@@ -127,6 +131,13 @@ const KEEPSAKES = 80;
 // How far ahead of a moving reader the first picture to ask for is, because the ones before it
 // would come too late.
 const LEAD_MS = 150;
+
+// Without a painter, how far past the tiles a fast scroll has the small pictures fetched, as the
+// time it takes to get there, in windows at most, and how many are held on to. They would all be
+// asked for on the way past; this is so that they are in by then.
+const RUNWAY_MS = 900;
+const RUNWAY = 4;
+const RUNWAY_KEEP = 400;
 
 // The painter's larger pictures are asked for this many windows ahead and behind. Once the
 // sheet is still so are those nearest the middle, however small they are drawn: they are what
@@ -199,6 +210,7 @@ export function createSheet(canvas, sentinel, options) {
   let savedY = 0;
   let upward = false; // which way the reader last scrolled
   let stale = false; // corrected while another sheet had the window
+  let turning = null; // {order, beside, pictures} of the view being fetched, while the last one stays up
   let regrouping = false; // the server stacks another way now, and the pages here are from before
 
   // ------------------------------------------------------------- layout
@@ -613,6 +625,10 @@ export function createSheet(canvas, sentinel, options) {
       // The last picture's `load` may have come after the tile was released.
       el.classList.remove("loaded", "missing");
       img.src = thumb(item.s);
+      if (img.complete && img.naturalWidth) {
+        parts.get(el).thumbed = true; // it was in already: no frame without it
+        el.classList.add("loaded");
+      }
       // The painter's picture shows through until the photograph is in. Without one, a
       // placeholder, deliberately not decoded here. See drainPlaceholders.
       const backed = painter?.has(item.s) ?? false;
@@ -836,7 +852,33 @@ export function createSheet(canvas, sentinel, options) {
       return;
     }
     fill(span, top, whole);
+    runOn(span, vh);
     pacePeeks(seen);
+  }
+
+  // Fetch the small pictures that a fast scroll is coming to, before it is time for their tiles.
+  const runway = new Map(); // hash -> its picture, the first asked for first
+  function runOn(span, vh) {
+    if (painter || !options.readAhead || speed < PEEK_SPEED) return;
+    const way = upward ? -1 : 1;
+    const far = Math.min(speed * RUNWAY_MS, vh * RUNWAY);
+    const first = rows[upward ? span[0] : span[1]];
+    for (let r = (upward ? span[0] : span[1]) + way; rows[r]; r += way) {
+      if (Math.abs(rows[r].top - first.top) > far) break;
+      for (let i = rows[r].from; i < rows[r].to; i++) {
+        const { s } = items[i];
+        if (runway.has(s)) continue;
+        const img = new Image();
+        img.fetchPriority = "low";
+        img.src = thumb(s);
+        runway.set(s, img);
+      }
+    }
+    for (const [s, img] of runway) {
+      if (runway.size <= RUNWAY_KEEP) break;
+      if (!img.complete) img.removeAttribute("src");
+      runway.delete(s);
+    }
   }
 
   // Whether the painter has the pictures for nearly everything in the window.
@@ -907,6 +949,92 @@ export function createSheet(canvas, sentinel, options) {
     }
   }
 
+  // Put one page of the view on the sheet.
+  function take(body, quiet) {
+    for (const photo of body.photos) items.push(photo);
+    cursor = body.next;
+    exhausted = cursor === null; // an explicit end, not len < limit
+    size(body);
+    pack(exhausted);
+    painter?.spoil();
+    render();
+    painter?.load(); // what is around the reader, before the rest of the pages
+    onState({ loading: !quiet, count: items.length, exhausted, total, tiles, stacked });
+  }
+
+  // The first page of another view, and the pictures of its first window, before anything of the
+  // one that is up goes. That one can be scrolled and opened meanwhile, and reads no more pages.
+  async function turnOver() {
+    const mine = generation;
+    const next = turning;
+    let failed = false;
+    onState({ loading: true, exhausted: false });
+    try {
+      const body = await options.fetchPage(null);
+      if (mine !== generation) return;
+      const first = [];
+      stackRows(first, body.photos, 0, width, body.next === null, look, next.order, next.beside, tall);
+      const deep = first.findIndex((row) => row.top > window.innerHeight - canvas.offsetTop);
+      const seen = body.photos.slice(0, first[deep < 0 ? first.length - 1 : deep]?.to ?? 0);
+      await picturesOf(seen, next.pictures);
+      if (mine !== generation) return;
+      clear(next.order, next.beside);
+      take(body, false);
+    } catch (err) {
+      failed = true;
+      if (mine !== generation) return;
+      clear(next.order, next.beside); // or the header would name one view over another's photographs
+      onState({ error: String(err) });
+    } finally {
+      if (mine === generation) {
+        inflight = false;
+        onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
+        if (!failed && !exhausted && needsMore()) loadNext();
+        else if (!failed) goOn();
+      }
+    }
+  }
+
+  // Have the small pictures of these ready to draw. `pictures` holds on to them, so that a tile
+  // which asks for one of them has it at once.
+  function picturesOf(list, pictures) {
+    const ready = list.filter(({ s }) => !painter?.has(s)).map(({ s }) => {
+      const img = new Image();
+      pictures.push(img);
+      img.fetchPriority = "high";
+      img.src = thumb(s);
+      return img.decode().catch(() => {}); // the tile will say that it is missing
+    });
+    return Promise.race([Promise.all(ready), new Promise((done) => setTimeout(done, TURN_MS))]);
+  }
+
+  // Nothing of the view that is up, and the next one's page still to come.
+  function clear(sorted, aside) {
+    turning = null;
+    endZoom();
+    order = sorted;
+    beside = aside;
+    for (const [index, el] of Array.from(mounted)) release(index, el);
+    items.length = 0;
+    rows.length = 0;
+    dropHeads();
+    pending.length = 0;
+    packed = 0;
+    nextTop = 0;
+    held = poised = null;
+    cursor = null;
+    // A new predicate is a new answer and therefore a new size. Keeping the
+    // old one would reserve the previous screen's height for this one.
+    total = null;
+    tiles = null;
+    stacked = null;
+    exhausted = false;
+    canvas.style.height = "0px";
+    painter?.spoil();
+    savedY = 0;
+    if (active) window.scrollTo(0, 0); // otherwise the page is another sheet's
+  }
+
   // `quiet` for the background read, which nobody is waiting on.
   async function readPages(quiet) {
     const mine = generation;
@@ -918,15 +1046,7 @@ export function createSheet(canvas, sentinel, options) {
         // A reset landed while this was in flight. Its rows belong to a
         // predicate nobody is looking at any more.
         if (mine !== generation) return;
-        for (const photo of body.photos) items.push(photo);
-        cursor = body.next;
-        exhausted = cursor === null; // an explicit end, not len < limit
-        size(body);
-        pack(exhausted);
-        painter?.spoil();
-        render();
-        painter?.load(); // what is around the reader, before the rest of the pages
-        onState({ loading: !quiet, count: items.length, exhausted, total, tiles, stacked });
+        take(body, quiet);
       } while (!exhausted && needsMore());
     } catch (err) {
       failed = true; // the next scroll asks again; a loop would hammer a server that is down
@@ -1676,29 +1796,17 @@ export function createSheet(canvas, sentinel, options) {
     // in-flight page from the previous one land nowhere.
     reset(sorted = null, aside = false) {
       generation++;
-      endZoom();
-      order = sorted;
-      beside = aside;
-      inflight = false;
       regrouping = false;
-      for (const [index, el] of Array.from(mounted)) release(index, el);
-      items.length = 0;
-      rows.length = 0;
-      dropHeads();
-      pending.length = 0;
-      packed = 0;
-      nextTop = 0;
-      held = poised = null;
-      cursor = null;
-      // A new predicate is a new answer and therefore a new size. Keeping the
-      // old one would reserve the previous screen's height for this one.
-      total = null;
-      tiles = null;
-      stacked = null;
-      exhausted = false;
-      canvas.style.height = "0px";
-      painter?.spoil();
-      window.scrollTo(0, 0);
+      for (const img of turning?.pictures ?? []) if (!img.complete) img.removeAttribute("src");
+      // Triage says how long its list is without being asked, so it has nothing to keep up.
+      if (options.readAhead && items.length) {
+        turning = { order: sorted, beside: aside, pictures: [] };
+        inflight = true;
+        reading = turnOver();
+        return;
+      }
+      inflight = false;
+      clear(sorted, aside);
       render(); // takes the old picture down
       loadNext();
     },
@@ -1727,6 +1835,11 @@ export function createSheet(canvas, sentinel, options) {
     /** Draw the stacks another way or not at all, lay the rows out by day or not, and make
      * them another height. The reader stays where they are. */
     setLook(next, high = asked, sorted = order, aside = beside) {
+      if (turning) {
+        // Those two are of the view that is coming, and this may be of the one that is up.
+        Object.assign(turning, { order: sorted, beside: aside });
+        [sorted, aside] = [order, beside];
+      }
       const same = next === look && sorted === order && aside === beside;
       if (same && high === asked) return;
       if (same && (zoom || canZoom())) {
@@ -1762,7 +1875,8 @@ export function createSheet(canvas, sentinel, options) {
     refresh() {
       stale = !active;
       if (stale) return Promise.resolve();
-      reading = reread();
+      if (turning) this.reset(turning.order, turning.beside); // that page may be from before
+      else reading = reread();
       return reading;
     },
     /** The same photographs, stacked another way. The reader stays where they are. */
