@@ -256,3 +256,36 @@ def test_clothes_say_nothing_on_another_day_or_beside_the_person_themself(conn, 
     say(conn, known, person)
     faces.match(conn)
     assert taken_for(conn) == {beside: person}
+
+
+def test_who_the_owner_knows(conn):
+    from photolib import stacks
+
+    ann, twice, once, blurred, statue, pal = (somebody() for _ in range(6))
+    [a] = add(conn, 1, like(ann))
+    [p] = add(conn, 8, like(pal))
+    add(conn, 9, like(pal))
+    say(conn, p, 1, "face_friend")
+    add(conn, 2, like(twice), day="2025-01-01")
+    add(conn, 3, like(twice), day="2025-02-01")
+    add(conn, 4, like(once))
+    add(conn, 5, like(blurred), clear=1.0)
+    [s1] = add(conn, 6, like(statue), day="2025-01-01")
+    [s2] = add(conn, 7, like(statue), day="2025-02-01")
+    person = named(conn, "Ann")
+    say(conn, a, person)
+    for one in (s1, s2):
+        say(conn, one, None)
+    for photo in range(1, 10):
+        body = np.zeros(1, people.FOUND)
+        body["x"], body["y"], body["w"], body["h"], body["score"], body["face"] = 0.05, 0.35, 0.3, 0.6, 1, 0.1
+        conn.execute("INSERT INTO people (sha256, version, found) VALUES (?, 1, ?)", (f"{photo:064x}", body.tobytes()))
+        conn.execute("INSERT INTO face_seen (sha256, version) VALUES (?, 1)", (f"{photo:064x}",))
+    faces.regroup(conn)
+    faces.match(conn)
+    found = {int(sha, 16): rows.tolist() for sha, rows in faces.known(conn).items()}
+    assert found[1] == [[stacks.FRIEND, person]]
+    assert [found[i][0][0] for i in (8, 9)] == [stacks.FRIEND] * 2 and found[8] == found[9]
+    assert [found[i][0][0] for i in (2, 3)] == [stacks.UNSURE] * 2  # seen on two days, which is only a guess
+    assert [found[i][0][0] for i in (4, 5, 6, 7)] == [
+        stacks.STRANGER, stacks.UNSURE, stacks.STRANGER, stacks.STRANGER]
