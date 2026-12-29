@@ -14,9 +14,16 @@ export const LISTED = "X-Keep";
 /** One release's page. @param {string} build */
 export const shellIn = (build) => `shell-${build}`;
 
+/** A photograph at its own size, which goes above every size in pixels, so that sizes compare. */
+export const FULL = Infinity;
+/** What the server's addresses and the folders call a size. @param {number} edge */
+export const nameOf = (edge) => (edge === FULL ? "full" : String(edge));
+/** @param {string} name */
+export const edgeOf = (name) => (name === "full" ? FULL : Number(name));
+
 /** How many pictures to ask for at once: what the server allows, and a few MB at the most.
  * @param {number} edge */
-export const atOnce = (edge) => (edge <= 384 ? 64 : edge <= 768 ? 32 : 12);
+export const atOnce = (edge) => (edge <= 384 ? 64 : edge <= 768 ? 32 : edge <= 1536 ? 12 : 4);
 
 /** @template T @param {T[]} list @param {number} size @returns {T[][]} */
 export function batches(list, size) {
@@ -48,22 +55,30 @@ export function places(packs) {
   return out;
 }
 
+/** Each size there is, smallest first, with the photographs that have it.
+ * @param {{photos: string[], bytes: Record<string, number>, full?: {bytes: number, without: string[]}}} told
+ * @returns {{edge: number, bytes: number, photos: string[]}[]} */
+export function sizesOf({ photos, bytes, full }) {
+  const sizes = Object.keys(bytes)
+    .map((name) => ({ edge: Number(name), bytes: bytes[name], photos }))
+    .sort((a, b) => a.edge - b.edge);
+  if (!full) return sizes;
+  const none = new Set(full.without);
+  return [...sizes, { edge: FULL, bytes: full.bytes, photos: photos.filter((s) => !none.has(s)) }];
+}
+
 /** What can be kept, each with everything smaller than it: `{edge, bytes}`. The slivers behind the
  * stacks are nothing by themselves.
- * @param {Record<string, number>} bytes by size @returns {{edge: number, bytes: number}[]} */
-export function offers(bytes) {
+ * @param {{edge: number, bytes: number}[]} sizes @returns {{edge: number, bytes: number}[]} */
+export function offers(sizes) {
   let sum = 0;
-  return Object.keys(bytes)
-    .map(Number)
-    .sort((a, b) => a - b)
-    .map((edge) => ({ edge, bytes: (sum += bytes[edge]) }))
-    .slice(1);
+  return sizes.map(({ edge, bytes }) => ({ edge, bytes: (sum += bytes) })).slice(1);
 }
 
 /** Which other size to show where the one asked for cannot be had: the next larger, or else the
- * largest there is.
+ * largest there is. Nothing does for a photograph at its own size: the page has the next one under it.
  * @param {number} edge @param {number[]} kept @returns {number[]} */
-export const instead = (edge, kept) => [
-  ...kept.filter((one) => one > edge).sort((a, b) => a - b),
-  ...kept.filter((one) => one < edge).sort((a, b) => b - a),
-];
+export const instead = (edge, kept) =>
+  edge === FULL
+    ? []
+    : [...kept.filter((one) => one > edge).sort((a, b) => a - b), ...kept.filter((one) => one < edge).sort((a, b) => b - a)];
