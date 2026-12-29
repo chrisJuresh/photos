@@ -4,7 +4,8 @@
 // Five cards are thirty elements with their shadows, and styling and drawing those was most of
 // what scrolling cost a phone. A deck here is there from the first frame, in its cover's average
 // colour, and is drawn once more when all of its pictures are in: they come over the internet,
-// and cards that turn up one by one are seen to.
+// and cards that turn up one by one are seen to. So is that colour, and `ahead` is there to have
+// the pictures in before the deck is.
 
 import { cards } from "./layout.js";
 import { LIGHTING, crop } from "./painter.js";
@@ -13,8 +14,8 @@ const ROOM = 8; // for shadows, round what is drawn of the cards
 const UNDER = 18; // how far it goes on below the top of the cover, whose corners are round
 const RADIUS = 5;
 const CORNER = 24; // as far along a card as its corner's shadow is any different
-const A_FRAME = 1; // decks that get their pictures in one
-const KEEP = 400; // pictures, 77 KB each
+const DRAW_MS = 3; // of a frame, for the decks out of sight that have their pictures now
+const AT_ONCE = 40; // and at a time, which leaves the covers their share of the connection
 
 // As app.css has it for a tile's own cards: the front one sets off first.
 const OPEN_MS = 380;
@@ -74,10 +75,14 @@ function castOf(light, dpr) {
   return cast;
 }
 
-/** @param {(s: string) => string} address where one's small picture is */
-export function createDecks(address) {
+/** @param {(s: string) => string} address where one's small picture is
+ * @param {(el: HTMLElement) => boolean} seen whether a deck's canvas is in the window
+ * @param {number} most how many pictures to keep. A third of them may be for decks to come. */
+export function createDecks(address, seen, most) {
   const kept = new Map(); // hash -> its picture, the longest unused first
   const coming = new Map(); // hash -> {halt, decks} waiting for it
+  const failed = new Set(); // hashes not to ask for again until a deck wants them
+  let queue = []; // hashes to fetch when there is room, the nearest first
   const dirty = new Set();
   const moving = new Set();
   const all = new Set(); // those that show anything
@@ -88,7 +93,12 @@ export function createDecks(address) {
     frame ||= requestAnimationFrame((now) => {
       frame = 0;
       for (const one of moving) one.draw(now);
-      for (const one of [...dirty].slice(0, A_FRAME)) {
+      // Those that are looked at now, and the rest as there is time.
+      const until = performance.now() + DRAW_MS;
+      const owed = [...dirty].map((one) => ({ one, near: seen(one.el) }));
+      owed.sort((a, b) => Number(b.near) - Number(a.near));
+      for (const { one, near } of owed) {
+        if (!near && performance.now() > until) break;
         dirty.delete(one);
         one.draw(now);
       }
@@ -96,23 +106,70 @@ export function createDecks(address) {
     });
   }
 
-  async function fetchOne(s, decks) {
+  // One that is `urgent` is an image, as its cover is: the browser has those of the last visit
+  // in memory, and then it is in when this returns. The others are decoded beside the page.
+  async function fetchOne(s, decks, urgent = false) {
     const halt = new AbortController();
-    coming.set(s, { halt, decks });
     let picture = null;
+    let img = null;
+    if (urgent) {
+      img = new Image();
+      img.fetchPriority = "low"; // than the covers
+      img.src = address(s);
+      if (img.complete && img.naturalWidth) {
+        keep(s, img);
+        return;
+      }
+      halt.signal.addEventListener("abort", () => img.removeAttribute("src"));
+    }
+    coming.set(s, { halt, decks });
     try {
-      const answer = await fetch(address(s), { priority: "low", signal: halt.signal });
-      if (answer.ok) picture = await createImageBitmap(await answer.blob());
+      if (img) {
+        await img.decode();
+        picture = img;
+      } else {
+        const answer = await fetch(address(s), { priority: "low", signal: halt.signal });
+        if (answer.ok) picture = await createImageBitmap(await answer.blob());
+      }
     } catch {
       // Called off, or not to be had: the card stays its cover's colour.
     }
     if (halt.signal.aborted) return;
     coming.delete(s);
-    if (picture) {
-      kept.set(s, picture);
-      if (kept.size > KEEP) kept.delete(kept.keys().next().value);
-    }
+    if (picture) keep(s, picture);
+    else failed.add(s);
+    goOn();
     for (const deck of decks) deck.came(s);
+  }
+
+  function keep(s, picture) {
+    failed.delete(s);
+    kept.set(s, picture);
+    if (kept.size > most) kept.delete(kept.keys().next().value);
+  }
+
+  function goOn() {
+    while (queue.length && coming.size < AT_ONCE) {
+      const s = queue.shift();
+      if (!has(s) && !coming.has(s) && !failed.has(s)) fetchOne(s, new Set());
+    }
+  }
+
+  // Whether it is in. It counts as just used, if so.
+  function has(s) {
+    const picture = kept.get(s);
+    if (!picture) return false;
+    kept.delete(s);
+    kept.set(s, picture);
+    return true;
+  }
+
+  // Whether it is in. If not, `deck` is told when it is.
+  function ask(s, deck, urgent) {
+    if (has(s)) return true;
+    if (coming.has(s)) coming.get(s).decks.add(deck);
+    else fetchOne(s, new Set([deck]), urgent);
+    return kept.has(s);
   }
 
   /** One for a tile, which shows nothing until `show`. */
@@ -131,7 +188,7 @@ export function createDecks(address) {
     let from = [];
     let at = [];
 
-    const deck = { came, draw };
+    const deck = { el, came, draw };
 
     function came(s) {
       waiting.delete(s);
@@ -249,23 +306,16 @@ export function createDecks(address) {
 
     return {
       el,
-      /** Stand `frames` behind a cover `w` by `h`, whose average colour is `tint`. */
-      show(frames, w, h, look, tint) {
+      /** Stand `frames` behind a cover `w` by `h`, whose average colour is `tint`. `urgent` is
+       * for one in the window. */
+      show(frames, w, h, look, tint, urgent = false) {
         forget();
         now = { frames, w, h, look, tint: tint ?? [0.12, 0.12, 0.14] };
         el.hidden = false;
         all.add(deck);
         [goal, began, from] = [0, 0, frames.map(() => 0)];
         for (const { s } of frames) {
-          const picture = kept.get(s);
-          if (picture) {
-            kept.delete(s);
-            kept.set(s, picture);
-            continue;
-          }
-          waiting.add(s);
-          if (coming.has(s)) coming.get(s).decks.add(deck);
-          else fetchOne(s, new Set([deck]));
+          if (!ask(s, deck, urgent)) waiting.add(s);
         }
         // Now and not in the next frame, or it would be a blank one.
         draw(performance.now(), waiting.size > 0);
@@ -311,12 +361,39 @@ export function createDecks(address) {
 
   return {
     create,
+    /** Fetch the pictures of decks that are coming, the nearest first, and no longer those that
+     * were coming the last time and are not now. */
+    ahead(list) {
+      const near = new Set(list.slice(0, most / 3));
+      for (const [s, { halt, decks }] of coming) {
+        if (decks.size || near.has(s)) continue;
+        halt.abort();
+        coming.delete(s);
+      }
+      queue = [...near];
+      goOn();
+    },
+    /** Resolves when all of these are in, or are not to be had. */
+    ready(list) {
+      return new Promise((done) => {
+        const left = new Set(list);
+        const waiter = {
+          came(s) {
+            left.delete(s);
+            if (!left.size) done();
+          },
+        };
+        for (const s of list) if (ask(s, waiter, true)) left.delete(s);
+        if (!left.size) done();
+      });
+    },
     /** The light on them has changed. */
     redraw() {
       for (const deck of all) later(deck);
     },
     destroy() {
       cancelAnimationFrame(frame);
+      queue = [];
       for (const { halt } of coming.values()) halt.abort();
       coming.clear();
       kept.clear();
