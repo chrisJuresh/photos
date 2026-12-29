@@ -290,7 +290,7 @@
   }
 
   let folded = $state(null); // the next part that is folded away
-  let parts = $state.raw([]); // of somebody's photographs, as the first page says: `{t, title, about, photos}`
+  let parts = $state.raw([]); // of somebody's photographs: `{t, title, about, photos}`
 
   function fillPart(name, part) {
     const says = parts.find((one) => one.t === part);
@@ -328,11 +328,7 @@
 
   onMount(() => {
     instance = createSheet(canvas, sentinel, {
-      fetchPage: async (cursor) => {
-        const body = await fetchPage(cursor);
-        if (!cursor) parts = body.parts ?? [];
-        return body;
-      },
+      fetchPage: (cursor) => fetchPage(cursor),
       thumbHash: thumbHashToDataURL,
       average: averageColour,
       readAhead: !triage,
@@ -344,7 +340,10 @@
       tall: untrack(() => tall),
       order: untrack(() => order),
       beside: untrack(() => beside),
-      folded: (part) => (folded = part),
+      folded: (part, all) => {
+        folded = part;
+        parts = all ?? [];
+      },
       makeHead,
       fillHead,
       head: ({ day, at, part }, event) => {

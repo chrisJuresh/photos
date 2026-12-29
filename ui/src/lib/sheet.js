@@ -199,7 +199,7 @@ export function createSheet(canvas, sentinel, options) {
   let packed = 0; // items consumed into rows
   const waiting = []; // what has been read of the parts that are folded away
   let upto = 0; // the last part that is not: the first there is, until more is asked for
-  let folds = null; // `{t, tiles}` of each, where the view has any
+  let folds = null; // what the first page says of each: `{t, title, about, photos, tiles}`
   let look = options.look ?? "plain";
   let worn = look; // the one the tiles that are up were made for
   let order = options.order ?? null; // "newest" or "oldest" where rows are laid out by day
@@ -241,7 +241,7 @@ export function createSheet(canvas, sentinel, options) {
   function admit(list) {
     if (list.length && !items.length) upto = Math.max(upto, partOf(list[0]));
     for (const one of list) (partOf(one) <= upto ? items : waiting).push(one);
-    options.folded?.(waiting.length ? partOf(waiting[0]) : null);
+    options.folded?.(waiting.length ? partOf(waiting[0]) : null, folds);
   }
 
   function pack(atEnd) {
@@ -1007,7 +1007,6 @@ export function createSheet(canvas, sentinel, options) {
   // How many rows the view has and, stacked, the photographs behind them. Triage's page
   // carries neither: see `setTotal`.
   function size(body) {
-    if (body.parts) folds = body.parts;
     if (typeof body.stacks === "number") {
       total = body.stacks;
       tiles = typeof body.total === "number" ? body.total : null;
@@ -1019,6 +1018,7 @@ export function createSheet(canvas, sentinel, options) {
 
   // Put one page of the view on the sheet.
   function take(body, quiet) {
+    if (cursor === null) folds = body.parts ?? null;
     admit(body.photos);
     cursor = body.next;
     exhausted = cursor === null; // an explicit end, not len < limit
@@ -1090,7 +1090,7 @@ export function createSheet(canvas, sentinel, options) {
     waiting.length = 0;
     upto = 0;
     folds = null;
-    options.folded?.(null);
+    options.folded?.(null, null);
     rows.length = 0;
     dropHeads();
     pending.length = 0;
@@ -1614,6 +1614,7 @@ export function createSheet(canvas, sentinel, options) {
       do {
         const body = await options.fetchPage(next);
         if (mine !== generation) return;
+        if (next === null) folds = body.parts ?? null;
         for (const item of body.photos) {
           if (regrouping) for (const one of item.m ?? [item]) places.set(one.id, fresh.length);
           fresh.push(item);
@@ -1986,11 +1987,11 @@ export function createSheet(canvas, sentinel, options) {
       let from = 0;
       for (;;) {
         for (; from < items.length; from++) if (holds(items[from])) return from;
-        if (waiting.some(holds)) {
+        if (waiting.length) {
           unfold();
           continue;
         }
-        if (ended()) return -1;
+        if (exhausted) return -1;
         const before = items.length;
         await loadNext();
         if (items.length === before) return -1;

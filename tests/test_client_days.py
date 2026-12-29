@@ -424,3 +424,13 @@ def test_parts_are_laid_out_the_same_however_they_arrive():
 def test_a_view_that_starts_at_a_later_part_says_so():
     rows = pack([{**item, "t": 2} for item in day("2026-03-02", 5)])
     assert rows[0]["part"] == 2
+
+
+@pytest.mark.parametrize("order", [None, "newest"])
+def test_a_sheet_that_is_finished_can_be_asked_for_more(order):
+    """As it is by every resize and at the end of every zoom."""
+    for items in (day("2026-03-02", 9), parted(9, 4)):
+        rows = call(LAYOUT, "stackRows", [], items, 0, 1400, True, "plain", order)
+        assert rows == len(items)
+        done = [{"top": 0, "height": 100, "from": 0, "to": len(items), "lead": 0, "days": []}]
+        assert call(LAYOUT, "stackRows", done, items, len(items), 1400, True, "plain", order) == len(items)

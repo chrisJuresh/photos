@@ -149,7 +149,7 @@ function measure(source, from, avail, look, order, beside) {
   const sums = new Float64Array(source.length - from + 1);
   const spares = new Float64Array(sums.length);
   const starts = new Int32Array(sums.length);
-  const fresh = from > 0 && partOf(source[from]) !== partOf(source[from - 1]);
+  const fresh = from > 0 && from < source.length && partOf(source[from]) !== partOf(source[from - 1]);
   let before = order && from > 0 && !fresh ? dayOf(source, from - 1, order) : undefined;
   for (let i = from; i < source.length; i++) {
     const wide = Math.round(aspect(source[i]) * EXACT) / EXACT;
