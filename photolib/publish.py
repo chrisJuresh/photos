@@ -7,8 +7,9 @@
 
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
 `photolib.webpics`, a small catalogue, and then each photograph at its own size, to zoom into,
-made from its original by `photolib.fullsize`. What does not: an original, a path, a place, or
-anything of a photograph that was triaged out. One triaged out later is taken off the server
+made from its original by `photolib.fullsize`. The catalogue has the names of the people and pets the
+owner named, and which photographs they are in. What does not go: an original, a path, a place, a
+face or where it is, or anything of a photograph that was triaged out. One triaged out later is taken off the server
 by the next run.
 
 Each file is encrypted here (`photolib.sealed`) before it is sent, and kept beside the
@@ -37,7 +38,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
-from photolib import db, fullsize, mix, sealed, webpics
+from photolib import db, fullsize, mix, names, sealed, webpics
 from photolib.backup import Progress, _retry, _stamp
 from photolib.backup_target import Item, SshTarget, TargetError, batches, open_target
 from photolib.config import Config, hosted_root, load, substrate_path
@@ -105,6 +106,25 @@ _TABLES = (
     (
         "people (sha256 TEXT PRIMARY KEY, subjects INTEGER) WITHOUT ROWID",
         f"SELECT substr(sha256, 1, {SHORT}), subjects FROM people WHERE sha256 IN (SELECT rep_sha256 FROM photo)",
+    ),
+    # Who the owner can filter by, with their answers already in it, and nothing of anybody else.
+    # A `spot` says where in the frame a face is, so it is left empty. `hosted.open_catalog` makes
+    # `face` of this: a release from before it would take a table of that name for the library's
+    # own, and fail.
+    (
+        "known (id INTEGER PRIMARY KEY, sha256 TEXT, spot INTEGER, person INTEGER, sure REAL, friend INTEGER,"
+        " animal TEXT)",
+        f"SELECT f.id, substr(f.sha256, 1, {SHORT}), NULL, w.person, NULL, f.friend, f.animal"
+        f" FROM main.face AS f LEFT JOIN ({names.WHOSE}) AS w ON w.id = f.id"
+        " WHERE f.sha256 IN (SELECT rep_sha256 FROM photo)"
+        " AND (w.person IS NOT NULL OR f.friend = 1 OR f.animal IS NOT NULL)"
+        " AND NOT EXISTS (SELECT 1 FROM state.face_said AS s"
+        " WHERE s.sha256 = f.sha256 AND s.spot = f.spot AND s.person IS NULL)",
+    ),
+    (
+        "person (id INTEGER PRIMARY KEY, name TEXT)",
+        f"SELECT id, name FROM state.person WHERE id IN (SELECT person FROM ({names.WHOSE})"
+        " WHERE sha256 IN (SELECT rep_sha256 FROM photo))",
     ),
     (
         "origin (sha256 TEXT, root TEXT)",

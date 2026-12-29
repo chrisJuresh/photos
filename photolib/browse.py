@@ -765,8 +765,7 @@ def _who(conn) -> list[dict]:
     return [
         *({"value": value, "label": label, "count": any_of[value]}
           for value, label in ((FRIENDS, "Anyone you know"), (PETS, "Any pet")) if any_of[value]),
-        *({"value": str(one["id"]), "label": one["name"], "count": one["photos"]}
-          for one in names.everybody(conn) if one["photos"]),
+        *({"value": str(person), "label": name, "count": photos} for person, name, photos in names.counted(conn)),
     ]
 
 

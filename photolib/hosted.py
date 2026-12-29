@@ -21,7 +21,8 @@
 What it can write is which photographs were taken out, and nothing else: they leave the page at
 once, and the owner's computer triages them out when it next applies its triage. Triage itself,
 importing, corrections and Explorer are not here, and neither is any original: `photolib.publish`
-sends pictures it made and a catalogue without paths or places.
+sends pictures it made and a catalogue without paths, places or faces. The catalogue does say who the
+owner named and which photographs they are in, to filter by.
 
 It runs behind a Cloudflare tunnel, which carries it to the internet and is not what guards
 it: whoever is on the server, or in another container, meets this same sign-in.
@@ -194,7 +195,7 @@ class HostedServer(grid.GridServer):
         # A page of photographs is only as good as the client and the code that shaped it.
         self.build = _mark(
             *(body for body, _ in self.assets.values()),
-            *(Path(module.__file__).read_bytes() for module in (grid, grid.browse, sys.modules[__name__])),
+            *(Path(module.__file__).read_bytes() for module in (grid, grid.browse, grid.names, sys.modules[__name__])),
         )
         ThreadingHTTPServer.__init__(self, address, HostedHandler)
         self.allowed_hosts = frozenset(urlsplit(origin).netloc for origin in origins)
@@ -356,13 +357,22 @@ def open_catalog(database: bytes, out: Iterable[str] = ()) -> sqlite3.Connection
     """
     if sqlite3.threadsafety != 3:
         raise RuntimeError("this SQLite cannot share a connection between threads")
-    conn = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+    # No statement is kept to be used again: two threads asking the same thing at once would be
+    # given the same one, and one of them would find nothing.
+    conn = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None, cached_statements=0)
     conn.deserialize(database)
     # The corrections travel in the same file; `photolib.browse` reads them from `state`.
     conn.execute("ATTACH ':memory:' AS state")
     for table in ("stack_fix", "stack_cover"):
         conn.execute(f"CREATE TABLE state.{table} (sha256 TEXT PRIMARY KEY, stack TEXT) WITHOUT ROWID")
         conn.execute(f"INSERT INTO state.{table} SELECT sha256, stack FROM main.{table}")
+    conn.execute("CREATE TABLE state.person (id INTEGER PRIMARY KEY, name TEXT)")
+    # Empty: `publish` went by the owner's answers in saying who is where.
+    conn.execute("CREATE TABLE state.face_said (sha256 TEXT, spot INTEGER, person INTEGER, one INTEGER)")
+    conn.execute("CREATE TABLE state.face_not (sha256 TEXT, spot INTEGER, person INTEGER)")
+    if conn.execute("SELECT 1 FROM main.sqlite_master WHERE name = 'known'").fetchone():  # not if published before it
+        conn.execute("ALTER TABLE main.known RENAME TO face")
+        conn.execute("INSERT INTO state.person SELECT id, name FROM main.person")
     conn.executemany("UPDATE file SET kind = ? WHERE sha256 = ?", [(browse.OUT, sha) for sha in out])
     conn.execute("PRAGMA query_only = ON")
     return conn
