@@ -35,12 +35,18 @@ let news = { changed: false, released: false }; // found by a check and not yet 
 const known = () =>
   (reading ??= (async () => {
     const kept = await (await caches.open(NOTES)).match("/known");
-    return { mark: null, before: null, build: null, locked: false, ...(kept ? await kept.json() : {}) };
+    // With no notes it is locked, until the server says otherwise.
+    return { mark: null, before: null, build: null, locked: !kept, ...(kept ? await kept.json() : {}) };
   })());
 
 async function note(change) {
   const now = Object.assign(await known(), change);
-  await (await caches.open(NOTES)).put("/known", Response.json(now));
+  try {
+    await (await caches.open(NOTES)).put("/known", Response.json(now));
+  } catch (error) {
+    if (!change.locked) throw error;
+    await caches.delete(NOTES); // no room to say it is locked, which it is when nothing is said
+  }
 }
 
 const sizes = () =>
@@ -86,12 +92,13 @@ async function dropExcept(prefix, names) {
 
 /** Nobody is signed in: nothing is shown from here, and every page goes to the password. */
 async function lock(but = "") {
+  changes++;
   if (!(await known()).locked) await note({ locked: true });
   await tell({ signedOut: true }, but);
 }
 
-/** Locked before it is asked for, as the app may be closed before the answer. With no answer it stays
- * so, since the session may be over: the next check says. */
+/** Locked before it is asked for, as the app may be closed before the answer. Unless told otherwise
+ * it stays so, since the session may be over: the next check says. */
 async function leave(request, but) {
   changes++;
   leaving++;
@@ -99,9 +106,9 @@ async function leave(request, but) {
     await note({ locked: true });
     const got = await fetch(request);
     if (got.ok) await lock(but);
-    else await note({ locked: false });
     return got;
   } finally {
+    changes++; // a check that asked meanwhile has to ask again
     leaving--;
   }
 }
@@ -224,7 +231,7 @@ async function look() {
   if (build !== had && (await fetchShell(build))) {
     await note({ build });
     await dropExcept("shell-", [shellIn(build)]);
-    if (!locked && had !== null) news.released = true;
+    if (had !== null) news.released = true;
   }
   return { mark };
 }

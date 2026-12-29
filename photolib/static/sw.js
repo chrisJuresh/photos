@@ -1,4 +1,4 @@
-const k = ["/", "/bundle.js", "/bundle.css", "/cards.js"], L = (t) => `answers-${t}`, S = (t) => `lists-${t}`, $ = "X-Keep", P = "X-Stay", d = (t) => `shell-${t}`;
+const g = ["/", "/bundle.js", "/bundle.css", "/cards.js"], S = (t) => `answers-${t}`, E = (t) => `lists-${t}`, $ = "X-Keep", P = "X-Stay", h = (t) => `shell-${t}`;
 const X = (t) => t === 1 / 0 ? "full" : String(t), F = (t) => t === "full" ? 1 / 0 : Number(t);
 function B(t) {
   const e = /* @__PURE__ */ Object.create(null);
@@ -30,18 +30,23 @@ async function K(t, { create: e = !1 } = {}) {
   }
   return { folder: a, packs: n };
 }
-const G = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/, J = /^\/cards\/([0-9a-f,]+)$/, Y = ["/api/photos", "/api/facets", "/api/day"], _ = 200, E = "notes", r = (
+const G = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/, J = /^\/cards\/([0-9a-f,]+)$/, Y = ["/api/photos", "/api/facets", "/api/day"], _ = 200, p = "notes", r = (
   /** @type {any} */
   self
 );
-let Q = null, j = null, T = null, h = 0, g = 0, f = { changed: !1, released: !1 };
+let Q = null, j = null, T = null, u = 0, m = 0, f = { changed: !1, released: !1 };
 const l = () => Q ??= (async () => {
-  const t = await (await caches.open(E)).match("/known");
-  return { mark: null, before: null, build: null, locked: !1, ...t ? await t.json() : {} };
+  const t = await (await caches.open(p)).match("/known");
+  return { mark: null, before: null, build: null, locked: !t, ...t ? await t.json() : {} };
 })();
-async function u(t) {
+async function w(t) {
   const e = Object.assign(await l(), t);
-  await (await caches.open(E)).put("/known", Response.json(e));
+  try {
+    await (await caches.open(p)).put("/known", Response.json(e));
+  } catch (a) {
+    if (!t.locked) throw a;
+    await caches.delete(p);
+  }
 }
 const x = () => j ??= q().then(
   (t) => new Map(t.map((e) => [e, null])),
@@ -51,15 +56,15 @@ async function Z(t) {
   const { folder: e, packs: a } = await K(t);
   return { folder: e, at: B(a), files: /* @__PURE__ */ new Map() };
 }
-async function m(t, e) {
+async function L(t, e) {
   const a = await x();
   if (!a.has(t) || (await l()).locked) return null;
   a.get(t) || a.set(t, Z(t));
   try {
     const { folder: n, at: s, files: c } = await a.get(t);
     if (!s[e]) return null;
-    const [i, o, w] = s[e];
-    return c.has(i) || c.set(i, n.getFileHandle(i).then((y) => y.getFile())), (await c.get(i)).slice(o, w, "image/avif");
+    const [i, o, d] = s[e];
+    return c.has(i) || c.set(i, n.getFileHandle(i).then((k) => k.getFile())), (await c.get(i)).slice(o, d, "image/avif");
   } catch {
     return null;
   }
@@ -68,21 +73,21 @@ async function b(t, e = "") {
   for (const a of await r.clients.matchAll({ type: "window" }))
     a.id !== e && a.postMessage(t);
 }
-async function p(t, e) {
+async function y(t, e) {
   for (const a of await caches.keys())
     a.startsWith(t) && !e.includes(a) && await caches.delete(a);
 }
 async function O(t = "") {
-  (await l()).locked || await u({ locked: !0 }), await b({ signedOut: !0 }, t);
+  u++, (await l()).locked || await w({ locked: !0 }), await b({ signedOut: !0 }, t);
 }
 async function v(t, e) {
-  h++, g++;
+  u++, m++;
   try {
-    await u({ locked: !0 });
+    await w({ locked: !0 });
     const a = await fetch(t);
-    return a.ok ? await O(e) : await u({ locked: !1 }), a;
+    return a.ok && await O(e), a;
   } finally {
-    g--;
+    u++, m--;
   }
 }
 async function I(t) {
@@ -91,37 +96,37 @@ async function I(t) {
 }
 async function tt(t, e) {
   const { build: a, locked: n } = await l();
-  return a && !(n && e === "/") && await caches.match(e, { cacheName: d(a), ignoreVary: !0 }) || fetch(t);
+  return a && !(n && e === "/") && await caches.match(e, { cacheName: h(a), ignoreVary: !0 }) || fetch(t);
 }
 const et = (t) => (t.headers.get("ETag") ?? "").replace(/^W\//, "").replaceAll('"', "");
 async function at(t) {
-  const e = await Promise.all(k.map((a) => fetch(a, { cache: "no-cache" })));
+  const e = await Promise.all(g.map((a) => fetch(a, { cache: "no-cache" })));
   if (e.some((a) => !a.ok || a.redirected || et(a) !== t)) return !1;
   try {
-    const a = await caches.open(d(t));
-    return await Promise.all(k.map((n, s) => a.put(n, e[s]))), !0;
+    const a = await caches.open(h(t));
+    return await Promise.all(g.map((n, s) => a.put(n, e[s]))), !0;
   } catch {
-    return await caches.delete(d(t)), !1;
+    return await caches.delete(h(t)), !1;
   }
 }
 async function nt(t) {
   const { mark: e, before: a } = await l();
   if (t === e) return;
   const n = e ?? a;
-  await u({ mark: t, before: n });
+  await w({ mark: t, before: n });
   const s = [t, n].filter(Boolean);
-  await p("answers-", s.map(L)), await p("lists-", s.map(S));
+  await y("answers-", s.map(S)), await y("lists-", s.map(E));
 }
 async function W(t, e) {
-  for (const a of [S(t), L(t)]) {
+  for (const a of [E(t), S(t)]) {
     const n = await caches.match(e, { cacheName: a, ignoreVary: !0 });
     if (n) return n;
   }
   return null;
 }
 async function A(t, e, a, n) {
-  if (n) return (await caches.open(S(t))).put(e, a);
-  const s = await caches.open(L(t));
+  if (n) return (await caches.open(E(t))).put(e, a);
+  const s = await caches.open(S(t));
   await s.put(e, a);
   const c = await s.keys();
   for (const i of c.slice(0, Math.max(0, c.length - _))) await s.delete(i);
@@ -133,28 +138,28 @@ async function st(t, e) {
   let o;
   try {
     o = await I(t.request);
-  } catch (y) {
+  } catch (k) {
     const U = !(await l()).locked && n && await W(n, e);
     if (U) return U;
-    throw y;
+    throw k;
   }
-  const w = o.headers.get("X-Mark");
-  return o.ok && w && (t.waitUntil(A(w, e, o.clone(), c)), w !== a && t.waitUntil(D())), o;
+  const d = o.headers.get("X-Mark");
+  return o.ok && d && (t.waitUntil(A(d, e, o.clone(), c)), d !== a && t.waitUntil(D())), o;
 }
 const N = () => T ??= z().finally(() => T = null);
 async function z() {
-  const t = h, e = await fetch("/api/mark", { cache: "no-store" });
+  const t = u, e = await fetch("/api/mark", { cache: "no-store" });
   if (e.status === 401)
     return await O(), { signedOut: !0 };
   if (e.status === 404) {
-    for (const o of ["shell-", "answers-", "lists-"]) await p(o, []);
-    return await caches.delete(E), await r.registration.unregister(), {};
+    for (const o of ["shell-", "answers-", "lists-"]) await y(o, []);
+    return await caches.delete(p), await r.registration.unregister(), {};
   }
   if (!e.ok) return {};
   const { mark: a, build: n } = await e.json();
-  if (t !== h) return z();
+  if (t !== u) return z();
   const { mark: s, build: c, locked: i } = await l();
-  return i && g ? {} : (i && await u({ locked: !1 }), !i && s !== null && s !== a && (f.changed = !0), await nt(a), n !== c && await at(n) && (await u({ build: n }), await p("shell-", [d(n)]), !i && c !== null && (f.released = !0)), { mark: a });
+  return i && m ? {} : (i && await w({ locked: !1 }), !i && s !== null && s !== a && (f.changed = !0), await nt(a), n !== c && await at(n) && (await w({ build: n }), await y("shell-", [h(n)]), c !== null && (f.released = !0)), { mark: a });
 }
 async function D() {
   try {
@@ -167,29 +172,29 @@ async function D() {
 async function it(t) {
   const e = await I(t);
   if (e.ok) {
-    h++;
+    u++;
     const { mark: a, before: n } = await l();
-    await u({ mark: null, before: a ?? n });
+    await w({ mark: null, before: a ?? n });
   }
   return e;
 }
 const M = (t) => new Response(t, { headers: { "X-Content-Type-Options": "nosniff" } });
 async function ct(t, e, a) {
-  const n = await m(e, a);
+  const n = await L(e, a);
   if (n) return M(n);
   try {
     return await fetch(t);
   } catch (s) {
     if (!t.signal.aborted)
       for (const c of H(e, [...(await x()).keys()])) {
-        const i = await m(c, a);
+        const i = await L(c, a);
         if (i) return M(i);
       }
     throw s;
   }
 }
 async function ot(t, e) {
-  const a = await Promise.all(e.map((n) => m(160, n)));
+  const a = await Promise.all(e.map((n) => L(160, n)));
   return a.every(Boolean) ? new Response(
     new Blob(
       a.flatMap((n) => {
@@ -205,7 +210,7 @@ r.addEventListener("fetch", (t) => {
   const { request: e } = t, { origin: a, pathname: n, search: s } = new URL(e.url);
   if (a !== r.location.origin || (e.method === "POST" && n === "/api/take-out" && t.respondWith(it(e)), e.method === "POST" && e.headers.has(P) && t.respondWith(v(e, t.clientId)), e.method !== "GET")) return;
   const c = G.exec(n), i = J.exec(n);
-  c ? t.respondWith(ct(e, F(c[1]), c[2])) : i ? t.respondWith(ot(e, i[1].split(","))) : Y.includes(n) ? t.respondWith(st(t, n + s)) : k.includes(n) && t.respondWith(tt(e, n)), e.mode === "navigate" && n === "/" && t.waitUntil(D());
+  c ? t.respondWith(ct(e, F(c[1]), c[2])) : i ? t.respondWith(ot(e, i[1].split(","))) : Y.includes(n) ? t.respondWith(st(t, n + s)) : g.includes(n) && t.respondWith(tt(e, n)), e.mode === "navigate" && n === "/" && t.waitUntil(D());
 });
 r.addEventListener("message", (t) => {
   if (t.data.kept && (j = null), t.data.ask !== "check") return;
