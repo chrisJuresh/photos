@@ -179,7 +179,8 @@ export function createSheet(canvas, sentinel, options) {
   const spare = []; // the same, still in the page; empty except while `fill` runs
   const pending = []; // mounted, still owed a ThumbHash placeholder
   let painter = null; // draws the sheet while it moves; null where the browser cannot
-  const decks = createDecks(sliver); // the stacks' cards without one
+  // The stacks' cards without one.
+  const decks = createDecks(sliver, (el) => inView.has(Number(el.parentElement?.dataset.index)));
 
   let packed = 0; // items consumed into rows
   let look = options.look ?? "plain";
@@ -380,7 +381,7 @@ export function createSheet(canvas, sentinel, options) {
   // Clear away the last stack's cards and count this one. Its own stay out of the page, and
   // untouched, until `askPeeks` wants them: styling five cards a tile is most of what a
   // fling would cost.
-  function bindCards(el, item, frames, w, h) {
+  function bindCards(el, item, frames, w, h, urgent) {
     const bits = parts.get(el);
     if (frames.length) dress(el, frames.length);
     el.classList.remove("dealt");
@@ -388,7 +389,7 @@ export function createSheet(canvas, sentinel, options) {
     bits.w = w;
     bits.h = h;
     // This one is there from the start: a phone has nothing else to show a stack by.
-    if (!painter && frames.length) bits.deck.show(frames, w, h, look, tint(item));
+    if (!painter && frames.length) bits.deck.show(frames, w, h, look, tint(item), urgent);
     for (const card of bits.cards) {
       if (card.hidden) continue;
       card.hidden = true;
@@ -613,7 +614,7 @@ export function createSheet(canvas, sentinel, options) {
       el = acquire(frames.length > 0);
       el.dataset.index = String(index);
       const img = parts.get(el).img;
-      bindCards(el, item, frames, w, h);
+      bindCards(el, item, frames, w, h, urgent);
       // Before the src, because the hint is read when the request is created and
       // ignored afterwards — which also means it only ever decides the order
       // *within* a freshly built window: a reset, a screen change, a first paint,
@@ -858,6 +859,7 @@ export function createSheet(canvas, sentinel, options) {
 
   // Fetch the small pictures that a fast scroll is coming to, before it is time for their tiles.
   const runway = new Map(); // hash -> its picture, the first asked for first
+  let ranTo = -1; // the last row there were tiles for when the cards' were asked for
   function runOn(span, vh) {
     if (painter || !options.readAhead || speed < PEEK_SPEED) return;
     const way = upward ? -1 : 1;
@@ -879,6 +881,18 @@ export function createSheet(canvas, sentinel, options) {
       if (!img.complete) img.removeAttribute("src");
       runway.delete(s);
     }
+    // After the covers, the cards behind them. They are a sixth of the size.
+    const edge = upward ? span[0] : span[1];
+    if (look === "plain" || edge === ranTo) return;
+    ranTo = edge;
+    const slivers = [];
+    for (let r = upward ? span[1] : span[0]; rows[r]; r += way) {
+      if ((rows[r].top - first.top) * way > far) break;
+      for (let i = rows[r].from; i < rows[r].to; i++) {
+        if (!mounted.has(i)) slivers.push(...behind(look, items[i]).map(({ s }) => s));
+      }
+    }
+    decks.ahead(slivers);
   }
 
   // Whether the painter has the pictures for nearly everything in the window.
@@ -1005,6 +1019,7 @@ export function createSheet(canvas, sentinel, options) {
       img.src = thumb(s);
       return img.decode().catch(() => {}); // the tile will say that it is missing
     });
+    if (!painter) ready.push(decks.ready(list.flatMap((item) => behind(look, item).map(({ s }) => s))));
     return Promise.race([Promise.all(ready), new Promise((done) => setTimeout(done, TURN_MS))]);
   }
 
