@@ -227,6 +227,9 @@ def test_what_was_said_of_a_raw_goes_to_the_jpeg_put_before_it(pair, tmp_path):
         for sha in ("raw", "alone"):
             conn.execute("INSERT INTO people (sha256, version, found, who) VALUES (?, 1, x'', 'set:A')", (sha,))
             conn.execute("INSERT INTO state.face_friend VALUES (?, 5, 1)", (sha,))
+            conn.execute("INSERT INTO state.face_said VALUES (?, 5, NULL, 1, 'now')", (sha,))
+            conn.execute("INSERT INTO state.stack_cover VALUES (?, 'now')", (sha,))
+            conn.execute("INSERT INTO state.stack_fix VALUES (?, 'raw', 'now')", (sha,))
     finally:
         conn.close()
 
@@ -234,8 +237,10 @@ def test_what_was_said_of_a_raw_goes_to_the_jpeg_put_before_it(pair, tmp_path):
 
     conn = db.connect(catalog, state)
     try:
-        for table, column in (("photo", "rep_sha256"), ("people", "sha256"), ("state.face_friend", "sha256")):
-            assert {sha for (sha,) in conn.execute(f"SELECT {column} FROM {table}")} == {"jpeg", "alone"}
+        assert {sha for (sha,) in conn.execute("SELECT rep_sha256 FROM photo")} == {"jpeg", "alone"}
+        for table in ("people", "state.face_friend", "state.face_said", "state.stack_cover", "state.stack_fix"):
+            assert {sha for (sha,) in conn.execute(f"SELECT sha256 FROM {table}")} == {"jpeg", "alone"}
+        assert conn.execute("SELECT DISTINCT stack FROM state.stack_fix").fetchall() == [("jpeg",)]
     finally:
         conn.close()
 

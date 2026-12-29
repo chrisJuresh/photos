@@ -615,8 +615,8 @@ def _print_report(report: Report) -> None:
 def run(*, catalog_db=None, state_db=None) -> int:
     conn = db.connect(catalog_db, state_db)
     try:
-        if migrate.version(conn) < 7:
-            raise SystemExit("catalog is behind migration 007; run python -m photolib.migrate")
+        if migrate.version(conn) < 28:  # it moves what is kept of a RAW before this puts the JPEG in front
+            raise SystemExit("catalog is behind migration 028; run python -m photolib.migrate")
         _print_report(rebuild(conn))
         return 0
     finally:
