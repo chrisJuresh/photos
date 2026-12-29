@@ -410,13 +410,13 @@ def fill_backs(conn: sqlite3.Connection, substrate_root: Path) -> int:
 
 
 def group(
-    vectors: np.ndarray, plain: np.ndarray, grouped: float = GROUPED, joins: float = JOINS,
+    vectors: np.ndarray, plain: np.ndarray, grouped: float = GROUPED, joins: float = JOINS, mostly: float = 0.5,
 ) -> np.ndarray:
     """A number for each face, the same for one person's; -1 for one that is like nobody.
 
     The plain ones are joined while two groups are on average alike. The vague ones look like
     each other more than like anybody, so each only joins the group it is nearest, and a group
-    that is mostly them is of nobody."""
+    of which less than `mostly` is plain is of nobody."""
     from scipy.cluster.hierarchy import fcluster, linkage
 
     labels = np.full(len(vectors), -1)
@@ -437,7 +437,7 @@ def group(
         close = alike[np.arange(len(vague)), near] >= joins
         labels[vague[close]] = near[close]
         count = np.bincount(labels[labels >= 0])
-        labels[np.isin(labels, np.flatnonzero(2 * np.bincount(labels[good], minlength=len(count)) < count))] = -1
+        labels[np.isin(labels, np.flatnonzero(np.bincount(labels[good], minlength=len(count)) < mostly * count))] = -1
     return labels
 
 

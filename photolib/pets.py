@@ -42,6 +42,7 @@ ANIMALS = (*range(16, 26), 88)  # the detector's categories, bird to giraffe and
 KINDS = ("bird", "cat", "dog", "small pet")  # what is kept; the last column of the weights is the rest
 MAYBE = 0.1  # is worth a second look, mirrored
 PET = 0.4  # the least chance of being one of them: under it are flowers and gulls
+FAINT, FAINT_PET = 0.3, 0.75  # and what it has to be where the detector was hardly sure of anything
 SIDES = (960, 1536)  # what the short and the long edge are brought to, at most
 SCORE = 0.05  # one a photograph: at 0.3 a bird asleep in a hand was missed
 LEAST = 24  # pixels of the 1536 across
@@ -54,6 +55,7 @@ PLAIN, SURELY = 0.6, 0.8  # the least sure the detector was, and that it is a pe
 # Measured on 169 pictures of one cockatiel and 72 of one terrier, beside 80 other birds and dogs.
 GROUPED = 0.7  # the mean likeness at which two groups are one animal
 JOINS = 0.65
+MOSTLY = 0.25  # with less of it plain, a group is of feathers and cage bars
 ALIKE = (0.55, 0.68, 0.78)  # taken for somebody named, likely them, nearly certain...
 ALIKE_BIRDS = (0.76, 0.84, 0.9)  # ...which any two birds nearly are to a network taught cats and dogs...
 SURENESS = (faces.LIKELY, 0.38, 0.45)  # ...on the scale `names.level` reads
@@ -266,7 +268,8 @@ def pets_of(found: list[tuple[str, Found]], describe: Callable, tell: Callable) 
     return [
         (name, faces.spot(one.box), *one.box, one.score, float(1 - chances[-1]), vector.astype("<f2").tobytes(),
          one.crop, KINDS[int(chances[:-1].argmax())])
-        for (name, one), vector, chances in zip(found, vectors, tell(vectors)) if 1 - chances[-1] >= PET]
+        for (name, one), vector, chances in zip(found, vectors, tell(vectors))
+        if 1 - chances[-1] >= (PET if one.score >= FAINT else FAINT_PET)]
 
 
 _WANTED = """
@@ -334,7 +337,7 @@ def regroup(conn: sqlite3.Connection) -> int:
     count = 0
     for animal in _kinds(conn):
         ids, _, plain, vectors = _animals(conn, animal)
-        count += faces.keep_groups(conn, ids, faces.group(vectors, plain, GROUPED, JOINS))
+        count += faces.keep_groups(conn, ids, faces.group(vectors, plain, GROUPED, JOINS, MOSTLY))
     return count
 
 

@@ -64,7 +64,7 @@ def test_an_animal_is_looked_for_once_and_kept_beside_the_faces(conn, tmp_path):
         "describer": lambda: lambda squares: np.stack([
             np.full(len(squares), 100.0), *[squares[:, 4, 4, 0].astype(float)] * (SIZE - 1)], axis=1),
         "teller": lambda: lambda vectors: np.array([
-            [0, 0.5, 0, 0, 0.5] if one[1] == 0 else [0.7, 0, 0, 0, 0.3] if one[1] / one[0] == pytest.approx(1.2) else [0, 0, 0, 0, 1]
+            [0, 0.5, 0, 0, 0.5] if one[1] == 0 else [0.8, 0, 0, 0, 0.2] if one[1] / one[0] == pytest.approx(1.2) else [0, 0, 0, 0, 1]
             for one in vectors]),
     }
     assert pets.fill(conn, tmp_path, **models) == 2
