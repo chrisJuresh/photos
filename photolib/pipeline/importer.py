@@ -909,7 +909,7 @@ def main(argv: list[str] | None = None, config: Config | None = None, **models) 
     config = config or load()
     conn = db.connect(config.catalog_db, config.state_db, busy_timeout_ms=15_000)
     try:
-        if migrate.version(conn) < 16:
+        if migrate.version(conn) < 28:
             raise Stopped("The library needs updating first: run python -m photolib.migrate")
         with only_one(import_root(config.catalog_db)):
             if args.action == "scan":

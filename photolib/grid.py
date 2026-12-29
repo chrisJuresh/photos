@@ -526,13 +526,8 @@ def reveal_siblings(conn: sqlite3.Connection, photo_id: int) -> list[str]:
 
     A tile is a group of files rather than a file — `migrations/007_photo_groups.sql`
     — and on this corpus a group of two is always one RAW beside one JPEG.
-    `archive.pipeline.group.representative` picks the JPEG for 13,700 of the
-    13,840 pairs and the RAW for the 140 DNG ones, whose real geometry survived
-    adoption where a `.rw2`'s did not; that function's own docstring names
-    "which file `/api/reveal` opens" as what its rule decides. So the sibling is
-    the half of the pair the reader cannot otherwise reach, in whichever
-    direction the rule fell, and revealing both is what makes the direction stop
-    mattering.
+    `photolib.pipeline.group.representative` picks the JPEG, so the sibling is
+    the RAW, which the reader cannot otherwise reach.
 
     Kept out of `reveal_relpath` rather than folded into it. That function
     answers with a row or None so that "no such photo" stays distinguishable

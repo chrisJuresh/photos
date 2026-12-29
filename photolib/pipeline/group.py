@@ -149,13 +149,13 @@ class Kept:
 
     @property
     def rank(self) -> tuple:
-        """Representative order: unedited, then pixels, then bytes, then EXIF; `sha256` breaks ties.
+        """Representative order: unedited, then not a RAW, then pixels, then bytes, then EXIF;
+        `sha256` breaks ties.
 
-        Most RAW files adopted before 2026-08 carry their *preview's* dimensions in `width` and
-        `height`, so for those pairs the JPEG wins on pixels.
+        The camera's JPEG is the finished picture, and a RAW often has a few more pixels at its edges.
         """
         pixels = (self.width or 0) * (self.height or 0)
-        return (not self.edited, pixels, self.size, self.has_exif, self.sha256)
+        return (not self.edited, self.kind != RAW_KIND, pixels, self.size, self.has_exif, self.sha256)
 
 
 _COLUMNS = "sha256, size, ext, kind, width, height, taken_at, taken_src, phash"
@@ -615,8 +615,8 @@ def _print_report(report: Report) -> None:
 def run(*, catalog_db=None, state_db=None) -> int:
     conn = db.connect(catalog_db, state_db)
     try:
-        if migrate.version(conn) < 7:
-            raise SystemExit("catalog is behind migration 007; run python -m photolib.migrate")
+        if migrate.version(conn) < 28:  # it moves what is kept of a RAW before this puts the JPEG in front
+            raise SystemExit("catalog is behind migration 028; run python -m photolib.migrate")
         _print_report(rebuild(conn))
         return 0
     finally:

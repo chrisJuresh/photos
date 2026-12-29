@@ -43,8 +43,9 @@ read or to write.
   small imitation of them. While a slider is moved a stack shows its best match for them, of the
   photographs its rules let on top.
 - `photolib/fullsize.py` makes each gallery photograph at its own size, which the viewer shows once it is
-  zoomed into, here and on the hosted site. It comes from the JPEG, and from a RAW only when there is
-  nothing else. `publish` makes them from `G:`, encrypted, in `full_root` on `C:`.
+  zoomed into, here and on the hosted site. It comes from the JPEG, which is also what stands
+  for a photograph with both, and from a RAW only when there is nothing else: the RAW's detail over the
+  colours of the preview the camera put inside it. `publish` makes them from `G:`, encrypted, in `full_root` on `C:`.
 - `photolib/hidden.py` is `/out` (`ui/src/out/`): what was triaged out, and the owner's marks on what
   Claude may never look at. See hard rule 10. The marks are in `state.sqlite3`. An ID the owner copies
   there is a sha256: `python -m photolib.hidden why <id>` says why it went out, without looking at it.

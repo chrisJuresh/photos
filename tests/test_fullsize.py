@@ -27,9 +27,9 @@ def scene() -> np.ndarray:
 
 def test_a_raw_ends_with_the_shape_and_the_colours_of_the_preview():
     straight = scene()
-    raw = (bent(straight, 0.02) * 0.7).astype(np.uint8)  # and darker
+    raw = (bent(straight, 0.02) * 0.7).astype(np.uint16) * 257  # and darker
     preview = straight[::2, ::2]
-    before = np.abs(raw.astype(int) - straight)[50:-50, 50:-50].mean()
+    before = np.abs(raw // 257 - straight.astype(int))[50:-50, 50:-50].mean()
     fitted = fullsize.fit(raw, preview)
     assert fitted.shape == straight.shape
     assert np.abs(fitted.astype(int) - straight)[50:-50, 50:-50].mean() < before / 3
@@ -37,6 +37,14 @@ def test_a_raw_ends_with_the_shape_and_the_colours_of_the_preview():
 
 def test_one_that_does_not_line_up_is_left_to_the_preview():
     flat = np.full((600, 800, 3), 90, np.uint8)
-    assert fullsize.fit(flat, flat[::2, ::2]) is None
+    assert fullsize.fit(flat * np.uint16(257), flat[::2, ::2]) is None
     noise = np.random.default_rng(2).integers(0, 256, (2, 600, 800, 3)).astype(np.uint8)
-    assert fullsize.fit(noise[0], noise[1]) is None
+    assert fullsize.fit(noise[0] * np.uint16(257), noise[1]) is None
+
+
+def test_the_colours_are_the_previews_where_no_curve_would_give_them():
+    straight = scene()
+    grey = np.repeat(straight.mean(2, keepdims=True), 3, 2)  # as another camera might see it
+    fitted = fullsize.fit((straight * 0.4 + grey * 0.6).astype(np.uint16) * 257, straight[::2, ::2])
+    colour = lambda image: image[..., 0].astype(int) - image[..., 2]
+    assert np.abs(colour(fitted) - colour(straight))[50:-50, 50:-50].mean() < 8
