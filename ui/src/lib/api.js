@@ -1,6 +1,8 @@
 // Every call the client makes, in one place, plus the two guards that keep a
 // 250 ms endpoint usable behind a text field.
 
+import { holdBack } from "./pictures.js";
+
 // Only undefined and null are dropped, never the empty string. `ext = ''` is a
 // real predicate covering 641,764 paths in this corpus — the files with no
 // extension — and treating "" as absent would make screen 2's largest row the
@@ -33,7 +35,10 @@ async function get(path, params = {}) {
     const body = await response.json().catch(() => ({}));
     throw new Error(`${path} ${response.status}${body.error ? " (" + body.error + ")" : ""}`);
   }
-  return response.json();
+  const body = await response.json();
+  // Before anything can ask for a picture of what is in it. `/api/out` says it photo by photo.
+  if (Array.isArray(body.hidden)) holdBack(body.hidden);
+  return body;
 }
 
 async function post(path, payload) {
@@ -108,6 +113,10 @@ export const api = {
   people: () => get("/api/people"),
   faces: (params) => get("/api/people/faces", params),
   name: (answer) => post("/api/people", answer),
+
+  // What was triaged out, a page at a time, and which of it Claude may never look at.
+  out: (params) => get("/api/out", params),
+  hide: (photos, hidden) => post("/api/out", { photos, hidden }),
 
   /** Correct a stack; the bodies are built in `fixes.js`. */
   fixStack: (fix) => post("/api/stack", fix),

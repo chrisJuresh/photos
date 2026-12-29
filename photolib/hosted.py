@@ -8,6 +8,7 @@
     GET  /                    the same client as `photolib.grid`, told it is `data-hosted`
     GET  /api/photos, /api/facets, /api/day      as `photolib.grid` answers them
     GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px
+    GET  /cards/<id>,<id>...  many of the 160px ones, for the cards behind the stacks
 
 It only reads. Triage, importing, corrections and Explorer are not here, and neither is any
 original: `photolib.publish` sends small pictures and a catalogue without paths or places.
@@ -40,6 +41,9 @@ from photolib import grid, sealed
 
 EDGES = (160, 384, 768, 1536)
 PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, EDGES)))
+CARD_EDGE = EDGES[0]
+MAX_CARDS = 64  # to a request
+CARDS = re.compile(r"/cards/([0-9a-f]{16}(?:,[0-9a-f]{16}){0,%d})" % (MAX_CARDS - 1))
 KEY_FILE = "key.json"
 CATALOG_FILE = "catalog"
 COMMIT = os.environ.get("PHOTOLIB_COMMIT", "")  # the release, from deploy/hosted/Dockerfile
@@ -59,6 +63,7 @@ IDLE_SECONDS = 15 * 60  # how long the decrypted catalogue outlives the last req
 ASSETS = {
     "/bundle.js": ("bundle.js", "text/javascript; charset=utf-8"),
     "/bundle.css": ("bundle.css", "text/css; charset=utf-8"),
+    "/cards.js": ("cards.js", "text/javascript; charset=utf-8"),
 }
 _ZIPPED = ("text/", "application/json")
 
@@ -387,6 +392,9 @@ class HostedHandler(grid.GridHandler):
         if asked := PICTURE.fullmatch(path):
             self._picture(key, int(asked[1]), asked[2])
             return
+        if asked := CARDS.fullmatch(path):
+            self._cards(key, asked[1].split(","))
+            return
         if path in self.server.assets:
             body, content_type = self.server.assets[path]
             self._kept(self.server.build, content_type, lambda: body)
@@ -431,6 +439,18 @@ class HostedHandler(grid.GridHandler):
             ("Content-Type", "image/avif"),
             # `private` is what keeps it out of every cache but the reader's own.
             ("Cache-Control", "private, max-age=31536000, immutable"),
+        ))
+
+    def _cards(self, key: bytes, shas: list[str]) -> None:
+        """Each picture after its length in four bytes, which is 0 for one that is not here. A
+        scroll goes past hundreds of these a second, and one by one they come too late."""
+        pictures = [self.server.picture(key, CARD_EDGE, sha) for sha in shas]
+        parts = [part for body in pictures for part in (len(body or b"").to_bytes(4, "big"), body or b"")]
+        # The next backup may bring one that is missing.
+        kept = "private, no-store" if None in pictures else "private, max-age=31536000, immutable"
+        self._respond(200, b"".join(parts), (
+            ("Content-Type", "application/octet-stream"),
+            ("Cache-Control", kept),
         ))
 
     # -- signing in and out -----------------------------------------------

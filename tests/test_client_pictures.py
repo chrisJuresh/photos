@@ -1,7 +1,10 @@
 """Which picture the client asks for: `ui/src/lib/pictures.js`."""
 
+import json
+import subprocess
+
 import pytest
-from client_js import call, needs_node
+from client_js import ROOT, call, needs_node
 
 MODULE = "ui/src/lib/pictures.js"
 pytestmark = needs_node
@@ -24,3 +27,12 @@ def test_the_hosted_site_sends_the_smallest_that_is_sharp(px, edge):
 def test_the_hosted_site_draws_a_stack_from_slivers():
     assert call(MODULE, "sliver", "ab", True) == "/p/160/ab"
     assert call(MODULE, "thumb", "ab", True) == "/p/384/ab"
+
+
+@needs_node
+def test_a_hidden_photograph_has_an_address_no_browser_kept():
+    script = ("import('./ui/src/lib/pictures.js').then((p) => { p.holdBack(['a']); p.holdBack();"
+              "console.log(JSON.stringify([p.thumb('a'), p.large('a'), p.sliver('a'), p.thumb('b')])) })")
+    done = subprocess.run(["node", "-e", script], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, check=True)
+    assert json.loads(done.stdout) == ["/t/a.webp?hidden", "/d/a.webp?hidden", "/t/a.webp?hidden", "/t/b.webp"]

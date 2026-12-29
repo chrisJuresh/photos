@@ -40,6 +40,9 @@ read or to write.
   models and not agents. `scripts/train_style.py` ran the large models once; new photographs get a
   small imitation of them. While a slider is moved a stack shows its best match for them, of the
   photographs its rules let on top.
+- `photolib/hidden.py` is `/out` (`ui/src/out/`): what was triaged out, and the owner's marks on what
+  Claude may never look at. See hard rule 10. The marks are in `state.sqlite3`. An ID the owner copies
+  there is a sha256: `python -m photolib.hidden why <id>` says why it went out, without looking at it.
 - `ui/`: the client's source. `photolib/static/`: what it builds to.
 - `photolib/days.py` keeps the day folders; `backup.py`, `backup_target.py` and `sealed_target.py` copy the photographs,
   databases, previews and model weights to the server and restore them.
@@ -147,7 +150,7 @@ Screenshots stay in the scratchpad: never in git, a PR, an artifact or anything 
 cd ui && npm run check && npm run build
 ```
 
-`photolib/static/bundle.{js,css}` are build output and are committed, so the server runs without
+`photolib/static/bundle.{js,css}` and `cards.js` are build output and are committed, so the server runs without
 node. Edit `ui/src`, rebuild, and commit both. The build refuses to run in the main checkout. No
 literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `style:` directives.
 
@@ -169,6 +172,13 @@ literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `st
    encrypted on this computer (`photolib/sealed_target.py`) and its key never goes there. What was backed up
    before that is in an encrypted volume (`photolib/volume.py`), which stays locked and is never written again.
    The owner's Immich shows HugeWD only, and is never given a photolib photograph.
+10. Only for triage and triaged-out photographs; the gallery has none of these, so ignore this rule there.
+   Never look at a photograph or video hidden from Claude (`photolib/hidden.py`) unless it is blurred or
+   censored, in any session or subagent. That is each one the owner marked, and everything taken out by a rule. The website sends no picture of one and a hook
+   refuses to open one, but neither knows a picture made from one: whatever draws pictures, crops,
+   frames or sheets for Claude keeps to `hidden.allowed(conn, photos)`, or uses `python -m photolib.hidden blur`.
+   Only the owner adds a mark, takes one off, presses "Show hidden photos" or asks for `/o/...?show`. Look at `/out` itself only with blurred copies, as
+   what the owner has yet to mark is there too.
 
 Keep changes small and do only what was asked. Validate at the boundaries (user input, files,
 subprocesses, HTTP) and not for things that cannot happen.

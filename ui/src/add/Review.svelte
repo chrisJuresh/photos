@@ -309,7 +309,7 @@
           {#each row.tiles as box (box.twin ? `twin ${box.x}` : members[box.index].s)}
             {#if box.twin}
               <figure style:left="{box.x}px" style:top="{box.y}px" style:width="{box.w}px" style:height="{box.h}px">
-                <img src="/t/{box.twin.s}.webp" alt="" draggable="false" />
+                <img src="/t/{box.twin.s}.webp?now" alt="" draggable="false" />
                 <figcaption>In your library</figcaption>
               </figure>
             {:else}

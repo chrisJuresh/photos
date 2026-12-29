@@ -762,7 +762,7 @@ async function photoTiles(host) {
     img.loading = "lazy";
     img.decoding = "async";
     img.alt = "";
-    img.src = `/t/${photo.s}.webp`;
+    img.src = `/t/${photo.s}.webp?now`;
     // 22,531 stills have no derivative. A missing one leaves the dark tile,
     // which is a fine thing to have glass over.
     img.addEventListener("error", () => img.remove(), { once: true });

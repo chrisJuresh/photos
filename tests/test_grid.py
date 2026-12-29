@@ -1616,7 +1616,7 @@ def test_the_built_bundle_is_committed_and_current(grid):
     only safe while they are actually present — a missing bundle turns the whole
     client into a 404 that no Python test would otherwise notice.
     """
-    for path, content_type in (("/bundle.js", "text/javascript"), ("/bundle.css", "text/css")):
+    for path, content_type in (("/bundle.js", "text/javascript"), ("/cards.js", "text/javascript"), ("/bundle.css", "text/css")):
         status, headers, body = http_request(grid.port, "GET", path)
         assert status == 200, path
         assert headers["Content-Type"].startswith(content_type)
