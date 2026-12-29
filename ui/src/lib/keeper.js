@@ -64,6 +64,7 @@ export function createKeeper({ onState, onSaid, views }) {
     onSaid(said);
     if (said.signedOut) return;
     if (!said.offline) return sync(said.mark);
+    checked = 0; // nothing was learnt
     if (wanted() && state.state !== "kept") show({ state: "offline" });
   }
 
@@ -139,6 +140,7 @@ export function createKeeper({ onState, onSaid, views }) {
       const next = async () => {
         for (let job; !until.aborted && (job = work.shift()); ) {
           if (metered()) throw new Halted();
+          if (wanted() !== level) return halt.abort(); // chosen in another tab, which waits for this
           await bring(job, until);
           done += job.each * job.list.length;
           if (!until.aborted) show({ done });
@@ -194,6 +196,7 @@ export function createKeeper({ onState, onSaid, views }) {
     const which = listsFor(mark);
     for (const page of views()) {
       for (let cursor = null; ; ) {
+        if (metered()) throw new Halted();
         const answer = await fetch(page(cursor), { signal, priority: "low", headers: { [LISTED]: "1" } });
         if (!answer.ok) throw new Error(`the lists ${answer.status}`);
         cursor = (await answer.json()).next;
@@ -220,7 +223,7 @@ export function createKeeper({ onState, onSaid, views }) {
     /** `install` is whether to have `sw.js` here, where it may not be yet. */
     async start(install) {
       show({});
-      navigator.serviceWorker.addEventListener("message", ({ data }) => data.news && check());
+      navigator.serviceWorker.addEventListener("message", ({ data }) => (data.news ? check() : onSaid(data)));
       document.addEventListener("visibilitychange", goOn);
       window.addEventListener("online", goOn);
       /** @type {any} */ (navigator).connection?.addEventListener?.("change", goOn);

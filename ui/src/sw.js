@@ -68,8 +68,10 @@ async function kept(edge, s) {
   }
 }
 
-async function tell(message) {
-  for (const client of await sw.clients.matchAll({ type: "window" })) client.postMessage(message);
+async function tell(message, but = "") {
+  for (const client of await sw.clients.matchAll({ type: "window" })) {
+    if (client.id !== but) client.postMessage(message);
+  }
 }
 
 async function dropExcept(prefix, names) {
@@ -265,7 +267,8 @@ sw.addEventListener("fetch", (event) => {
 });
 
 // `{ask: "check"}` is answered on the port it came with: `{mark, changed, released}`, `{signedOut}`
-// or `{offline}`. A page is sent `{news: true}` when it had better ask. `{kept: true}` is that `keeper.js` has
+// or `{offline}`. A page is sent `{news: true}` when it had better ask, and
+// `{changed, released}` when another one has. `{kept: true}` is that `keeper.js` has
 // begun or dropped a size.
 sw.addEventListener("message", (event) => {
   if (event.data.kept) opening = null;
@@ -275,7 +278,9 @@ sw.addEventListener("message", (event) => {
     check().then(
       (found) => {
         port.postMessage({ ...found, ...news });
+        const told = news;
         news = { changed: false, released: false };
+        if (told.changed || told.released) return tell(told, event.source?.id); // any other page that is open
       },
       () => port.postMessage({ offline: true }),
     ),
