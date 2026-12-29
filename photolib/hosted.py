@@ -7,7 +7,7 @@
     POST /logout              end this session and have the browser forget the photographs
     GET  /                    the same client as `photolib.grid`, told it is `data-hosted`
     GET  /api/photos, /api/facets, /api/day      as `photolib.grid` answers them
-    GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px
+    GET  /p/<edge>/<id>       one picture, AVIF, 160 to 1536px, or `full`
     GET  /cards/<id>,<id>...  many of the 160px ones, for the cards behind the stacks
     GET  /many/<edge>/<id>,<id>...    many of any size, for a phone that keeps them
     GET  /api/pictures        every photograph's id, and about how much each size of them all is
@@ -19,7 +19,7 @@
 What it can write is which photographs were taken out, and nothing else: they leave the page at
 once, and the owner's computer triages them out when it next applies its triage. Triage itself,
 importing, corrections and Explorer are not here, and neither is any original: `photolib.publish`
-sends small pictures and a catalogue without paths or places.
+sends pictures it made and a catalogue without paths or places.
 
 It runs behind a Cloudflare tunnel, which carries it to the internet and is not what guards
 it: whoever is on the server, or in another container, meets this same sign-in.
@@ -47,10 +47,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from cryptography.exceptions import InvalidTag
 
-from photolib import browse, grid, sealed, taken_out
+from photolib import browse, fullsize, grid, sealed, taken_out
 
 EDGES = (160, 384, 768, 1536)
-PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, EDGES)))
+PICTURE = re.compile(r"/p/(%s)/([0-9a-f]{16})" % "|".join(map(str, (*EDGES, fullsize.FULL))))
 CARD_EDGE = EDGES[0]
 MAX_CARDS = 64  # to a request
 _LIST = r"([0-9a-f]{16}(?:,[0-9a-f]{16}){0,%d})" % (MAX_CARDS - 1)
@@ -323,7 +323,7 @@ class HostedServer(grid.GridServer):
             self._weights = mark, weights
         return self._weights[1]
 
-    def picture(self, key: bytes, edge: int, sha: str) -> bytes | None:
+    def picture(self, key: bytes, edge: int | str, sha: str) -> bytes | None:
         name = sealed.picture_name(key, sha, edge)
         try:
             return sealed.unseal(key, name, (self.data / name).read_bytes())
@@ -486,7 +486,7 @@ class HostedHandler(grid.GridHandler):
 
     def _signed_in(self, key: bytes, path: str, query: str) -> None:
         if asked := PICTURE.fullmatch(path):
-            self._picture(key, int(asked[1]), asked[2])
+            self._picture(key, asked[1], asked[2])
             return
         if asked := CARDS.fullmatch(path):
             self._cards(key, CARD_EDGE, asked[1].split(","))
@@ -537,7 +537,7 @@ class HostedHandler(grid.GridHandler):
         self.mark = None
         self._respond(status, body, tuple(headers))
 
-    def _picture(self, key: bytes, edge: int, sha: str) -> None:
+    def _picture(self, key: bytes, edge: str, sha: str) -> None:
         body = self.server.picture(key, edge, sha)
         if body is None:
             self._fail(404)

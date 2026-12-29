@@ -14,7 +14,7 @@ import synthetic
 from client_js import ROOT, call, needs_node
 from test_grid import get_json, http_request, make_grid  # noqa: F401 -- a fixture
 
-from photolib import config, grid, hidden, pack, restore_state
+from photolib import config, grid, hidden, pack, restore_state, sealed
 
 HOOK = ROOT / ".claude" / "hooks" / "hidden-photos.py"
 OUT = "ui/src/out/out.js"
@@ -106,17 +106,22 @@ def test_no_address_sends_a_picture_of_a_marked_photograph(library):
     packed.mkdir()
     for size in (pack.SMALL, pack.LARGE):
         pack.append(packed, [(bytes.fromhex(sha256), bytes(size.slot))], size)
+    key, held = sealed.new_key(), config.hosted_root(roots.catalog_db) / "key"
+    full = sealed.picture_name(key, sha256[:16], "full")
+    for path, data in ((held, key), (roots.full_root / full, sealed.seal(key, full, b"picture"))):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
     with sqlite3.connect(roots.catalog_db) as conn:
         face = conn.execute(
             "INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop) "
             "VALUES (?, 0, 0, 0, 1, 1, 1, 1, x'', x'31')", (sha256,)).lastrowid
-    addresses = [f"/{tier}/{sha256}.webp" for tier in "tmdo"] + [f"/o/{sha256}.webp?large", f"/f/{face}"]
+    addresses = [f"/{tier}/{sha256}.webp" for tier in "tmdo"] + [f"/o/{sha256}.webp?large", f"/f/{face}", f"/x/{sha256}.avif"]
     textures = [f"/g?s={sha256}", f"/g?l={sha256}"]
 
     def answers(headers=()):
         return [http_request(library.port, "GET", path, headers=headers) for path in addresses]
 
-    assert [answer[0] for answer in answers()] == [200] * 6
+    assert [answer[0] for answer in answers()] == [200] * 7
     assert all(http_request(library.port, "GET", path)[2][0] == 1 for path in textures)
     assert dict(answers()[3][1])["Cache-Control"] == "no-store"
 
@@ -127,7 +132,7 @@ def test_no_address_sends_a_picture_of_a_marked_photograph(library):
     assert http_request(library.port, "GET", f"/t/{other}.webp")[0] == 200
 
     post(library.port, {"photos": [sha256], "hidden": False})
-    assert [answer[0] for answer in answers()] == [200] * 6
+    assert [answer[0] for answer in answers()] == [200] * 7
 
 
 def test_a_pair_is_known_whatever_its_letters_and_a_shared_raw_waits_for_both(library):

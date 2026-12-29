@@ -85,7 +85,7 @@ def site(tmp_path, monkeypatch):
 def everything(site) -> list[str]:
     return [
         "/bundle.js", "/bundle.css", "/api/photos", "/api/photos?stack=on", "/api/facets",
-        "/api/day?day=2024-01-01", f"/p/384/{site.sha}", "/index.html", "/data/key.json",
+        "/api/day?day=2024-01-01", f"/p/384/{site.sha}", f"/p/full/{site.sha}", "/index.html", "/data/key.json",
         "/cards.js", f"/cards/{site.sha}", "/sw.js", f"/many/384/{site.sha}", "/api/pictures", "/api/mark",
     ]
 
@@ -125,6 +125,11 @@ def test_the_password_opens_it(site):
     page = site.ask("GET", "/", cookie=cookie)
     assert page.status == 200 and b"data-hosted" in page.body
     assert site.ask("GET", f"/p/384/{site.sha}", cookie=cookie).body == SECRET
+    assert site.ask("GET", f"/p/full/{site.sha}", cookie=cookie).status == 404  # made after the others
+    name = sealed.picture_name(site.key, site.sha, "full")
+    (site.data / name).parent.mkdir(parents=True, exist_ok=True)
+    (site.data / name).write_bytes(sealed.seal(site.key, name, SECRET * 2))
+    assert site.ask("GET", f"/p/full/{site.sha}", cookie=cookie).body == SECRET * 2
     assert site.ask("GET", "/login", cookie=cookie).getheader("Location") == "/"
     listed = json.loads(site.ask("GET", "/api/photos?limit=1000", cookie=cookie).body)
     assert listed["total"] == len(site.rows)

@@ -125,7 +125,8 @@ def _apply_flip(image, flip: int):
     """
     from PIL import Image
 
-    turn = {3: Image.ROTATE_180, 5: Image.ROTATE_270, 6: Image.ROTATE_90}.get(flip)
+    # 5 is a quarter turn to the left and 6 one to the right; Pillow counts to the left.
+    turn = {3: Image.ROTATE_180, 5: Image.ROTATE_90, 6: Image.ROTATE_270}.get(flip)
     return image.transpose(turn) if turn else image
 
 

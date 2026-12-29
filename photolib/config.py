@@ -28,6 +28,7 @@ class Config:
     meta_root: Path
     thumb_root: Path
     substrate_root: Path
+    full_root: Path
     days_root: Path
     backup_target: str
     hosted_target: str

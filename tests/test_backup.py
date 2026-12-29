@@ -172,6 +172,7 @@ class Site:
             "checkpoints/photolib_style_1.pth",
             "checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth",
             "checkpoints/photolib_match_1.pth",
+            "checkpoints/photolib_judge_1.pth",
             "checkpoints/scrfd_10g_bnkps.onnx",
             "checkpoints/lvface_b_glint360k.onnx",
             "checkpoints/adaface_ir101_webface12m.safetensors",
@@ -373,6 +374,7 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
     best = pytest.importorskip("photolib.best")
     style = pytest.importorskip("photolib.style")
     matches = pytest.importorskip("photolib.matches")
+    judge = pytest.importorskip("photolib.judge")
     faces = pytest.importorskip("photolib.faces")
     pets = pytest.importorskip("photolib.pets")
     assert set(backup.MODEL_FILES) == {
@@ -385,6 +387,7 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
         f"checkpoints/{style.MODEL_FILE}",
         f"checkpoints/{matches.MODEL_FILE}",
         f"checkpoints/{matches.HEAD_FILE}",
+        f"checkpoints/{judge.MODEL_FILE}",
         f"checkpoints/{faces.FINDER_FILE}",
         f"checkpoints/{faces.VIT_FILE}",
         f"checkpoints/{faces.IR_FILE}",
