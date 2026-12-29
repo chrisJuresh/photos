@@ -2,7 +2,8 @@
 
 An animal is a row of `face` like a person's, named and put right on the same page. The detector
 that finds people finds them, at a larger size, as a bird on a curtain rail is small. It takes a
-leaf for a bird and a cockatiel for a cat, so its word is only that something is there. What tells
+leaf for a bird and a cockatiel for a cat or a doughnut, so the faintest hint of an animal is looked
+at, and the whole photograph where none of them was a pet. What tells
 one from another is Avito's SigLIP2-giant, taught on 695,000 cats and dogs to reunite lost pets
 with their owners: the picture half of it, which is all that is kept. What each is, and whether it
 is a pet at all, is read off the same vector by `KINDS_FILE`, which `scripts/train_pets.py` made.
@@ -37,11 +38,12 @@ PART = "vision_model."
 
 KINDS_FILE = "photolib_pets_1.pth"
 
-ANIMALS = range(16, 26)  # the detector's categories, bird to giraffe
+ANIMALS = (*range(16, 26), 88)  # the detector's categories, bird to giraffe and teddy bear
 KINDS = ("bird", "cat", "dog", "small pet")  # what is kept; the last column of the weights is the rest
+MAYBE = 0.1  # is worth a second look, mirrored
 PET = 0.4  # the least chance of being one of them: under it are flowers and gulls
 SIDES = (960, 1536)  # what the short and the long edge are brought to, at most
-SCORE = 0.3
+SCORE = 0.05  # one a photograph: at 0.3 a bird asleep in a hand was missed
 LEAST = 24  # pixels of the 1536 across
 SIDE = 384  # what the network looks at
 WIDTH, HEADS, LAYERS, INNER, PATCH = 1536, 16, 40, 6144, 16
@@ -207,7 +209,7 @@ def network(width: int = WIDTH, heads: int = HEADS, layers: int = LAYERS, inner:
 
 
 def load_describer() -> Callable[[np.ndarray], np.ndarray]:
-    """`SIDE`px RGB squares to unit vectors. Each is looked at as it is and mirrored."""
+    """`SIDE`px RGB squares to vectors: call it again on them mirrored, and add the two."""
     import torch
 
     path = _weights()
@@ -222,10 +224,9 @@ def load_describer() -> Callable[[np.ndarray], np.ndarray]:
         out = []
         with torch.inference_mode():
             for start in range(0, len(squares), 8):
-                planes = torch.from_numpy(squares[start:start + 8]).to(device).permute(0, 3, 1, 2).to(kind) / 127.5 - 1
-                out.append((sight(planes) + sight(planes.flip(3))).float().cpu().numpy())
-        vectors = np.concatenate(out)
-        return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+                planes = torch.from_numpy(squares[start:start + 8].copy()).to(device).permute(0, 3, 1, 2)
+                out.append(sight(planes.to(kind) / 127.5 - 1).float().cpu().numpy())
+        return np.concatenate(out)
 
     return describe
 
@@ -247,6 +248,27 @@ def load_teller() -> Callable[[np.ndarray], np.ndarray]:
 
 # --- looking ------------------------------------------------------------------
 
+
+def _unit(vectors: np.ndarray) -> np.ndarray:
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+
+def pets_of(found: list[tuple[str, Found]], describe: Callable, tell: Callable) -> list[tuple]:
+    """The rows of `face` for those of them that are pets."""
+    if not found:
+        return []
+    squares = np.stack([one.square for _, one in found])
+    vectors = describe(squares)
+    again = np.flatnonzero(1 - tell(_unit(vectors))[:, -1] >= MAYBE)
+    if len(again):
+        vectors[again] += describe(squares[again][:, :, ::-1])
+    vectors = _unit(vectors)
+    return [
+        (name, faces.spot(one.box), *one.box, one.score, float(1 - chances[-1]), vector.astype("<f2").tobytes(),
+         one.crop, KINDS[int(chances[:-1].argmax())])
+        for (name, one), vector, chances in zip(found, vectors, tell(vectors)) if 1 - chances[-1] >= PET]
+
+
 _WANTED = """
 SELECT DISTINCT p.rep_sha256 FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256
 WHERE f.kind IS NOT 'video' AND p.rep_sha256 NOT IN (SELECT sha256 FROM pet_seen WHERE version = ?)
@@ -263,22 +285,17 @@ def fill(
     todo = [row[0] for row in conn.execute(_WANTED, (VERSION,))]
     if not todo:
         return 0
-    find, tell, describe = finder(), teller(), None
+    find, tell, describe = finder(), teller(), describer()
     started = said = time.perf_counter()
     with ThreadPoolExecutor(faces.WORKERS) as pool:
         for start in range(0, len(todo), BATCH):
             names = todo[start:start + BATCH]
             frames = pool.map(lambda name: looks._read(substrate_path(substrate_root, name)), names)
-            seen = [(name, find(rgb)) for name, rgb in zip(names, frames) if rgb is not None]
-            pets = [(name, pet) for name, found in seen for pet in found]
-            rows = []
-            if pets:
-                describe = describe or describer()
-                vectors = describe(np.stack([pet.square for _, pet in pets]))
-                rows = [
-                    (name, faces.spot(pet.box), *pet.box, pet.score, float(1 - chances[-1]),
-                     vector.astype("<f2").tobytes(), pet.crop, KINDS[int(chances[:-1].argmax())])
-                    for (name, pet), vector, chances in zip(pets, vectors, tell(vectors)) if 1 - chances[-1] >= PET]
+            seen = [(name, rgb) for name, rgb in zip(names, frames) if rgb is not None]
+            rows = pets_of([(name, one) for name, rgb in seen for one in find(rgb)], describe, tell)
+            some = {row[0] for row in rows}
+            rows += pets_of([(name, cut(rgb, np.array([0, 0, rgb.shape[1], rgb.shape[0]]), 0.0))
+                             for name, rgb in seen if name not in some], describe, tell)
             conn.execute("BEGIN")
             conn.executemany("DELETE FROM face WHERE sha256 = ? AND animal IS NOT NULL", [(name,) for name, _ in seen])
             conn.executemany(

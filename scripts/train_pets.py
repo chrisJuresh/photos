@@ -77,7 +77,7 @@ def look(work: Path, finder=pets.load_finder) -> dict[str, np.ndarray]:
                 seen = torch.cat([teacher.encode_image(part, normalize=True) for part in planes.split(16)])
                 sums = (seen @ text.T).float() * teacher.logit_scale.exp().float()
                 out["what"].append(sums.softmax(1).cpu().numpy())
-                out["vector"].append(describe(squares).astype(np.float16))
+                out["vector"].append(pets._unit(describe(squares) + describe(squares[:, :, ::-1])).astype(np.float16))
                 out["sha256"] += [name for name, _ in found]
                 out["box"] += [one.box for _, one in found]
                 out["score"] += [one.score for _, one in found]

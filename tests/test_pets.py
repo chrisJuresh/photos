@@ -60,17 +60,23 @@ def test_an_animal_is_looked_for_once_and_kept_beside_the_faces(conn, tmp_path):
 
     models = {
         "finder": finder,
-        "describer": lambda: lambda squares: np.ones((len(squares), SIZE)) * (1 + squares[:, 0, 0, :1]),
-        "teller": lambda: lambda vectors: np.array([[0, 0.5, 0, 0, 0.5] if one[0] == 1 else [0.1, 0, 0, 0, 0.9] for one in vectors]),
+        # What it is, from the middle of the square: a cat is 0, a leaf 1, and the whole of a photograph its own grey.
+        "describer": lambda: lambda squares: np.stack([
+            np.full(len(squares), 100.0), *[squares[:, 4, 4, 0].astype(float)] * (SIZE - 1)], axis=1),
+        "teller": lambda: lambda vectors: np.array([
+            [0, 0.5, 0, 0, 0.5] if one[1] == 0 else [0.7, 0, 0, 0, 0.3] if one[1] / one[0] == pytest.approx(1.2) else [0, 0, 0, 0, 1]
+            for one in vectors]),
     }
     assert pets.fill(conn, tmp_path, **models) == 2
     assert pets.fill(conn, tmp_path, **models) == 0
     assert looked == [1, 2]
-    assert conn.execute("SELECT animal FROM face ORDER BY id").fetchall() == [(None,), ("cat",)]
+    # The second photograph had nothing the detector knew, and is a bird as a whole.
+    assert conn.execute("SELECT animal, sha256, w FROM face ORDER BY id").fetchall() == [
+        (None, f"{1:064x}", 0.1), ("cat", f"{1:064x}", 0.2), ("bird", f"{2:064x}", 1.0)]
     # Looking for the faces again leaves the animals, which have their own list of what was looked at.
     conn.execute("DELETE FROM face_seen")
     faces.fill(conn, tmp_path, finder=lambda: lambda rgb: [], describer=lambda: None)
-    assert conn.execute("SELECT animal FROM face").fetchall() == [("cat",)]
+    assert conn.execute("SELECT animal FROM face").fetchall() == [("cat",), ("bird",)]
     face, = add_face(conn, 1, like_face(somebody()))
     faces.regroup(conn)
     faces.match(conn)  # which must not read an animal's vector as a face's
