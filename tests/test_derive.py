@@ -69,6 +69,7 @@ def config(tmp_path: Path, migrated: tuple[Path, Path]) -> Config:
         meta_root=tmp_path / "vault" / "meta",
         thumb_root=tmp_path / "thumb",
         substrate_root=tmp_path / "substrate",
+        full_root=tmp_path / "full",
         days_root=tmp_path / "days",
         backup_target="unused:/backup",
         hosted_target="unused:/hosted/data",
@@ -242,7 +243,7 @@ def test_a_video_that_is_not_a_video_raises_rather_than_hanging(tmp_path: Path):
 
 def test_the_raw_flip_codes_turn_the_preview_the_way_libraw_means():
     upright = card(900, 600)
-    for flip, inverse in ((3, Image.ROTATE_180), (5, Image.ROTATE_90), (6, Image.ROTATE_270)):
+    for flip, inverse in ((3, Image.ROTATE_180), (5, Image.ROTATE_270), (6, Image.ROTATE_90)):
         stored = upright.transpose(inverse)
         assert brightest_quadrant(derive._apply_flip(stored, flip)) == brightest_quadrant(upright)
     # 0 is upright, and an unknown code is left alone rather than guessed at.

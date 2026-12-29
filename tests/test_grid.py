@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 import synthetic
 
-from photolib import browse, db, migrate, mix, pack
+from photolib import browse, db, migrate, mix, pack, sealed
 from photolib import grid as grid_module
 from photolib import rebuild as rebuild_module
 from photolib.browse import SORTS, BadFilter, assignment_sql, page_sql, parse_cursor
@@ -118,6 +118,7 @@ def make_grid(tmp_path: Path):
             vault_root=base,
             reveal_root=base,
             photos_root=tmp_path / "photos",
+            full_root=tmp_path / "full",
         )
         (roots.reveal_root).mkdir(parents=True, exist_ok=True)
         roots.thumb_root.mkdir(parents=True, exist_ok=True)
@@ -2211,3 +2212,24 @@ def test_a_burst_of_connections_waits_to_be_accepted():
         for one in waiting:
             one.close()
         server.server_close()
+
+
+def test_the_photograph_at_its_own_size_is_opened_with_the_key_here(make_grid):
+    grid = make_grid(count=2)
+    sha = grid.rows[0][1]
+    path = f"/x/{sha}.avif"
+    assert http_request(grid.port, "GET", path)[0] == 404  # nothing has been published
+    key = sealed.new_key()
+    held = grid.roots.catalog_db.parent / "hosted" / "key"
+    held.parent.mkdir()
+    held.write_bytes(key)
+    assert http_request(grid.port, "GET", path)[0] == 404  # nor this one made
+    name = sealed.picture_name(key, sha[:16], "full")
+    (grid.roots.full_root / name).parent.mkdir(parents=True)
+    (grid.roots.full_root / name).write_bytes(sealed.seal(key, name, b"all of it"))
+    status, headers, body = http_request(grid.port, "GET", path)
+    assert (status, body, headers["Content-Type"]) == (200, b"all of it", "image/avif")
+    assert "immutable" in headers["Cache-Control"]
+    assert http_request(grid.port, "GET", f"{path}?hidden")[1]["Cache-Control"] == "no-store"
+    held.write_bytes(sealed.new_key())
+    assert http_request(grid.port, "GET", path)[0] == 404

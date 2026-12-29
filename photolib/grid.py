@@ -8,6 +8,7 @@
     GET  /t/<sha256>.webp                                 a thumbnail, immutable
     GET  /m/<sha256>.webp                                 the 768px one, ditto
     GET  /d/<sha256>.webp                                 a 1536px substrate, ditto
+    GET  /x/<sha256>.avif                                 the photograph at its own size: `fullsize`
     GET  /g?s=<sha256>.<sha256>...                        up to 64 textures, `pack`
     GET  /g?l=<sha256>.<sha256>...                        up to 16 of the large ones
     POST /api/reveal {"id": N} | {"origin": N}            select its files in Explorer
@@ -90,8 +91,8 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import parse_qs
 
-from photolib import browse, db, hidden, import_api, names, pack, rebuild as rebuild_module, reveal as reveal_module, stack_fixes, triage_api
-from photolib.config import load, mid_path, pack_root, substrate_path, thumb_path
+from photolib import browse, db, fullsize, hidden, import_api, names, pack, rebuild as rebuild_module, reveal as reveal_module, sealed, stack_fixes, triage_api
+from photolib.config import hosted_root, load, mid_path, pack_root, substrate_path, thumb_path
 from photolib.days import LEDGER as DAYS_LEDGER, day_links
 
 DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review API
@@ -147,10 +148,12 @@ THUMB_ROUTE = re.compile(r"^/t/([0-9a-f]{64})\.webp$")
 SUBSTRATE_ROUTE = re.compile(r"^/d/([0-9a-f]{64})\.webp$")
 # And the one between, for a tile that is too large for its thumbnail.
 MID_ROUTE = re.compile(r"^/m/([0-9a-f]{64})\.webp$")
+# At its own size, where `photolib.publish` has made it.
+FULL_ROUTE = re.compile(r"^/x/([0-9a-f]{64})\.avif$")
 # A triaged-out photograph for `/out`: its thumbnail, or with `?large` the best there is.
 OUT_PICTURE = re.compile(r"^/o/([0-9a-f]{64})\.webp$")
 # Every address that names the photograph it is a picture of.
-ANY_PICTURE = re.compile(r"^/[tdmo]/([0-9a-f]{64})\.webp$")
+ANY_PICTURE = re.compile(r"^/(?:[tdmo]/([0-9a-f]{64})\.webp|x/([0-9a-f]{64})\.avif)$")
 
 # The whole query string of /g: 1 to 64 hashes, or 1 to 16 for the large ones, and nothing else.
 TEXTURES_QUERY = re.compile(
@@ -247,6 +250,8 @@ class Roots:
     days_root: Path | None = None
     # The owner's own state, when `state_db` is a copy of it: a mark in either counts.
     marks_db: Path | None = None
+    # The photographs at their own size. None: there are none.
+    full_root: Path | None = None
 
     @classmethod
     def from_config(cls) -> Roots:
@@ -261,6 +266,7 @@ class Roots:
             photos_root=config.photos_root,
             days_root=config.days_root,
             marks_db=config.state_db,
+            full_root=config.full_root,
         )
 
 
@@ -896,7 +902,7 @@ class GridHandler(BaseHTTPRequestHandler):
         asked = query.split("&")
         # The owner's switch on `/out`. Only a browser drawing a page says it is for an image.
         shown = "show" in asked and OUT_PICTURE.match(path) and self.headers.get("Sec-Fetch-Dest") == "image"
-        if named and not shown and self.server.refuses(named.group(1)):
+        if named and not shown and self.server.refuses(named.group(1) or named.group(2)):
             self._fail(403, "hidden")
         elif path in STATIC_ROUTES:
             self._static(path)
@@ -919,6 +925,8 @@ class GridHandler(BaseHTTPRequestHandler):
         elif mid := MID_ROUTE.match(path):
             sha256 = mid.group(1)
             self._tile(mid_path(self.server.roots.thumb_root, sha256), sha256, keep=not query)
+        elif full := FULL_ROUTE.match(path):
+            self._full(full.group(1), keep=not query)
         elif path == "/g":
             self._textures(query)
         elif path == PEOPLE_ROUTE:
@@ -1081,6 +1089,22 @@ class GridHandler(BaseHTTPRequestHandler):
                 ("ETag", etag),
             ),
         )
+
+    def _full(self, sha256: str, keep: bool) -> None:
+        """The file the hosted site shows, opened with this computer's key."""
+        roots = self.server.roots
+        try:
+            key = (hosted_root(roots.catalog_db) / "key").read_bytes()
+            body = fullsize.read(roots.full_root, key, sha256) if roots.full_root else None
+        except (FileNotFoundError, sealed.InvalidTag):  # not made yet, or with a key since replaced
+            body = None
+        if body is None:
+            self._fail(404)
+            return
+        self._respond(200, body, (
+            ("Content-Type", "image/avif"),
+            ("Cache-Control", "private, max-age=31536000, immutable" if keep else "no-store"),
+        ))
 
     def _textures(self, query: str) -> None:
         """A flag byte per hash, 1 if it is packed, then the textures of those that are."""
@@ -1439,6 +1463,7 @@ def main(argv: list[str] | None = None) -> int:
         photos_root=args.photos_root or roots.photos_root,
         days_root=roots.days_root,
         marks_db=roots.marks_db,
+        full_root=roots.full_root,
     )
 
     server = serve(roots, args.port)
