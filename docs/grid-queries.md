@@ -23,6 +23,9 @@ screens. Timings are from the real catalog of about 24,500 tiles.
   `quality` puts below the middle, or a style brings up black frames. Filters and counts ignore it.
 - The People filter reads `people.subjects`, which `photolib.stacks` counts. Until it has run, a
   photograph is in none of its options.
+- The Who filter is `names.WHOSE`: what the owner said of a face, else who it was matched to unless
+  they said it is not them. The hosted site has no `face` table, so it has no Who filter and
+  refuses `person=`.
 - **`total` costs 230-400 ms whatever the filter**, so it is memoised per filter set
   (`GridServer.total`) and never recomputed per page.
 - `day=YYYY-MM-DD` is one calendar day, a range on `photo_sort`. `/api/day` gives a day's count

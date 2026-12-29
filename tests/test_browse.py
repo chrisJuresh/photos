@@ -440,7 +440,7 @@ def test_every_dimension_the_parser_knows_is_in_the_menu(catalog):
     """A filter the server accepts and the header never offers is dead code; one
     the header offers and the server refuses is a broken control."""
     offered = {d["name"] for d in browse.facets(catalog)["dimensions"]}
-    assert offered == set(browse.ENUMS) | set(browse.COLUMNS) | {"kind", "year", "month", "root"}
+    assert offered == set(browse.ENUMS) | set(browse.COLUMNS) | {"kind", "year", "month", "root", "person"}
     # ...and every one of them is titled, because the header renders what it is
     # handed and has no names of its own.
     assert offered == set(browse.TITLES)

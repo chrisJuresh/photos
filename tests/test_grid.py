@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -2069,7 +2071,7 @@ def test_the_rebuild_status_is_readable_before_anything_has_run(grid):
     status = get_json(grid.port, "/api/triage/rebuild")
 
     assert status["state"] == "idle"
-    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks", "pack"]
+    assert [step["name"] for step in status["steps"]] == ["snapshot", "tiles", "stacks", "faces", "pack"]
 
 
 def test_a_server_on_temporary_databases_may_not_rebuild(grid):
@@ -2144,6 +2146,7 @@ def test_the_rebuild_reports_each_steps_output(make_grid):
         ["ran photolib.pipeline.backup_state"],
         ["ran photolib.pipeline.group"],
         ["ran photolib.stacks"],
+        ["ran photolib.faces"],
         ["ran photolib.pack"],
     ]
 
@@ -2168,3 +2171,17 @@ def test_a_refused_rebuild_never_reaches_the_job(grid):
     assert rebuild_post(grid, origin=False)[0] == 403
     assert get_json(grid.port, "/api/triage/rebuild")["state"] == "idle"
     assert calls == []
+
+
+def test_a_burst_of_connections_waits_to_be_accepted():
+    # Nothing accepts them here, as when the server is busy with something else for a moment.
+    server = ThreadingHTTPServer.__new__(GridServer)
+    ThreadingHTTPServer.__init__(server, ("127.0.0.1", 0), GridHandler)
+    waiting = []
+    try:
+        for _ in range(40):
+            waiting.append(socket.create_connection(server.server_address, timeout=2))
+    finally:
+        for one in waiting:
+            one.close()
+        server.server_close()

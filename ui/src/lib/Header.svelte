@@ -345,6 +345,9 @@
             <button class="item" data-item onclick={() => location.assign("/add")}>
               <span class="name">Add photos</span>
             </button>
+            <button class="item" data-item onclick={() => location.assign("/people")}>
+              <span class="name">People</span>
+            </button>
             <button class="item" data-item onclick={() => ontriage()}>
               <span class="name">Triage</span>
             </button>

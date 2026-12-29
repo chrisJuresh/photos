@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from photolib import days, db, looks, migrate, pack, people, stacks
+from photolib import days, db, faces, looks, migrate, pack, people, stacks
 from photolib.config import Config, import_root, load, thumb_path
 from photolib.pipeline import derive, exif, group, origins
 from photolib.pipeline.store import ChecksumMismatch, copy_verified, object_path, place, sha256_of
@@ -753,9 +753,14 @@ def add(
     return summary
 
 
-def after_adding(conn: sqlite3.Connection, config: Config, **fill) -> None:
-    """What follows once the new tiles exist: their stacks, day folders and textures."""
+def after_adding(conn: sqlite3.Connection, config: Config, *, facer=faces.run, **fill) -> None:
+    """What follows once the new tiles exist: their stacks, faces, day folders and textures."""
     stacks.run(config, **fill)
+    try:
+        facer(conn, config.substrate_root)
+    except (ImportError, OSError, RuntimeError, sqlite3.Error) as exc:
+        # The next rebuild, or `python -m photolib.faces`, looks at whatever this did not.
+        print(f"The faces were not looked at: {exc}", flush=True)
     try:
         days.run(conn, config.catalog_db.parent / days.LEDGER, config.vault_root, config.days_root)
     except (days.DaysRefused, OSError) as exc:

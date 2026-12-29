@@ -15,7 +15,7 @@
   import { takenOut } from "./fixes.js";
   import { refract } from "./glass.js";
   import { largeIn, onto, sheetOf } from "./frames.js";
-  import { large as larger, thumb } from "./pictures.js";
+  import { hosted, large as larger, thumb } from "./pictures.js";
 
   let {
     frames = [],
@@ -337,10 +337,11 @@
 {/snippet}
 
 <!-- The thumbnail first, which the grid has already read, so a frame is a picture from the
-     start and not an empty box waiting for the larger one. While one is large the picture
+     start and not an empty box waiting for the larger one. On the hosted site only the cover's
+     is waited for: the grid has read no other, and a large stack's would hold up the flight. While one is large the picture
      is decoded before it is shown: otherwise a step blinks. -->
-{#snippet picture(frame, box)}
-  <img class="thumb" src={thumb(frame.s)} alt="" draggable="false" decoding="sync" fetchpriority="high" />
+{#snippet picture(frame, box, first)}
+  <img class="thumb" src={thumb(frame.s)} alt="" draggable="false" decoding={hosted && !first ? "async" : "sync"} fetchpriority="high" />
   <img
     class:loaded={loaded.has(frame.id)}
     src={larger(frame.s, Math.max(box.w, box.h) * devicePixelRatio)}
@@ -397,10 +398,10 @@
               : `Enlarge photo ${index + 1} of ${frames.length}${index === coverAt ? ", the cover" : ""}`}
             onclick={(event) => (index === largeAt ? shrink() : enlarge(index, event.detail === 0))}
           >
-            {@render picture(frame, boxes[index])}
+            {@render picture(frame, boxes[index], index === coverAt)}
           </button>
         {:else}
-          <div class="picture">{@render picture(frame, boxes[index])}</div>
+          <div class="picture">{@render picture(frame, boxes[index], true)}</div>
         {/if}
         {#if stacked && name}
           <div class="tools" class:small={boxes[index].w < 264} class:tiny={boxes[index].w < 130}>

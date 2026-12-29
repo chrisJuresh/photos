@@ -38,7 +38,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import date
 
-from photolib import mix
+from photolib import mix, names
 
 # The two scalars that live inside `file.quality` as JSON rather than in a
 # column of their own. json1 is compiled into the stdlib's SQLite (3.50.4 here),
@@ -264,6 +264,15 @@ ENUMS: dict[str, dict[str, str]] = {
 COLUMNS: dict[str, str] = {"ext": "f.ext", "camera": "f.camera", "lens": "f.lens"}
 NULLABLE = frozenset({"camera", "lens"})
 
+# Who is in a photograph: somebody named, by id, or anybody the owner seems to know.
+FRIENDS = "friends"
+_PERSON = re.compile(r"^(friends|[1-9][0-9]{0,17})\Z")
+_WITH = f"f.sha256 IN (SELECT sha256 FROM ({names.WHOSE}) WHERE person IN ({{}}))"
+_WITH_FRIENDS = f"""f.sha256 IN (
+  SELECT a.sha256 FROM main.face AS a WHERE a.friend = 1 AND NOT EXISTS (
+    SELECT 1 FROM state.face_said AS b WHERE b.sha256 = a.sha256 AND b.spot = a.spot AND b.person IS NULL)
+  UNION SELECT sha256 FROM ({names.WHOSE}))"""
+
 _YEAR = re.compile(r"^[0-9]{4}$")
 _DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 _DIGITS = re.compile(r"^[0-9]{1,9}$")
@@ -310,6 +319,7 @@ class Query:
     stack: bool = False
     level: str = DEFAULT_LEVEL
     day: str | None = None  # YYYY-MM-DD, one calendar day
+    people: tuple[str, ...] = ()  # `FRIENDS`, or the ids of `state.person`
     mix: tuple[tuple[str, int], ...] = ()  # the sliders moved, on the sorts `best` scores
 
     @property
@@ -367,6 +377,10 @@ def parse(params: dict[str, list[str]], *, kinds: tuple[str, ...]) -> Query:
     if any(not value.isdigit() or not 1 <= int(value) <= 12 for value in raw_months):
         raise BadFilter("month")
 
+    people = _tokens("person", params.get("person", []), split=True)
+    if any(not _PERSON.match(value) for value in people):
+        raise BadFilter("person")
+
     sort = parse_sort(params.get("sort", []))
     moved = mix.parse(params.get("mix", []))
     if moved is None or (moved and sort not in MIXED):
@@ -383,6 +397,7 @@ def parse(params: dict[str, list[str]], *, kinds: tuple[str, ...]) -> Query:
         stack=parse_stack(params.get("stack", [])),
         level=parse_level(params.get("level", [])),
         day=parse_day(params.get("day", [])),
+        people=tuple(sorted(people)),
         mix=moved,
     )
 
@@ -486,6 +501,14 @@ def where(query: Query) -> tuple[list[str], list]:
     if query.day is not None:
         terms.append(_IN_DAY)
         params += _day_range(query.day)
+
+    if query.people:
+        ids = [int(value) for value in query.people if value != FRIENDS]
+        parts = [_WITH.format(_placeholders(len(ids)))] if ids else []
+        if FRIENDS in query.people:
+            parts.append(_WITH_FRIENDS)
+        terms.append(" OR ".join(parts))
+        params += ids
 
     if query.years:
         terms.append(f"substr(p.sort_key, 1, 4) IN ({_placeholders(len(query.years))})")
@@ -657,7 +680,8 @@ TITLES: dict[str, str] = {
     "res": "Resolution",
     "size": "File size",
     "taste": "Best photos",
-    "people": "People",
+    "person": "Who",
+    "people": "How many people",
     "gps": "Location",
     "pair": "Grouping",
     "dup": "Identical frames",
@@ -674,7 +698,8 @@ HINTS: dict[str, str] = {
            "failed have none.",
     "taste": "Scored by a model that learned from what you put on Instagram. "
              "Videos have no score.",
-    "people": "Who a photograph is of. Passers-by do not count.",
+    "person": "Anybody you named, and anybody who looks like a friend.",
+    "people": "How many people a photograph is of. Passers-by do not count.",
     "pair": "Phase 5 collapsed 13,840 RAW+JPEG pairs into one tile each.",
     "dup": "Frames that hash the same at the shipped threshold of 2, which is "
            "copies rather than resemblances — similar frames from one moment are "
@@ -722,6 +747,20 @@ def _taste(score: float | None) -> list[str]:
         ("bottom25", score < BOTTOM_QUARTER)) if inside]
 
 
+def _who(conn) -> list[dict]:
+    """Everybody who can be asked for by name, after all of them and whoever else looks known."""
+    if not names.ready(conn):
+        return []
+    friends = conn.execute(
+        f"SELECT count(*) FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256 WHERE {_WITH_FRIENDS}"
+    ).fetchone()[0]
+    return [
+        {"value": FRIENDS, "label": "Anyone you know", "count": friends},
+        *({"value": str(one["id"]), "label": one["name"], "count": one["photos"]}
+          for one in names.everybody(conn) if one["photos"]),
+    ]
+
+
 def _styled(conn) -> bool:
     """Whether there is anything for the sliders to move. A site published before they were has
     no table for them."""
@@ -747,6 +786,7 @@ def facets(conn) -> dict:
     tally: dict[str, dict] = {name: {} for name in ("kind", "ext", "camera", "lens", "year")}
     tally.update({name: {} for name in ENUMS})
     tally["root"] = {}
+    who = _who(conn)
 
     def bump(dimension: str, value) -> None:
         tally[dimension][value] = tally[dimension].get(value, 0) + 1
@@ -811,12 +851,12 @@ def facets(conn) -> dict:
                 "one": name in ONE_OF,
                 # `month` is the one dimension with no tally: it is derived from
                 # `sort_key` and all twelve are always offered. See `_options`.
-                "options": _options(
+                "options": who if name == "person" else _options(
                     name, _media(tally["kind"]) if name == "kind" else tally.get(name, {})
                 ),
             }
             for name in (
-                "kind", "year", "month", "taste", "people", "camera", "lens", "ext", "root",
+                "kind", "year", "month", "taste", "person", "people", "camera", "lens", "ext", "root",
                 "orient", "res", "size", "gps", "pair", "dup", "dated",
             )
         ],

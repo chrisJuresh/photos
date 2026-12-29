@@ -83,6 +83,9 @@ MODEL_FILES = (
     "checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth",
     "checkpoints/photolib_match_1.pth",
     "checkpoints/photolib_judge_1.pth",
+    "checkpoints/scrfd_10g_bnkps.onnx",
+    "checkpoints/lvface_b_glint360k.onnx",
+    "checkpoints/adaface_ir101_webface12m.safetensors",
 )
 MODEL_CODE = (
     "facebookresearch_dinov2_main",

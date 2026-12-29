@@ -104,6 +104,11 @@ export const api = {
   moveRule: (id, at) => post("/api/triage/rules/move", { id, at }),
   override: (sha256, decision) => post("/api/triage/override", { sha256, decision }),
 
+  // Everybody named and the groups nobody has, one of them's faces, and the owner's answer.
+  people: () => get("/api/people"),
+  faces: (params) => get("/api/people/faces", params),
+  name: (answer) => post("/api/people", answer),
+
   /** Correct a stack; the bodies are built in `fixes.js`. */
   fixStack: (fix) => post("/api/stack", fix),
 

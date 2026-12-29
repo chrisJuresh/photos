@@ -40,6 +40,7 @@ import {
   tilesIn,
   visibleRows,
 } from "./layout.js";
+import { createDecks } from "./deck.js";
 import { between, follow, join, meanHeight, onward, pan, shown } from "./glide.js";
 import { createPainter, large as outsized } from "./painter.js";
 import { edgeFor, hosted, large, sliver, thumb } from "./pictures.js";
@@ -57,6 +58,10 @@ const PREFETCH_PX = 2500;
 // reach a million rows. `options.sparing` leaves the pictures of what is not near the window
 // where they are, and the painter out, which would fetch every one.
 const READ_AHEAD_ROWS = 60_000;
+
+// Another order or filter: the photographs that are up stay until the first window of the new
+// ones is in, but after its page has come for no longer than this.
+const TURN_MS = 1500;
 
 // How many thumbnails are fetched into the browser's cache at once, ahead of being needed.
 // A browser gives one origin six connections, and the tiles on screen get the rest.
@@ -127,6 +132,13 @@ const KEEPSAKES = 80;
 // would come too late.
 const LEAD_MS = 150;
 
+// Without a painter, how far past the tiles a fast scroll has the small pictures fetched, as the
+// time it takes to get there, in windows at most, and how many are held on to. They would all be
+// asked for on the way past; this is so that they are in by then.
+const RUNWAY_MS = 900;
+const RUNWAY = 4;
+const RUNWAY_KEEP = 400;
+
 // The painter's larger pictures are asked for this many windows ahead and behind. Once the
 // sheet is still so are those nearest the middle, however small they are drawn: they are what
 // a zoom would enlarge.
@@ -145,8 +157,12 @@ export function photoRect(tile) {
 /** Where each print behind a cover is drawn right now, by frame id. The overlay flies
  * them out too. */
 export function printRects(tile) {
-  const { cards } = parts.get(tile);
+  const { cards, photo, deck } = parts.get(tile);
   const out = new Map();
+  const cover = photo.getBoundingClientRect();
+  for (const [id, { x, y, w, h }] of deck?.boxes() ?? []) {
+    out.set(id, new DOMRect(cover.left + x, cover.top + y, w, h));
+  }
   for (const card of cards) {
     if (card.hidden) continue;
     out.set(Number(card.dataset.id), card.getBoundingClientRect());
@@ -163,9 +179,16 @@ export function createSheet(canvas, sentinel, options) {
   const spare = []; // the same, still in the page; empty except while `fill` runs
   const pending = []; // mounted, still owed a ThumbHash placeholder
   let painter = null; // draws the sheet while it moves; null where the browser cannot
+  // The stacks' cards without one. A picture is 77 KB on the hosted site and 390 KB at home.
+  const decks = createDecks(
+    sliver,
+    (el) => inView.has(Number(el.parentElement?.dataset.index)),
+    hosted ? 1200 : 400,
+  );
 
   let packed = 0; // items consumed into rows
   let look = options.look ?? "plain";
+  let worn = look; // the one the tiles that are up were made for
   let order = options.order ?? null; // "newest" or "oldest" where rows are laid out by day
   let beside = options.beside ?? false; // the dates beside their days, not above
   let asked = options.tall ?? TARGET_H; // the height of a row the slider is at
@@ -192,6 +215,7 @@ export function createSheet(canvas, sentinel, options) {
   let savedY = 0;
   let upward = false; // which way the reader last scrolled
   let stale = false; // corrected while another sheet had the window
+  let turning = null; // {order, beside, pictures} of the view being fetched, while the last one stays up
   let regrouping = false; // the server stacks another way now, and the pages here are from before
 
   // ------------------------------------------------------------- layout
@@ -284,7 +308,7 @@ export function createSheet(canvas, sentinel, options) {
     img.addEventListener("error", () => el.classList.add("missing"));
     photo.appendChild(img);
     el.appendChild(photo);
-    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, coming: null, halt: null, edge: 0, thumbed: false, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false });
+    parts.set(el, { img, photo, cards: [], frames: [], sharp: null, coming: null, halt: null, edge: 0, thumbed: false, kept: false, y: 0, w: 0, h: 0, tally: null, asked: false, deck: null });
     if (options.extend) options.extend(el);
     return el;
   }
@@ -300,10 +324,12 @@ export function createSheet(canvas, sentinel, options) {
       if (!img.complete) img.removeAttribute("src");
     }
     blunt(bits);
+    bits.deck?.hide();
     bits.asked = bits.thumbed = false;
     el.classList.remove("loaded", "missing", "error", "found");
     bits.photo.style.backgroundImage = "";
     mounted.delete(index);
+    adrift.delete(index);
     // Never one with the focus in it: a key press would land on another file's buttons.
     bits.kept = keep && !el.contains(document.activeElement);
     if (bits.kept) {
@@ -323,11 +349,15 @@ export function createSheet(canvas, sentinel, options) {
     if (cards.every((card) => card.firstChild.complete)) el.classList.add("dealt");
   }
 
-  // The prints behind the cover and the count on it, made the first time an element
-  // needs that many and recycled with it after that.
+  // The prints behind the cover, or the one picture of them where there is no painter, and the
+  // count on it, made the first time an element needs that many and recycled with it after that.
   function dress(el, count) {
     const bits = parts.get(el);
-    while (bits.cards.length < count) {
+    if (!painter && !bits.deck) {
+      bits.deck = decks.create();
+      el.insertBefore(bits.deck.el, bits.photo);
+    }
+    while (painter && bits.cards.length < count) {
       const card = document.createElement("div");
       card.className = "print";
       card.hidden = true;
@@ -355,13 +385,15 @@ export function createSheet(canvas, sentinel, options) {
   // Clear away the last stack's cards and count this one. Its own stay out of the page, and
   // untouched, until `askPeeks` wants them: styling five cards a tile is most of what a
   // fling would cost.
-  function bindCards(el, item, frames, w, h) {
+  function bindCards(el, item, frames, w, h, urgent) {
     const bits = parts.get(el);
     if (frames.length) dress(el, frames.length);
     el.classList.remove("dealt");
-    bits.frames = frames;
+    bits.frames = painter ? frames : [];
     bits.w = w;
     bits.h = h;
+    // This one is there from the start: a phone has nothing else to show a stack by.
+    if (!painter && frames.length) bits.deck.show(frames, w, h, look, tint(item), urgent);
     for (const card of bits.cards) {
       if (card.hidden) continue;
       card.hidden = true;
@@ -398,9 +430,8 @@ export function createSheet(canvas, sentinel, options) {
   const outgrown = (item, bits) => options.sharp && !dull.has(item.s)
     && outgrows(item, bits.w, bits.h, devicePixelRatio);
 
-  function sharpen(top = origin()) {
+  function sharpen(top = origin(), vh = window.innerHeight) {
     if (!options.sharp || !active || zoom || (painter && speed >= PEEK_SPEED)) return;
-    const vh = window.innerHeight;
     const lead = painter ? 0 : Math.min(vh, speed * LEAD_MS) * (upward ? -1 : 1);
     const near = [];
     for (const [index, el] of mounted) {
@@ -451,7 +482,7 @@ export function createSheet(canvas, sentinel, options) {
     }
     reveal(el);
     sharpening--;
-    sharpen();
+    sharpen(seen.top, seen.vh); // asking the page would have it laid out again, mid-scroll
   }
 
   // `img`, which is decoded, over the tile's thumbnail.
@@ -538,7 +569,7 @@ export function createSheet(canvas, sentinel, options) {
   function askPeeks(from = origin()) {
     clearTimeout(peekTimer);
     peekTimer = 0;
-    if (look === "plain" || !active) return;
+    if (look === "plain" || !active || !painter) return;
     const vh = window.innerHeight;
     const top = from - vh / 2;
     const span = visibleRows(rows, top, top + vh * 2);
@@ -556,12 +587,13 @@ export function createSheet(canvas, sentinel, options) {
   let lastY = 0;
   let lastAt = 0;
   let speed = 0; // px per ms
-  function pacePeeks(top) {
+  let seen = { top: 0, vh: window.innerHeight }; // the window, as last rendered
+  function pacePeeks({ top, vh }) {
     if (speed < PEEK_SPEED) {
       askPeeks(top);
-      sharpen(top);
+      sharpen(top, vh);
     } else {
-      if (!painter) sharpen(top);
+      if (!painter) sharpen(top, vh);
       clearTimeout(peekTimer);
       peekTimer = setTimeout(() => {
         speed = 0;
@@ -574,12 +606,19 @@ export function createSheet(canvas, sentinel, options) {
   function mount(index, x, y, w, h, urgent) {
     let el = mounted.get(index);
     const item = items[index];
+    if (adrift.delete(index)) {
+      const bits = parts.get(el);
+      bits.w = w;
+      bits.h = h;
+      bits.deck?.resize(w, h);
+      if (!el.classList.contains("loaded")) pending.push(index);
+    }
     if (!el) {
       const frames = behind(look, item);
       el = acquire(frames.length > 0);
       el.dataset.index = String(index);
       const img = parts.get(el).img;
-      bindCards(el, item, frames, w, h);
+      bindCards(el, item, frames, w, h, urgent);
       // Before the src, because the hint is read when the request is created and
       // ignored afterwards — which also means it only ever decides the order
       // *within* a freshly built window: a reset, a screen change, a first paint,
@@ -591,6 +630,10 @@ export function createSheet(canvas, sentinel, options) {
       // The last picture's `load` may have come after the tile was released.
       el.classList.remove("loaded", "missing");
       img.src = thumb(item.s);
+      if (img.complete && img.naturalWidth) {
+        parts.get(el).thumbed = true; // it was in already: no frame without it
+        el.classList.add("loaded");
+      }
       // The painter's picture shows through until the photograph is in. Without one, a
       // placeholder, deliberately not decoded here. See drainPlaceholders.
       const backed = painter?.has(item.s) ?? false;
@@ -602,6 +645,7 @@ export function createSheet(canvas, sentinel, options) {
       }
       if (!backed) pending.push(index);
       if (options.fill) options.fill(el, item);
+      wash(el);
       if (!el.isConnected) canvas.appendChild(el);
       mounted.set(index, el);
     }
@@ -609,6 +653,11 @@ export function createSheet(canvas, sentinel, options) {
     el.style.width = w + "px";
     el.style.height = h + "px";
     el.style.transform = "translate(" + x + "px," + y + "px)";
+  }
+
+  // A stack that is selected is, cards and all.
+  function wash(el) {
+    parts.get(el).deck?.wash(el.dataset.selected === "on" && canvas.classList.contains("selecting"));
   }
 
   // The flat colour the painter gives a photograph whose picture has not come.
@@ -704,17 +753,18 @@ export function createSheet(canvas, sentinel, options) {
   }
 
   let nearFrom = 0; // where the reader was when `nextNear` last took its bearings
+  const adrift = new Set(); // the indices of tiles that are still where they were at another size
   const inView = new Set(); // the indices whose rows cross the window, as last rendered
 
   let filling = 0;
   let settling = 0;
 
-  // The tiles a render still owes, a few milliseconds of them at a time. Without a painter
-  // there is nothing under them to look at, so then they are all placed at once.
+  // The tiles a render still owes, a few milliseconds of them at a time. Those in the window
+  // are all placed at once if there is nothing under them to look at.
   function fill(span, y, whole) {
     cancelAnimationFrame(filling);
     filling = 0;
-    const until = whole || !painter ? Infinity : performance.now() + FILL_MS;
+    const until = whole ? Infinity : performance.now() + FILL_MS;
     const lo = rows[span[0]].from;
     const hi = rows[span[1]].to;
     const gone = [];
@@ -736,7 +786,8 @@ export function createSheet(canvas, sentinel, options) {
     const bare = !painted(y, vh); // nothing to look at until the tiles in the window are up
     for (const r of order) {
       const row = rows[r];
-      if (mounted.has(row.from) && mounted.has(row.to - 1)) continue; // rows never change
+      // Rows never change, but for the size of all of them.
+      if (!adrift.size && mounted.has(row.from) && mounted.has(row.to - 1)) continue;
       if (!(bare && crosses(row)) && until < Infinity) {
         if ((late = placed++ >= FILL_ROWS || performance.now() > until)) break;
       }
@@ -776,6 +827,7 @@ export function createSheet(canvas, sentinel, options) {
     const y = window.scrollY;
     const top = y - canvas.offsetTop;
     const now = performance.now();
+    seen = { top, vh };
     if (y !== lastY) {
       upward = y > 0 && y < lastY;
       const took = Math.max(1, now - lastAt);
@@ -789,9 +841,9 @@ export function createSheet(canvas, sentinel, options) {
     });
     closeUp(top, vh);
     renderHeads(top, vh);
-    const seen = painted(top, vh);
-    const above = seen ? BACKED_MARGIN : upward ? AHEAD : BEHIND;
-    const below = seen ? BACKED_MARGIN : upward ? BEHIND : AHEAD;
+    const drawn = painted(top, vh);
+    const above = drawn ? BACKED_MARGIN : upward ? AHEAD : BEHIND;
+    const below = drawn ? BACKED_MARGIN : upward ? BEHIND : AHEAD;
     const span = visibleRows(rows, top - vh * above, top + vh * (1 + below));
     if (!span) return;
     if (y !== nearFrom) {
@@ -799,13 +851,52 @@ export function createSheet(canvas, sentinel, options) {
       nearAt = upward ? Math.max(0, rows[span[0]].from - NEAR_BACK) : rows[span[0]].from;
     }
     clearTimeout(settling);
-    if (!whole && speed >= PEEK_SPEED && seen) {
+    if (!whole && speed >= PEEK_SPEED && drawn) {
       clearTimeout(peekTimer);
       settling = setTimeout(render, PEEK_REST_MS);
       return;
     }
     fill(span, top, whole);
-    pacePeeks(top);
+    runOn(span, vh);
+    pacePeeks(seen);
+  }
+
+  // Fetch the small pictures that a fast scroll is coming to, before it is time for their tiles.
+  const runway = new Map(); // hash -> its picture, the first asked for first
+  let ranTo = -1; // the last row there were tiles for when the cards' were asked for
+  function runOn(span, vh) {
+    if (painter || !options.readAhead || speed < PEEK_SPEED) return;
+    const way = upward ? -1 : 1;
+    const far = Math.min(speed * RUNWAY_MS, vh * RUNWAY);
+    const first = rows[upward ? span[0] : span[1]];
+    for (let r = (upward ? span[0] : span[1]) + way; rows[r]; r += way) {
+      if (Math.abs(rows[r].top - first.top) > far) break;
+      for (let i = rows[r].from; i < rows[r].to; i++) {
+        const { s } = items[i];
+        if (runway.has(s)) continue;
+        const img = new Image();
+        img.fetchPriority = "low";
+        img.src = thumb(s);
+        runway.set(s, img);
+      }
+    }
+    for (const [s, img] of runway) {
+      if (runway.size <= RUNWAY_KEEP) break;
+      if (!img.complete) img.removeAttribute("src");
+      runway.delete(s);
+    }
+    // After the covers, the cards behind them. They are a sixth of the size.
+    const edge = upward ? span[0] : span[1];
+    if (look === "plain" || edge === ranTo) return;
+    ranTo = edge;
+    const slivers = [];
+    for (let r = upward ? span[1] : span[0]; rows[r]; r += way) {
+      if ((rows[r].top - first.top) * way > far) break;
+      for (let i = rows[r].from; i < rows[r].to; i++) {
+        if (!mounted.has(i)) slivers.push(...behind(look, items[i]).map(({ s }) => s));
+      }
+    }
+    decks.ahead(slivers);
   }
 
   // Whether the painter has the pictures for nearly everything in the window.
@@ -876,6 +967,95 @@ export function createSheet(canvas, sentinel, options) {
     }
   }
 
+  // Put one page of the view on the sheet.
+  function take(body, quiet) {
+    for (const photo of body.photos) items.push(photo);
+    cursor = body.next;
+    exhausted = cursor === null; // an explicit end, not len < limit
+    size(body);
+    pack(exhausted);
+    painter?.spoil();
+    render();
+    painter?.load(); // what is around the reader, before the rest of the pages
+    onState({ loading: !quiet, count: items.length, exhausted, total, tiles, stacked });
+  }
+
+  // The first page of another view, and the pictures of its first window, before anything of the
+  // one that is up goes. That one can be scrolled and opened meanwhile, and reads no more pages.
+  async function turnOver() {
+    const mine = generation;
+    const next = turning;
+    let failed = false;
+    onState({ loading: true, exhausted: false });
+    try {
+      const body = await options.fetchPage(null);
+      if (mine !== generation) return;
+      const first = [];
+      stackRows(first, body.photos, 0, width, body.next === null, look, next.order, next.beside, tall);
+      const deep = first.findIndex((row) => row.top > window.innerHeight - canvas.offsetTop);
+      const seen = body.photos.slice(0, first[deep < 0 ? first.length - 1 : deep]?.to ?? 0);
+      await picturesOf(seen, next.pictures);
+      if (mine !== generation) return;
+      clear(next.order, next.beside);
+      take(body, false);
+    } catch (err) {
+      failed = true;
+      if (mine !== generation) return;
+      clear(next.order, next.beside); // or the header would name one view over another's photographs
+      onState({ error: String(err) });
+    } finally {
+      if (mine === generation) {
+        inflight = false;
+        onState({ loading: false, count: items.length, exhausted, total, tiles, stacked });
+        if (!failed && !exhausted && needsMore()) loadNext();
+        else if (!failed) goOn();
+      }
+    }
+  }
+
+  // Have the small pictures of these ready to draw. `pictures` holds on to them, so that a tile
+  // which asks for one of them has it at once.
+  function picturesOf(list, pictures) {
+    const ready = list.filter(({ s }) => !painter?.has(s)).map(({ s }) => {
+      const img = new Image();
+      pictures.push(img);
+      img.fetchPriority = "high";
+      img.src = thumb(s);
+      return img.decode().catch(() => {}); // the tile will say that it is missing
+    });
+    if (!painter) ready.push(decks.ready(list.flatMap((item) => behind(look, item).map(({ s }) => s))));
+    return Promise.race([Promise.all(ready), new Promise((done) => setTimeout(done, TURN_MS))]);
+  }
+
+  // Nothing of the view that is up, and the next one's page still to come.
+  function clear(sorted, aside) {
+    turning = null;
+    endZoom();
+    order = sorted;
+    beside = aside;
+    for (const [index, el] of Array.from(mounted)) release(index, el);
+    decks.ahead([]);
+    ranTo = -1;
+    items.length = 0;
+    rows.length = 0;
+    dropHeads();
+    pending.length = 0;
+    packed = 0;
+    nextTop = 0;
+    held = poised = null;
+    cursor = null;
+    // A new predicate is a new answer and therefore a new size. Keeping the
+    // old one would reserve the previous screen's height for this one.
+    total = null;
+    tiles = null;
+    stacked = null;
+    exhausted = false;
+    canvas.style.height = "0px";
+    painter?.spoil();
+    savedY = 0;
+    if (active) window.scrollTo(0, 0); // otherwise the page is another sheet's
+  }
+
   // `quiet` for the background read, which nobody is waiting on.
   async function readPages(quiet) {
     const mine = generation;
@@ -887,15 +1067,7 @@ export function createSheet(canvas, sentinel, options) {
         // A reset landed while this was in flight. Its rows belong to a
         // predicate nobody is looking at any more.
         if (mine !== generation) return;
-        for (const photo of body.photos) items.push(photo);
-        cursor = body.next;
-        exhausted = cursor === null; // an explicit end, not len < limit
-        size(body);
-        pack(exhausted);
-        painter?.spoil();
-        render();
-        painter?.load(); // what is around the reader, before the rest of the pages
-        onState({ loading: !quiet, count: items.length, exhausted, total, tiles, stacked });
+        take(body, quiet);
       } while (!exhausted && needsMore());
     } catch (err) {
       failed = true; // the next scroll asks again; a loop would hammer a server that is down
@@ -1020,7 +1192,14 @@ export function createSheet(canvas, sentinel, options) {
     endZoom();
     poised = toldAt = null;
     const seen = keep ?? tilesShown();
-    for (const [index, el] of Array.from(mounted)) release(index, el);
+    // Without a painter the tiles are all there is to look at, so one that is on the screen keeps
+    // its picture, however large that is, until a larger one is in.
+    const stay = !painter && !relist && look === worn;
+    worn = look;
+    for (const [index, el] of Array.from(mounted)) {
+      if (stay && !el.classList.contains("backed")) adrift.add(index);
+      else release(index, el);
+    }
     rows.length = 0;
     dropHeads();
     pending.length = 0;
@@ -1045,6 +1224,7 @@ export function createSheet(canvas, sentinel, options) {
       held = { anchor, y: window.scrollY };
     } else held = null;
     render(true);
+    for (const index of adrift) release(index, mounted.get(index));
     options.laid?.();
     if (needsMore()) loadNext();
   }
@@ -1556,11 +1736,22 @@ export function createSheet(canvas, sentinel, options) {
   canvas.addEventListener("click", onClick);
 
   // A deck that was put up at once still eases open and shut under the pointer.
+  let pointed = null;
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
   function onOver(event) {
     const bits = parts.get(event.target.closest(".tile"));
     for (const card of bits?.cards ?? []) card.classList.remove("prompt");
+    const deck = event.type === "pointerover" && event.pointerType === "mouse" && !still.matches ? bits?.deck : null;
+    if (deck === pointed) return;
+    pointed?.open(false);
+    deck?.open(true);
+    pointed = deck;
   }
   canvas.addEventListener("pointerover", onOver);
+  canvas.addEventListener("pointerleave", onOver);
+
+  const relight = new MutationObserver(decks.redraw);
+  relight.observe(document.documentElement, { attributeFilter: ["data-theme"] });
 
   function onMenu(event) {
     const tile = options.menu && tileUnder(event);
@@ -1626,29 +1817,17 @@ export function createSheet(canvas, sentinel, options) {
     // in-flight page from the previous one land nowhere.
     reset(sorted = null, aside = false) {
       generation++;
-      endZoom();
-      order = sorted;
-      beside = aside;
-      inflight = false;
       regrouping = false;
-      for (const [index, el] of Array.from(mounted)) release(index, el);
-      items.length = 0;
-      rows.length = 0;
-      dropHeads();
-      pending.length = 0;
-      packed = 0;
-      nextTop = 0;
-      held = poised = null;
-      cursor = null;
-      // A new predicate is a new answer and therefore a new size. Keeping the
-      // old one would reserve the previous screen's height for this one.
-      total = null;
-      tiles = null;
-      stacked = null;
-      exhausted = false;
-      canvas.style.height = "0px";
-      painter?.spoil();
-      window.scrollTo(0, 0);
+      for (const img of turning?.pictures ?? []) if (!img.complete) img.removeAttribute("src");
+      // Triage says how long its list is without being asked, so it has nothing to keep up.
+      if (options.readAhead && items.length) {
+        turning = { order: sorted, beside: aside, pictures: [] };
+        inflight = true;
+        reading = turnOver();
+        return;
+      }
+      inflight = false;
+      clear(sorted, aside);
       render(); // takes the old picture down
       loadNext();
     },
@@ -1669,11 +1848,19 @@ export function createSheet(canvas, sentinel, options) {
     refill() {
       for (const [index, el] of named) options.fillHead(el, heads[index], dayItems(heads[index].at));
       if (!options.fill) return;
-      for (const [index, el] of mounted) options.fill(el, items[index]);
+      for (const [index, el] of mounted) {
+        options.fill(el, items[index]);
+        wash(el);
+      }
     },
     /** Draw the stacks another way or not at all, lay the rows out by day or not, and make
      * them another height. The reader stays where they are. */
     setLook(next, high = asked, sorted = order, aside = beside) {
+      if (turning) {
+        // Those two are of the view that is coming, and this may be of the one that is up.
+        Object.assign(turning, { order: sorted, beside: aside });
+        [sorted, aside] = [order, beside];
+      }
       const same = next === look && sorted === order && aside === beside;
       if (same && high === asked) return;
       if (same && (zoom || canZoom())) {
@@ -1709,7 +1896,8 @@ export function createSheet(canvas, sentinel, options) {
     refresh() {
       stale = !active;
       if (stale) return Promise.resolve();
-      reading = reread();
+      if (turning) this.reset(turning.order, turning.beside); // that page may be from before
+      else reading = reread();
       return reading;
     },
     /** The same photographs, stacked another way. The reader stays where they are. */
@@ -1803,6 +1991,9 @@ export function createSheet(canvas, sentinel, options) {
       active = false;
       canvas.removeEventListener("click", onClick);
       canvas.removeEventListener("pointerover", onOver);
+      canvas.removeEventListener("pointerleave", onOver);
+      relight.disconnect();
+      decks.destroy();
       canvas.removeEventListener("contextmenu", onMenu);
       clearTimeout(peekTimer);
       canvas.removeEventListener("pointerdown", onPointerDown);

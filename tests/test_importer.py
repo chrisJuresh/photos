@@ -30,6 +30,7 @@ class Library:
     def __init__(self, root: Path) -> None:
         self.config = config_in(root)
         self.card = root / "card"
+        self.faces: list[Path] = []
         self.config.vault_root.mkdir(parents=True)
         migrate.apply(self.config.catalog_db, self.config.state_db)
         self.conn = db.connect(self.config.catalog_db, self.config.state_db)
@@ -40,7 +41,8 @@ class Library:
     def add(self) -> dict:
         return importer.add(
             self.conn, self.config, taster=lambda: None, seer=lambda: None, matcher=lambda: None,
-            judge_loader=lambda: None, reader=reader, **MODELS)
+            judge_loader=lambda: None, reader=reader, facer=lambda conn, root: self.faces.append(root),
+            **MODELS)
 
     def bring_in(self, source: Path) -> dict:
         self.scan(source)

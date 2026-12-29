@@ -3,7 +3,7 @@
   import { refract } from "../lib/glass.js";
   import ThemeButton from "../lib/ThemeButton.svelte";
 
-  let { children = undefined, wide = false, height = $bindable(0) } = $props();
+  let { title = "Add photos", children = undefined, wide = false, height = $bindable(0) } = $props();
 </script>
 
 <div class="topbar" class:wide>
@@ -15,7 +15,7 @@
       </button>
     </div>
     <div class="middle">
-      {#if children}{@render children()}{:else}<h1>Add photos</h1>{/if}
+      {#if children}{@render children()}{:else}<h1>{title}</h1>{/if}
     </div>
     <div class="end last"><ThemeButton /></div>
   </div>
