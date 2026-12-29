@@ -14,7 +14,7 @@ import synthetic
 from client_js import ROOT, call, needs_node
 from test_grid import get_json, http_request, make_grid  # noqa: F401 -- a fixture
 
-from photolib import config, hidden, pack, restore_state
+from photolib import config, grid, hidden, pack, restore_state
 
 HOOK = ROOT / ".claude" / "hooks" / "hidden-photos.py"
 OUT = "ui/src/out/out.js"
@@ -67,7 +67,9 @@ def test_each_list_holds_what_was_taken_out_that_way(library):
     assert {photo["s"] for photo in picked["photos"]} == {library.jpeg, library.raw, library.video}
     assert {photo["name"] for photo in picked["photos"]} == {"P1.JPG", "P1.RW2", "P1.MP4"}
     assert picked["counts"] == {"picked": 3, "rules": 2, "marked": 0, "no_preview": 1}
-    assert [photo["s"] for photo in listed(library, "rules")["photos"]] == [library.big, library.small]
+    ruled = listed(library, "rules")["photos"]
+    assert [photo["s"] for photo in ruled] == [library.big, library.small]
+    assert all(photo["hidden"] for photo in ruled) and not any(photo["hidden"] for photo in picked["photos"])
     assert listed(library, "marked")["photos"] == []
 
 
@@ -141,13 +143,13 @@ def test_a_pair_is_known_whatever_its_letters_and_a_shared_raw_waits_for_both(li
     assert set(post(library.port, {"photos": [two], "hidden": False})[1]["photos"]) == {two, raw}
 
 
-def test_a_server_on_a_copy_goes_by_marks_made_later_in_the_real_state(tmp_path):
+def test_a_server_on_a_copy_goes_by_marks_made_later_in_the_real_state(migrated, tmp_path):
     copy, real = tmp_path / "copy.sqlite3", tmp_path / "real.sqlite3"
     for path in (copy, real):
         sqlite3.connect(path).close()
     with sqlite3.connect(real) as writer:
         writer.execute("CREATE TABLE x (y)")
-    marks = hidden.Marks(copy, real, tmp_path / "absent.sqlite3")
+    marks = hidden.Marks(migrated[0], copy, real, tmp_path / "absent.sqlite3")
     assert marks.now() == frozenset()
     with writer:
         writer.execute(hidden.SCHEMA)
@@ -171,6 +173,43 @@ def test_a_page_is_told_which_of_its_photographs_are_hidden(library):
     post(library.port, {"photos": [sha256], "hidden": False})
     kept = {path: http_request(library.port, "GET", f"/t/{sha256}.webp{path}")[1]["Cache-Control"] for path in ("", "?hidden")}
     assert "immutable" in kept[""] and kept["?hidden"] == "no-store"
+
+
+def test_everything_a_rule_took_out_is_hidden_without_a_mark(library):
+    from photolib import db
+
+    roots = library.roots
+    synthetic.write_thumbnails(roots.thumb_root, [library.big, library.video])
+    assert http_request(library.port, "GET", f"/o/{library.big}.webp")[0] == 403
+    assert http_request(library.port, "GET", f"/t/{library.big}.webp")[0] == 403
+    assert http_request(library.port, "GET", f"/o/{library.video}.webp")[0] == 200
+    post(library.port, {"photos": [library.big], "hidden": False})
+    assert http_request(library.port, "GET", f"/o/{library.big}.webp")[0] == 403
+    post(library.port, {"photos": [library.video], "hidden": True})
+    conn = db.connect(roots.catalog_db, roots.state_db, read_only=True)
+    assert hidden.allowed(conn, [library.big, library.video, library.jpeg]) == [library.jpeg]
+    conn.close()
+
+
+def test_taking_it_out_by_hand_as_well_does_not_show_it(library):
+    from photolib import db
+
+    roots = library.roots
+    with sqlite3.connect(roots.state_db) as state:
+        state.execute("INSERT INTO triage_override VALUES (?, 'exclude', '')", (library.big,))
+    state.close()
+    with sqlite3.connect(roots.catalog_db) as catalog:
+        catalog.execute(
+            "INSERT INTO promotion (sha256, intent, object_relpath, size, decided_by, status, started_at, updated_at) "
+            "VALUES (?, 'unlink', '', 1, 'rule 1 seq 0 camera = 1', 'done', '', '')", (library.big,))
+    catalog.close()
+    conn = db.connect(roots.catalog_db, roots.state_db, read_only=True)
+    assert hidden.allowed(conn, [library.big]) == []
+    assert "taken out by rule 1" in hidden.why(conn, library.big)
+    assert http_request(library.port, "GET", f"/o/{library.big}.webp")[0] == 403
+    assert library.big in [photo["s"] for photo in listed(library, "rules")["photos"]]
+    assert library.big not in [photo["s"] for photo in listed(library, "picked")["photos"]]
+    conn.close()
 
 
 @pytest.mark.parametrize("payload, field", [
@@ -227,17 +266,22 @@ def test_a_blurred_copy_keeps_the_shape_and_nothing_else(tmp_path):
 
 
 @pytest.fixture
-def guarded(tmp_path, monkeypatch):
-    """A library whose one marked photograph has these bytes."""
+def guarded(migrated, tmp_path, monkeypatch):
+    """A library whose one marked photograph has these bytes, and one a rule took out."""
     content = b"a photograph"
     sha256 = hashlib.sha256(content).hexdigest()
-    state = tmp_path / "state.sqlite3"
+    catalog, state = migrated
+    with sqlite3.connect(catalog) as conn:
+        conn.execute("INSERT INTO file (sha256, size, ext, state, feature_ver) VALUES (?, 1, '.jpg', 'excluded', '')",
+                     (hashlib.sha256(b"from a cache").hexdigest(),))
+    conn.close()
+    (tmp_path / "ruled.jpg").write_bytes(b"from a cache")
     with sqlite3.connect(state) as conn:
         conn.execute(hidden.SCHEMA)
         conn.execute(f"INSERT INTO {hidden.TABLE} VALUES (?, '')", (sha256,))
     conn.close()
     settings = tmp_path / "config.toml"
-    settings.write_text(f"state_db = '{state}'\n", encoding="utf-8")
+    settings.write_text(f"state_db = '{state}'\ncatalog_db = '{catalog}'\n", encoding="utf-8")
     monkeypatch.setenv("PHOTOLIB_CONFIG", str(settings))
     (tmp_path / "copy.JPG").write_bytes(content)
     (tmp_path / "other.jpg").write_bytes(b"another")
@@ -262,6 +306,13 @@ def test_claude_cannot_open_a_marked_photograph_by_any_name(guarded):
     assert ask(folder, {"file_path": str(folder / f"{sha256}.webp")}) == "deny"
     assert ask(folder, {"url": (folder / "copy.JPG").as_uri()}) == "deny"
     assert ask(folder, {"url": f"http://127.0.0.1:8770/d/{sha256}.webp"}) == "deny"
+
+
+def test_claude_cannot_open_what_a_rule_took_out(guarded):
+    folder, _, _ = guarded
+    assert ask(folder, {"file_path": str(folder / "ruled.jpg")}) == "deny"
+    sha256 = hashlib.sha256(b"from a cache").hexdigest()
+    assert ask(folder, {"file_path": f"E:/photolib/thumb/{sha256[:2]}/{sha256}.webp"}) == "deny"
 
 
 def test_nor_by_a_path_written_another_way(guarded, monkeypatch):
@@ -316,3 +367,57 @@ def test_a_press_takes_one_and_shift_takes_the_run():
     assert call(OUT, "pressed", photos, 2, 0) == ["a", "b", "c"]
     after = call(OUT, "marked", photos, ["b", "z"], True)
     assert [photo["hidden"] for photo in after] == [False, True, False, False]
+
+
+def test_only_the_owners_switch_shows_a_hidden_photograph(library):
+    drawn = [("Sec-Fetch-Dest", "image")]
+    synthetic.write_thumbnails(library.roots.thumb_root, [library.big, library.video])
+    post(library.port, {"photos": [library.video], "hidden": True})
+    for sha256 in (library.big, library.video):
+        for query in ("", "?large", "?now", "?show=0", "?shown"):
+            assert http_request(library.port, "GET", f"/o/{sha256}.webp{query}")[0] == 403
+            assert http_request(library.port, "GET", f"/o/{sha256}.webp{query}", headers=drawn)[0] == 403
+        for query in ("?show", "?large&show"):
+            assert http_request(library.port, "GET", f"/o/{sha256}.webp{query}")[0] == 403  # not by a page
+            status, headers, _ = http_request(library.port, "GET", f"/o/{sha256}.webp{query}", headers=drawn)
+            assert (status, headers["Cache-Control"]) == (200, "no-store")
+        assert all(http_request(library.port, "GET", f"/{tier}/{sha256}.webp?show", headers=drawn)[0] == 403 for tier in "tmd")
+    assert listed(library, "marked")["counts"]["marked"] == 1  # and seeing it takes no mark off
+
+
+def test_why_says_what_is_recorded(library):
+    from photolib import db
+
+    with sqlite3.connect(library.roots.catalog_db) as conn:
+        conn.execute(
+            "INSERT INTO promotion (sha256, intent, object_relpath, size, decided_by, status, started_at, updated_at) "
+            "VALUES (?, 'unlink', '', 1, 'rule 1 seq 0 camera = 1', 'done', '', '')", (library.big,))
+    conn.close()
+    conn = db.connect(library.roots.catalog_db, library.roots.state_db, read_only=True)
+    assert "b.jpg: taken out by rule 1 seq 0 camera = 1" in hidden.why(conn, library.big)
+    assert "P1.MP4: taken out by hand" in hidden.why(conn, library.video[:12])
+    assert "not triaged out" in hidden.why(conn, library.near)
+    assert hidden.why(conn, "f" * 64) == "no such file"
+    assert "not an ID" in hidden.why(conn, "%")
+    conn.close()
+
+
+@needs_node
+def test_selecting_adds_a_run_and_takes_it_out_again():
+    assert call(OUT, "chosen", ["a"], ["a", "b"]) == ["a", "b"]
+    assert call(OUT, "chosen", ["a", "b", "c"], ["a", "b"]) == ["c"]
+
+
+@needs_node
+def test_the_page_asks_for_a_hidden_picture_only_when_told_to():
+    assert call(OUT, "picture", {"s": "a", "hidden": True}) == "/o/a.webp"
+    assert call(OUT, "picture", {"s": "a", "hidden": True}, {"large": True, "show": True}) == "/o/a.webp?large&show"
+    assert call(OUT, "picture", {"s": "a", "hidden": False}, {"show": True}) == "/o/a.webp"
+
+
+def test_the_hosted_site_has_no_marks_and_refuses_nothing():
+    class Hosted(grid.GridServer):
+        def __init__(self):
+            pass
+
+    assert Hosted().refused(["a" * 64]) == set() and not Hosted().refuses("a" * 64)
