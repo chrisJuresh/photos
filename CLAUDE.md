@@ -150,7 +150,7 @@ Screenshots stay in the scratchpad: never in git, a PR, an artifact or anything 
 cd ui && npm run check && npm run build
 ```
 
-`photolib/static/bundle.{js,css}` are build output and are committed, so the server runs without
+`photolib/static/bundle.{js,css}` and `cards.js` are build output and are committed, so the server runs without
 node. Edit `ui/src`, rebuild, and commit both. The build refuses to run in the main checkout. No
 literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `style:` directives.
 
@@ -172,7 +172,8 @@ literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `st
    encrypted on this computer (`photolib/sealed_target.py`) and its key never goes there. What was backed up
    before that is in an encrypted volume (`photolib/volume.py`), which stays locked and is never written again.
    The owner's Immich shows HugeWD only, and is never given a photolib photograph.
-10. Never look at a photograph or video hidden from Claude (`photolib/hidden.py`) unless it is blurred or
+10. Only for triage and triaged-out photographs; the gallery has none of these, so ignore this rule there.
+   Never look at a photograph or video hidden from Claude (`photolib/hidden.py`) unless it is blurred or
    censored, in any session or subagent. That is each one the owner marked, and everything taken out by a rule. The website sends no picture of one and a hook
    refuses to open one, but neither knows a picture made from one: whatever draws pictures, crops,
    frames or sheets for Claude keeps to `hidden.allowed(conn, photos)`, or uses `python -m photolib.hidden blur`.

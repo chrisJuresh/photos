@@ -139,6 +139,13 @@ const RUNWAY_MS = 900;
 const RUNWAY = 4;
 const RUNWAY_KEEP = 400;
 
+// Without a painter, the cards behind this many tiles are fetched together, as far as this many
+// windows ahead and behind, and this many times at most.
+const CARDS_OF = 8;
+const CARDS_BEYOND = 12;
+const CARDS_CLOSE = 4; // and as far as this they are decoded
+const CARDS_MOST = 48;
+
 // The painter's larger pictures are asked for this many windows ahead and behind. Once the
 // sheet is still so are those nearest the middle, however small they are drawn: they are what
 // a zoom would enlarge.
@@ -180,11 +187,12 @@ export function createSheet(canvas, sentinel, options) {
   const pending = []; // mounted, still owed a ThumbHash placeholder
   let painter = null; // draws the sheet while it moves; null where the browser cannot
   // The stacks' cards without one. A picture is 77 KB on the hosted site and 390 KB at home.
-  const decks = createDecks(
-    sliver,
-    (el) => inView.has(Number(el.parentElement?.dataset.index)),
-    hosted ? 1200 : 400,
-  );
+  const decks = createDecks({
+    address: sliver,
+    online: hosted,
+    seen: (el) => inView.has(Number(el.parentElement?.dataset.index)),
+    most: hosted ? 1200 : 400,
+  });
 
   let packed = 0; // items consumed into rows
   let look = options.look ?? "plain";
@@ -393,7 +401,7 @@ export function createSheet(canvas, sentinel, options) {
     bits.w = w;
     bits.h = h;
     // This one is there from the start: a phone has nothing else to show a stack by.
-    if (!painter && frames.length) bits.deck.show(frames, w, h, look, tint(item), urgent);
+    if (!painter && frames.length) bits.deck.show(frames, w, h, look, tint(item), urgent && !speed ? null : () => cardsAmong(Number(el.dataset.index)));
     for (const card of bits.cards) {
       if (card.hidden) continue;
       card.hidden = true;
@@ -856,14 +864,15 @@ export function createSheet(canvas, sentinel, options) {
       settling = setTimeout(render, PEEK_REST_MS);
       return;
     }
+    if (speed) dealAhead(span, vh);
     fill(span, top, whole);
     runOn(span, vh);
+    if (!speed) dealAhead(span, vh);
     pacePeeks(seen);
   }
 
   // Fetch the small pictures that a fast scroll is coming to, before it is time for their tiles.
   const runway = new Map(); // hash -> its picture, the first asked for first
-  let ranTo = -1; // the last row there were tiles for when the cards' were asked for
   function runOn(span, vh) {
     if (painter || !options.readAhead || speed < PEEK_SPEED) return;
     const way = upward ? -1 : 1;
@@ -885,18 +894,40 @@ export function createSheet(canvas, sentinel, options) {
       if (!img.complete) img.removeAttribute("src");
       runway.delete(s);
     }
-    // After the covers, the cards behind them. They are a sixth of the size.
+  }
+
+  let ranTo = -1; // the last row there were tiles for when the cards were asked for
+
+  // The cards of the tiles that are fetched with this one's. The same ones every time, so that
+  // on the next visit the browser has the answer already.
+  function cardsAmong(index) {
+    const from = index - (index % CARDS_OF);
+    return items.slice(from, from + CARDS_OF).flatMap((item) => behind(look, item).map(({ s }) => s));
+  }
+
+  // Fetch the cards behind the covers round about, still or not. They are small, and a stack
+  // whose cover is in and whose cards are not is seen to be.
+  function dealAhead(span, vh) {
+    if (painter || !options.readAhead || look === "plain") return;
     const edge = upward ? span[0] : span[1];
-    if (look === "plain" || edge === ranTo) return;
+    if (edge === ranTo) return;
     ranTo = edge;
-    const slivers = [];
-    for (let r = upward ? span[1] : span[0]; rows[r]; r += way) {
-      if ((rows[r].top - first.top) * way > far) break;
-      for (let i = rows[r].from; i < rows[r].to; i++) {
-        if (!mounted.has(i)) slivers.push(...behind(look, items[i]).map(({ s }) => s));
-      }
+    const groups = (windows) => {
+      const [a, b] = visibleRows(rows, seen.top - vh * windows, seen.top + vh * (1 + windows)) ?? span;
+      return [Math.floor(rows[a].from / CARDS_OF), Math.ceil(rows[b].to / CARDS_OF)];
+    };
+    const [from, to] = groups(CARDS_BEYOND);
+    const close = groups(CARDS_CLOSE);
+    const here = Math.floor(rows[edge].from / CARDS_OF);
+    const lists = [];
+    for (let k = from; k < to; k++) {
+      const off = (k - here) * (upward ? -1 : 1);
+      // What is behind is mostly in, and matters less than what is as far ahead.
+      lists.push({ k, away: off < 0 ? -off * 2 : off, close: k >= close[0] && k < close[1] });
     }
-    decks.ahead(slivers);
+    lists.sort((a, b) => a.away - b.away);
+    lists.length = Math.min(lists.length, CARDS_MOST);
+    decks.ahead(lists.map(({ k, close }) => ({ list: cardsAmong(k * CARDS_OF), close })), speed > 0);
   }
 
   // Whether the painter has the pictures for nearly everything in the window.
