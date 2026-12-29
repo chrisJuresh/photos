@@ -98,7 +98,7 @@ DEFAULT_PORT = 8770  # v1 used 8765 for the dashboard and 8766 for the review AP
 # filter, so the later facets in `photolib.browse` extended that contract instead
 # of renegotiating it. It still parses here because its one irregularity is its
 # own: `image` means still photography and expands to cover raw.
-KINDS = frozenset({"image", "raw_image", "video"})
+KINDS = frozenset({"image", "raw_image", "video", browse.OUT})
 DEFAULT_KINDS = ("image", "raw_image")
 
 DEFAULT_LIMIT = 500

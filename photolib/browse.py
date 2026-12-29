@@ -66,6 +66,9 @@ MAX_VALUE_CHARS = 200
 
 STACK_ON = "on"
 
+# The kind `photolib.hosted` gives what was taken out there. Only its catalogue has any.
+OUT = "out"
+
 # What a stack is: `photolib.stacks` has the rules and stores one assignment per level;
 # `tests/test_stacks.py` asserts these are the levels it writes.
 LEVELS = {"subject": "Same subject", "row": "In a row", "day": "Same day"}
@@ -618,7 +621,7 @@ def assignment_sql(query: Query) -> tuple[str, list]:
 _ORDERED = {
     "res": ("huge", "large", "medium", "small", "icon"),
     "size": ("over100mb", "20to100mb", "5to20mb", "1to5mb", "under1mb"),
-    "kind": ("image", "image,video", "video", "raw_image"),
+    "kind": ("image", "image,video", "video", "raw_image", OUT),
     "taste": ("top10", "top25", "bottom25"),
     "people": ("nobody", "one", "two", "more"),
     "gps": ("yes", "no"),
@@ -634,6 +637,7 @@ LABELS: dict[str, dict[str, str]] = {
         "image,video": "Photos and videos",
         "video": "Videos only",
         "raw_image": "RAW only",
+        OUT: "Taken out",
     },
     "orient": {
         "landscape": "Landscape",
@@ -846,7 +850,7 @@ def facets(conn) -> dict:
         "dimensions": [
             {
                 "name": name,
-                "title": TITLES[name],
+                "title": "Videos and taken out" if name == "kind" and OUT in tally["kind"] else TITLES[name],
                 "hint": HINTS.get(name),
                 "one": name in ONE_OF,
                 # `month` is the one dimension with no tally: it is derived from
@@ -891,6 +895,8 @@ def _media(kinds: dict[str, int]) -> dict[str, int]:
         choices |= {"image,video": stills + video, "video": video}
     if raw:
         choices["raw_image"] = raw
+    if out := kinds.get(OUT):
+        choices[OUT] = out
     return choices
 
 

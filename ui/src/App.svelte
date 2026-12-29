@@ -18,7 +18,7 @@
   import { known, mixParam, rememberMix, restoreMix } from "./lib/mix.js";
   import { explain } from "./lib/notice.js";
   import Overlay from "./lib/Overlay.svelte";
-  import { hosted, large } from "./lib/pictures.js";
+  import { canTakeOut, hosted, large } from "./lib/pictures.js";
   import Probe from "./lib/Probe.svelte";
   import Rebuild from "./lib/Rebuild.svelte";
   import RuleBar from "./lib/RuleBar.svelte";
@@ -861,13 +861,15 @@
 
   let fixing = $state(false);
 
-  // Send one correction and show its result where the reader is. False if it failed.
-  async function correct(fix) {
+  const correct = (fix) => change(() => api.fixStack(fix));
+
+  // Make one change and show its result where the reader is. False if it failed.
+  async function change(work) {
     if (fixing) return false;
     fixing = true;
     try {
       const done = await guard(async () => {
-        await api.fixStack(fix);
+        await work();
         return true;
       });
       if (!done) return false;
@@ -890,19 +892,25 @@
           : fixes.reset(frames, taken);
     if (!(await correct(fix))) return;
     notify(action === "reset" && frames.length === 1 ? "Put back in its stack" : CORRECTED[action]);
-    if (!opened) return;
     const left = action === "remove" ? frames.filter((one) => one.id !== frame.id) : frames;
     const keep = action === "cover" ? frame : (left.find((one) => one.id === cover) ?? left[0]);
-    const at = (await front?.indexOf(keep.id)) ?? -1;
-    if (!opened) return;
+    if (!(await reopen(keep))) return;
+    opened.taken = action === "remove" ? [...taken, frame.s] : action === "reset" ? [] : taken;
+  }
+
+  // The open stack as it is now, by one of the photographs in it. False if that has gone.
+  async function reopen(keep) {
+    if (!opened) return false;
+    const at = keep ? ((await front?.indexOf(keep.id)) ?? -1) : -1;
+    if (!opened) return false;
     if (at < 0) {
       opened = null;
-      return;
+      return false;
     }
     const { item, tile } = front.tileAt(at);
     open(item, tile, at);
     opened.still = true;
-    opened.taken = action === "remove" ? [...taken, frame.s] : action === "reset" ? [] : taken;
+    return true;
   }
 
   const CORRECTED = {
@@ -910,6 +918,37 @@
     remove: "Taken out of the stack",
     reset: "Stack reset",
   };
+
+  // --- taking photographs out, on the hosted site ----------------------------
+  //
+  // They leave the site at once, and the library itself when triage is next applied at home.
+  // Until then they are under a filter of their own, where the same buttons put them back.
+
+  const OUT = "out"; // `browse.OUT`
+  const seeingOut = $derived(filters.kind?.includes(OUT) ?? false);
+
+  async function takeOut(shas, out) {
+    if (!(await change(() => api.takeOut(shas, out)))) return false;
+    notify(`${count(shas.length)} ${shas.length === 1 ? "photo" : "photos"} ${out ? "taken out" : "put back"}`, {
+      undo: () => takeOut(shas, !out),
+    });
+    await loadFacets();
+    // With the last one put back there is no such filter to be in.
+    const kinds = facets?.dimensions.find((one) => one.name === "kind")?.options ?? [];
+    if (seeingOut && !kinds.some((one) => one.value === OUT)) setFilter("kind", []);
+    return true;
+  }
+
+  async function takeOutSelected() {
+    if (await takeOut(selected.flatMap((entry) => entry.shas), !seeingOut)) deselectAll();
+  }
+
+  async function takeOutOpened(frame) {
+    const { frames, cover } = opened;
+    if (!(await takeOut([frame.s], !seeingOut))) return;
+    const left = frames.filter((one) => one.id !== frame.id);
+    await reopen(left.find((one) => one.id === cover) ?? left[0]);
+  }
 
   async function stackSelected() {
     const [first] = selected[0].ids;
@@ -1117,6 +1156,8 @@
     }}
     oncopy={copyIds}
     onstackthese={!hosted && stacking.on && selected.length > 1 ? stackSelected : null}
+    ontakeout={canTakeOut ? takeOutSelected : null}
+    {seeingOut}
     {fixing}
     ondeselect={clearSelection}
     ontriage={() => (mode = "triage")}
@@ -1362,6 +1403,8 @@
     forward={canStepOn}
     onstep={walk}
     onreveal={hosted ? null : revealFrame}
+    ontakeout={canTakeOut ? takeOutOpened : null}
+    {seeingOut}
     onclose={closeOverlay}
   />
 {/if}
