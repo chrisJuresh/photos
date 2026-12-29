@@ -182,5 +182,5 @@ def test_a_server_that_does_not_answer_does_not_stop_the_rebuild(library, tmp_pa
     assert taken_out.main() == 0
     assert decided(writer) == {shas[1]: "exclude"}
     assert len(list(config.backup_root.iterdir())) == 1
-    backup_state.main([])  # as Apply to grid does next, and it has a name of its own
+    backup_state.snapshot(config.state_db, config.backup_root)  # as Apply to grid does next, under another name
     assert taken_out.read(root, sealed.new_key()) == {}
