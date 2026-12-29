@@ -379,11 +379,14 @@ def told(answers: list[str | None], known: list[np.ndarray | None] | None = None
     """The same from `people.who`, where one reviewer has seen the whole stack.
 
     They could tell people apart, but not who the owner knows. So a letter is a stranger if one of its
-    photographs shows nobody who could be known, and counts only if one shows somebody who is."""
+    photographs shows only strangers, and counts only if one shows somebody who is known."""
     if any(answer is None for answer in answers) or len({a.split(":")[0] for a in answers}) != 1:
         return None
     letters = [answer.split(":")[1] for answer in answers]
     kinds = [{FRIEND} if one is None else set(one[:, 0].tolist()) for one in known or [None] * len(answers)]
+    for kind, one, here in zip(kinds, known or (), letters):
+        if one is not None and len(one) < len(here):
+            kind.add(UNSURE)  # the reviewer saw somebody the detector missed
     shown = {one: [kind for kind, here in zip(kinds, letters) if one in here.upper()]
              for one in "".join(letters).upper()}
     here = {one for one, where in shown.items() if all(kind & {FRIEND, UNSURE} for kind in where)}
@@ -770,11 +773,13 @@ def run(
         count_people(conn)
         try:  # first, as who the owner knows decides what can be on top
             (facer or faces.everything)(conn, config.substrate_root)
-        except (ImportError, OSError, RuntimeError, sqlite3.Error) as exc:
+        except Exception as exc:  # onnxruntime and cv2 raise their own
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
-            # The next run looks at whatever this did not, and until then everybody in those counts.
+            # The stacks do without, and the next run looks at whatever this did not.
             print(f"The faces and pets were not all looked at: {exc}", flush=True)
+        if "torch" in sys.modules:  # what comes next looks at how much of the card is free
+            sys.modules["torch"].cuda.empty_cache()
         taste.fill(conn, config.substrate_root, taster=taster)
         details.fill(conn, config.substrate_root, encoder=reader)
         matches.fill(conn, config.substrate_root, matcher=matcher)

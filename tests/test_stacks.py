@@ -441,6 +441,13 @@ def test_a_stranger_the_reviewer_saw_does_not_count():
         assert len({stack for _, stack, _ in rows}) == stacked
 
 
+def test_somebody_the_detector_missed_in_one_photograph_still_counts():
+    friend, stranger, missed = (
+        np.array(rows, int).reshape(-1, 2) for rows in ([(stacks.FRIEND, 1)], [(stacks.STRANGER, 0)], []))
+    assert [cast.sure for cast in stacks.told(["s:A", "s:A", "s:"], [friend, missed, missed])] == [{"A"}, {"A"}, set()]
+    assert all("A" in cast.sure for cast in stacks.told(["s:A", "s:AB"], [friend, stranger]))
+
+
 def test_only_people_the_owner_knows_have_to_be_in_the_photograph_on_top():
     a = scene(1)
     photos = [photo("both", 0, near(a, 0.05), who="AB"), photo("ann", 1, near(a, 0.05), who="A", taste=2.0),
