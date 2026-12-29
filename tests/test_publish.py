@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import io
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 import synthetic
 
-from photolib import browse, db, fullsize, mix, publish, sealed
+from photolib import browse, db, fullsize, mix, names, publish, sealed
 from photolib.backup_target import LocalTarget
 from photolib.config import Config, hosted_root, substrate_path
 from photolib.hosted import EDGES, open_catalog
@@ -296,6 +297,7 @@ def test_the_site_filters_by_who_is_named_as_home_does_and_is_sent_no_face(libra
     columns = [row[1] for row in site.execute("PRAGMA main.table_info(face)")]
     assert columns == ["id", "sha256", "spot", "person", "sure", "friend", "animal"]
     assert site.execute("SELECT count(*) FROM main.face").fetchone()[0] == 4  # no stranger, nobody or `gone`
+    assert site.execute("SELECT count(spot) FROM main.face").fetchone()[0] == 0  # it says where the face is
     assert b"Nowhere" not in database
 
     # A site published before there were names offers none, and still opens.
@@ -303,6 +305,17 @@ def test_the_site_filters_by_who_is_named_as_home_does_and_is_sent_no_face(libra
     before = open_catalog(publish.catalogue(conn))
     conn.close()
     assert who(before) == []
+
+
+def test_everybody_who_asks_at_once_is_told_who_there_is(library):
+    config, shas = library
+    conn = db.connect(config.catalog_db, config.state_db)
+    conn.execute("INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, friend)"
+                 " VALUES (?, 1, .1, .1, .1, .1, 1, 20, x'', x'', 1)", (shas[0],))
+    site = open_catalog(publish.catalogue(conn))
+    conn.close()
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(lambda _: names.ready(site), range(20_000)))
 
 
 def _crash(name: str) -> None:

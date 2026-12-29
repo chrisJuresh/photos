@@ -108,12 +108,13 @@ _TABLES = (
         f"SELECT substr(sha256, 1, {SHORT}), subjects FROM people WHERE sha256 IN (SELECT rep_sha256 FROM photo)",
     ),
     # Who the owner can filter by, with their answers already in it, and nothing of anybody else.
-    # `hosted.open_catalog` makes `face` of this: a release from before it would take a table of
-    # that name for the library's own, and fail.
+    # A `spot` says where in the frame a face is, so it is left empty. `hosted.open_catalog` makes
+    # `face` of this: a release from before it would take a table of that name for the library's
+    # own, and fail.
     (
         "known (id INTEGER PRIMARY KEY, sha256 TEXT, spot INTEGER, person INTEGER, sure REAL, friend INTEGER,"
         " animal TEXT)",
-        f"SELECT f.id, substr(f.sha256, 1, {SHORT}), f.spot, w.person, NULL, f.friend, f.animal"
+        f"SELECT f.id, substr(f.sha256, 1, {SHORT}), NULL, w.person, NULL, f.friend, f.animal"
         f" FROM main.face AS f LEFT JOIN ({names.WHOSE}) AS w ON w.id = f.id"
         " WHERE f.sha256 IN (SELECT rep_sha256 FROM photo)"
         " AND (w.person IS NOT NULL OR f.friend = 1 OR f.animal IS NOT NULL)"

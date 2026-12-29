@@ -357,7 +357,9 @@ def open_catalog(database: bytes, out: Iterable[str] = ()) -> sqlite3.Connection
     """
     if sqlite3.threadsafety != 3:
         raise RuntimeError("this SQLite cannot share a connection between threads")
-    conn = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+    # No statement is kept to be used again: two threads asking the same thing at once would be
+    # given the same one, and one of them would find nothing.
+    conn = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None, cached_statements=0)
     conn.deserialize(database)
     # The corrections travel in the same file; `photolib.browse` reads them from `state`.
     conn.execute("ATTACH ':memory:' AS state")
