@@ -3,7 +3,8 @@
 // to write than to download, and which a browser's cache refuses to list.
 //
 // Each size has a folder and in it an index, which says what each pack holds, in order:
-// `[{name, ids, sizes}]`. It is written after the packs it names, so it never says too much.
+// `[{name, ids, sizes}]`. It is written after the packs it names. One it names that has been removed
+// since counts as not kept.
 
 import { edgeOf, nameOf } from "./kept.js";
 
@@ -38,10 +39,18 @@ export async function openSize(edge, { create = false } = {}) {
 /** @param {number} edge */
 export const dropSize = async (edge) => (await folders()).removeEntry(`pictures-${nameOf(edge)}`, { recursive: true });
 
+/** The phone is full. */
+export class NoRoom extends Error {}
+
 async function write(folder, name, data) {
-  const file = await (await folder.getFileHandle(name, { create: true })).createWritable();
-  await file.write(data);
-  await file.close();
+  try {
+    const file = await (await folder.getFileHandle(name, { create: true })).createWritable();
+    await file.write(data);
+    await file.close();
+  } catch (cause) {
+    // Only some of the ways a full disk fails are called QuotaExceededError.
+    throw new NoRoom("could not be written", { cause });
+  }
 }
 
 export const writePack = write;

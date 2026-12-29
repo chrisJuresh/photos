@@ -29,7 +29,7 @@
       working: keeping.total ? `${far}. Leave this open until it is done.` : "Starting…",
       wifi: `${far}. Goes on when you are on Wi-Fi.`,
       offline: "No connection. Checks again when there is one.",
-      full: "There is not enough free space on this phone.",
+      full: `This phone is full${keeping.total ? `, with ${far} here` : ""}. Choose a smaller size to free some space.`,
       kept: "All here. New photos are added when you open the app.",
     }[keeping.state] ?? "",
   );
