@@ -16,7 +16,7 @@ export const shellIn = (build) => `shell-${build}`;
 
 /** A photograph at its own size, which goes above every size in pixels, so that sizes compare. */
 export const FULL = Infinity;
-/** What the server and the folders call a size. @param {number} edge */
+/** What the server's addresses and the folders call a size. @param {number} edge */
 export const nameOf = (edge) => (edge === FULL ? "full" : String(edge));
 /** @param {string} name */
 export const edgeOf = (name) => (name === "full" ? FULL : Number(name));
@@ -56,17 +56,15 @@ export function places(packs) {
 }
 
 /** Each size there is, smallest first, with the photographs that have it.
- * @param {{photos: string[], bytes: Record<string, number>, without?: string[]}} told
+ * @param {{photos: string[], bytes: Record<string, number>, full?: {bytes: number, without: string[]}}} told
  * @returns {{edge: number, bytes: number, photos: string[]}[]} */
-export function sizesOf({ photos, bytes, without = [] }) {
-  const none = new Set(without);
-  return Object.keys(bytes)
-    .map((name) => ({
-      edge: edgeOf(name),
-      bytes: bytes[name],
-      photos: name === "full" ? photos.filter((s) => !none.has(s)) : photos,
-    }))
+export function sizesOf({ photos, bytes, full }) {
+  const sizes = Object.keys(bytes)
+    .map((name) => ({ edge: Number(name), bytes: bytes[name], photos }))
     .sort((a, b) => a.edge - b.edge);
+  if (!full) return sizes;
+  const none = new Set(full.without);
+  return [...sizes, { edge: FULL, bytes: full.bytes, photos: photos.filter((s) => !none.has(s)) }];
 }
 
 /** What can be kept, each with everything smaller than it: `{edge, bytes}`. The slivers behind the

@@ -41,10 +41,10 @@ def test_each_offer_holds_every_smaller_size():
 
 @needs_node
 def test_a_photograph_with_none_at_its_own_size_is_not_asked_for():
-    told = {"photos": ["a", "video", "b"], "bytes": {"full": 900, "160": 1}, "without": ["video"]}
+    told = {"photos": ["a", "video", "b"], "bytes": {"160": 1}, "full": {"bytes": 900, "without": ["video"]}}
     small, full = call(KEPT, "sizesOf", told)
     assert (small["edge"], small["photos"]) == (160, ["a", "video", "b"])
-    assert (full["bytes"], full["photos"]) == (900, ["a", "b"])  # last, being the largest
+    assert (full["bytes"], full["photos"]) == (900, ["a", "b"])
 
 
 @needs_node

@@ -11,7 +11,7 @@
     GET  /cards/<id>,<id>...  many of the 160px ones, for the cards behind the stacks
     GET  /many/<edge>/<id>,<id>...    many of any size, for a phone that keeps them
     GET  /api/pictures        every photograph's id, about how much each size of them all is, and
-                              `without`, those that have no `full` one, once any has
+                              the same of the `full` ones, once any is here
     GET  /api/mark            which catalogue and which release this is, so that a phone knows
                               whether what it keeps still holds
     GET  /manifest.webmanifest, /icon-*.png      what a phone installs it by; anybody may see them
@@ -520,6 +520,14 @@ class HostedHandler(grid.GridHandler):
         if path == "/api/mark":
             self._json(200, {"mark": self.server.catalog_mark, "build": self.server.build})
             return
+        if path == "/api/pictures":  # which changes without the catalogue, so it has no tag
+            photos = self.server.photographs()
+            told = {"photos": photos, "bytes": self.server.weights(key, photos)}
+            if full := self.server.full_sizes(key, photos):
+                # Apart from `bytes`, where a page from before there were any would trip over it.
+                told["full"] = {"bytes": sum(full.values()), "without": [sha for sha in photos if sha not in full]}
+            self._json(200, told)
+            return
         # The same catalogue gives the same answer to the same question.
         self.catalog = self.server.catalog_mark
         mark = f'"{_mark(self.catalog.encode(), self.path.encode())}"'
@@ -531,13 +539,6 @@ class HostedHandler(grid.GridHandler):
             self._photos(query)
         elif path == "/api/day":
             self._day(query)
-        elif path == "/api/pictures":
-            photos = self.server.photographs()
-            told = {"photos": photos, "bytes": self.server.weights(key, photos)}
-            if full := self.server.full_sizes(key, photos):
-                told["bytes"] = {**told["bytes"], fullsize.FULL: sum(full.values())}
-                told["without"] = [sha for sha in photos if sha not in full]
-            self._json(200, told)
         else:
             self._json(200, self.server.facets())
 
