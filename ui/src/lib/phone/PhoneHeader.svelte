@@ -5,6 +5,7 @@
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
   import { count } from "../api.js";
+  import { onBack } from "../back.js";
   import { DATES, dayLabel } from "../day.js";
   import FilterPanel from "../FilterPanel.svelte";
   import { chosen, offered } from "../filters.js";
@@ -13,6 +14,7 @@
   import StackPanel from "../StackPanel.svelte";
   import { current, set } from "../theme.js";
   import Icon from "./Icon.svelte";
+  import PhoneKeep from "./PhoneKeep.svelte";
   import PhonePanel from "./PhonePanel.svelte";
   import PhoneZoom from "./PhoneZoom.svelte";
 
@@ -48,9 +50,12 @@
     seeingOut = false,
     fixing = false,
     onsignout = null, // only on the hosted site
+    keeping = null, // what is kept on this phone, where it can be: see `keeper.js`
+    onkeep = () => {},
+    onlookkeep = () => {},
   } = $props();
 
-  let menu = $state(""); // "" | "filters" | "sort" | "mix" | "stacks" | "zoom"
+  let menu = $state(""); // "" | "filters" | "sort" | "mix" | "stacks" | "zoom" | "keep"
   let from = $state(0);
   let opener = null;
   let title = $state(null);
@@ -87,6 +92,9 @@
     menu = menu === name ? "" : name;
   }
 
+  $effect(() => (menu ? onBack(() => (menu = "")) : undefined));
+  $effect(() => (picking && !menu ? onBack(() => onselecting(false)) : undefined));
+
   function onkeydown(event) {
     if (event.key !== "Escape" || !menu) return;
     menu = "";
@@ -108,7 +116,7 @@
   // A tap away from a menu puts it away and does nothing else; a scroll leaves it.
   function onclickcapture(event) {
     if (!event.target.closest(".out")) leaving = false;
-    if (!menu || event.target.closest(".popover, .pill")) return;
+    if (!menu || event.target.closest(".popover, .pill, .corner")) return;
     event.preventDefault();
     event.stopPropagation();
     menu = "";
@@ -178,6 +186,18 @@
       .filter(Boolean)
       .join(" · ")}
   </p>
+  {#if keeping && !day}
+    <button
+      class="corner"
+      class:away={leaving}
+      aria-label="Keep on this phone"
+      aria-haspopup="dialog"
+      aria-expanded={menu === "keep"}
+      onclick={(event) => toggle("keep", event)}
+    >
+      <Icon name="keep" />
+    </button>
+  {/if}
   {#if onsignout && !day}
     <button class="out" class:open={leaving} aria-label="Sign out" aria-expanded={leaving} onclick={signOut}>
       <Icon name="out" /><span class="words"><span>Sign out</span></span>
@@ -307,6 +327,11 @@
       />
     </div>
   </PhonePanel>
+{:else if menu === "keep" && keeping}
+  <PhonePanel label="Keep on this phone" {from}>
+    <div class="head"><h2>Keep on this phone</h2></div>
+    <PhoneKeep {keeping} {onkeep} onlook={onlookkeep} />
+  </PhonePanel>
 {:else if menu === "zoom"}
   <PhonePanel label="Zoom" {from} slim><PhoneZoom {size} {onzoom} /></PhonePanel>
 {/if}
@@ -366,6 +391,26 @@
       padding 220ms var(--ease),
       color 160ms var(--ease),
       background 160ms var(--ease);
+  }
+
+  /* As quiet as the mark beside it, and out of the way of its words. */
+  .corner,
+  .corner:is(:hover, :active):not(:disabled) {
+    position: absolute;
+    top: calc(25px + env(safe-area-inset-top, 0px));
+    right: 32px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    color: color-mix(in srgb, var(--text-2) 75%, var(--bg));
+    background: none;
+    transition: opacity 160ms var(--ease);
+  }
+
+  .corner.away {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .out:is(:hover, :active):not(.open, :disabled) {

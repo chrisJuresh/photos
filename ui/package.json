@@ -2,9 +2,9 @@
   "name": "photolib-ui",
   "private": true,
   "type": "module",
-  "description": "The grid and triage client. Builds to photolib/static/bundle.{js,css}, which the Python server serves; those two files are committed so `python -m photolib.grid` runs without npm.",
+  "description": "The grid and triage client. Builds to photolib/static/bundle.{js,css}, cards.js and sw.js, which the Python servers serve; those files are committed so `python -m photolib.grid` runs without npm.",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && vite build --mode cards && vite build --mode sw",
     "check": "svelte-check --tsconfig ./jsconfig.json --threshold warning",
     "dev": "vite build --watch"
   },

@@ -12,6 +12,7 @@
   import { onMount, tick } from "svelte";
   import { flip } from "svelte/animate";
   import { count } from "./api.js";
+  import { onBack } from "./back.js";
   import { dayLabel } from "./day.js";
   import { takenOut } from "./fixes.js";
   import { refract } from "./glass.js";
@@ -425,6 +426,10 @@
     if (event.target.closest(".frame.near")) grab(event);
     if (!event.target.closest(".frame, .lane, .actions")) leave();
   }
+
+  // One for the overlay, and one more while a frame is large.
+  onMount(() => onBack(leave));
+  $effect(() => (largeAt >= 0 ? onBack(() => !leaving && shrink()) : undefined));
 
   onMount(() => {
     pane?.focus();
