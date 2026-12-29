@@ -171,14 +171,13 @@ literal `style="..."` in a `.svelte` file: the CSP blocks it. Use classes or `st
    encrypted on this computer (`photolib/sealed_target.py`) and its key never goes there. What was backed up
    before that is in an encrypted volume (`photolib/volume.py`), which stays locked and is never written again.
    The owner's Immich shows HugeWD only, and is never given a photolib photograph.
-10. Never look at a photograph or video marked hidden from Claude (`photolib/hidden.py`) unless it is
+10. Only for triage and triaged-out photographs; the gallery has none of these, so ignore this rule there.
+   Never look at a photograph or video marked hidden from Claude (`photolib/hidden.py`) unless it is
    blurred or censored, in any session or subagent. The website sends no picture of one and a hook
    refuses to open one, but neither knows a picture made from one: whatever draws pictures, crops,
    frames or sheets for Claude leaves out `hidden.marked(conn)`, or uses `python -m photolib.hidden blur`.
    Only the owner adds a mark or takes one off. Look at `/out` itself only with blurred copies, as
    what the owner has yet to mark is there too.
-   The marks are only on what was triaged out. The gallery, at home and hosted, has none of it: look
-   at the grid, and at pictures made from it, without checking.
 
 Keep changes small and do only what was asked. Validate at the boundaries (user input, files,
 subprocesses, HTTP) and not for things that cannot happen.
