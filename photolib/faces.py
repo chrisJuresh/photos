@@ -210,7 +210,7 @@ def load_finder() -> Callable[[np.ndarray], list[Found]]:
     return find
 
 
-def _tensors(path: Path) -> dict:
+def tensors(path: Path) -> dict:
     """A safetensors file: a length, a JSON header, and the numbers."""
     import torch
 
@@ -221,7 +221,7 @@ def _tensors(path: Path) -> dict:
         if name == "__metadata__":
             continue
         first, last = about["data_offsets"]
-        kind = {"F32": np.float32, "I64": np.int64}[about["dtype"]]
+        kind = {"F32": np.float32, "F16": np.float16, "I64": np.int64}[about["dtype"]]
         numbers = np.frombuffer(raw[start + first:start + last], kind).reshape(about["shape"])
         out[name] = torch.from_numpy(numbers.copy())
     return out
@@ -270,7 +270,7 @@ def load_describer() -> Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]:
     room = torch.cuda.is_available() and torch.cuda.mem_get_info()[0] > looks.CUDA_FREE_BYTES
     device = "cuda" if room else "cpu"
     layers = _ir101()
-    weights = _tensors(_weights(IR_FILE, IR_URL, IR_SHA256))
+    weights = tensors(_weights(IR_FILE, IR_URL, IR_SHA256))
     before = next(name for name in weights if name.endswith("input_layer.0.weight")).removesuffix("input_layer.0.weight")
     layers.load_state_dict({name.removeprefix(before): tensor for name, tensor in weights.items()
                             if name.startswith(before)})
@@ -321,7 +321,7 @@ def fill(
                     (name, spot(face.box), *face.box, face.score, float(much), vector.astype("<f2").tobytes(), face.crop)
                     for (name, face), vector, much in zip(faces, vectors, clear)]
             conn.execute("BEGIN")
-            conn.executemany("DELETE FROM face WHERE sha256 = ?", [(name,) for name, _ in seen])
+            conn.executemany("DELETE FROM face WHERE sha256 = ? AND animal IS NULL", [(name,) for name, _ in seen])
             conn.executemany(
                 "INSERT OR IGNORE INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
@@ -363,7 +363,7 @@ def _rows(conn: sqlite3.Connection) -> tuple[dict, dict]:
     """By photograph, every face with its box, and every body without one by its spot."""
     faces, backs = {}, {}
     for face, sha256, place, bare, *box in conn.execute(
-        "SELECT id, sha256, spot, length(vector) = 0, x, y, w, h FROM face"
+        "SELECT id, sha256, spot, length(vector) = 0, x, y, w, h FROM face WHERE animal IS NULL"
     ):
         if bare:
             backs.setdefault(sha256, {})[place] = face
@@ -409,12 +409,14 @@ def fill_backs(conn: sqlite3.Connection, substrate_root: Path) -> int:
 # --- grouping -----------------------------------------------------------------
 
 
-def group(vectors: np.ndarray, plain: np.ndarray) -> np.ndarray:
+def group(
+    vectors: np.ndarray, plain: np.ndarray, grouped: float = GROUPED, joins: float = JOINS, mostly: float = 0.5,
+) -> np.ndarray:
     """A number for each face, the same for one person's; -1 for one that is like nobody.
 
     The plain ones are joined while two groups are on average alike. The vague ones look like
     each other more than like anybody, so each only joins the group it is nearest, and a group
-    that is mostly them is of nobody."""
+    of which less than `mostly` is plain is of nobody."""
     from scipy.cluster.hierarchy import fcluster, linkage
 
     labels = np.full(len(vectors), -1)
@@ -425,24 +427,25 @@ def group(vectors: np.ndarray, plain: np.ndarray) -> np.ndarray:
     if len(good) > 1:
         far = np.maximum(1 - likeness(vectors[good], vectors[good]), 0)  # rounding puts copies past 1
         joined = linkage(far[np.triu_indices(len(good), 1)], "average")
-        labels[good] = fcluster(joined, 1 - GROUPED, "distance") - 1
+        labels[good] = fcluster(joined, 1 - grouped, "distance") - 1
     middles = np.stack([
         vectors[good][labels[good] == name].mean(0) for name in range(labels.max() + 1)])
     vague = np.flatnonzero(~plain)
     if len(vague):
         alike = likeness(vectors[vague], middles)
         near = alike.argmax(1)
-        joins = alike[np.arange(len(vague)), near] >= JOINS
-        labels[vague[joins]] = near[joins]
+        close = alike[np.arange(len(vague)), near] >= joins
+        labels[vague[close]] = near[close]
         count = np.bincount(labels[labels >= 0])
-        labels[np.isin(labels, np.flatnonzero(2 * np.bincount(labels[good], minlength=len(count)) < count))] = -1
+        labels[np.isin(labels, np.flatnonzero(np.bincount(labels[good], minlength=len(count)) < mostly * count))] = -1
     return labels
 
 
 def _faces(conn: sqlite3.Connection) -> tuple[np.ndarray, list[tuple[str, int]], np.ndarray, np.ndarray]:
     """Every face's id, its name, whether it is plain enough to found a group, and its vectors."""
     rows = conn.execute(
-        "SELECT id, sha256, spot, clear >= ? AND score >= ?, vector FROM face WHERE length(vector) > 0 ORDER BY id",
+        "SELECT id, sha256, spot, clear >= ? AND score >= ?, vector FROM face WHERE length(vector) > 0 AND animal IS NULL "
+        "ORDER BY id",
         (CLEAR, FACE)).fetchall()
     vectors = np.frombuffer(b"".join(row[4] for row in rows), "<f2").reshape(-1, 2 * SIZE).astype(np.float32)
     return np.array([row[0] for row in rows], int), [row[1:3] for row in rows], np.array([row[3] for row in rows], bool), vectors
@@ -453,7 +456,10 @@ def regroup(conn: sqlite3.Connection) -> int:
     ids, _, plain, vectors = _faces(conn)
     if not len(ids):
         return 0
-    labels = group(vectors, plain)
+    return keep_groups(conn, ids, group(vectors, plain))
+
+
+def keep_groups(conn: sqlite3.Connection, ids: np.ndarray, labels: np.ndarray) -> int:
     first: dict[int, int] = {}
     for label, face in zip(labels.tolist(), ids.tolist()):
         first.setdefault(label, face)
@@ -474,17 +480,22 @@ def nearest(vectors: np.ndarray, known: np.ndarray) -> np.ndarray:
     return np.partition(alike, len(known) - count, axis=1)[:, -count:].mean(1)
 
 
-def match(conn: sqlite3.Connection) -> int:
-    """Give every face nobody spoke for to the named person it is most like, if any.
+def said_of(conn: sqlite3.Connection) -> dict[tuple[str, int], int | None]:
+    return {(sha256, place): person for sha256, place, person in
+            conn.execute("SELECT sha256, spot, person FROM state.face_said")}
+
+
+def matched(
+    conn: sqlite3.Connection, ids: np.ndarray, names: list[tuple[str, int]], plain: np.ndarray, vectors: np.ndarray,
+    said: dict[tuple[str, int], int | None], least: float,
+) -> dict[int, tuple[int, float]]:
+    """Every face nobody spoke for that is at least that much like somebody named: whose, and how alike.
 
     A photograph has one of each person, so of two faces taken for somebody the likelier is
     theirs. Nor is a group that keeps being photographed with somebody them, however alike, so
     its faces go to them only when they are more like them than like each other. A face the
     owner said is not somebody is never given to them."""
-    ids, names, plain, vectors = _faces(conn)
     at = {name: index for index, name in enumerate(names)}
-    said = {(sha, place): person for sha, place, person in
-            conn.execute("SELECT sha256, spot, person FROM state.face_said")}
     people = [row[0] for row in conn.execute("SELECT id FROM state.person ORDER BY id")]
     scores = np.full((len(ids), len(people)), -1.0, np.float32)
     grps = dict(conn.execute("SELECT id, grp FROM face WHERE grp IS NOT NULL"))
@@ -515,15 +526,21 @@ def match(conn: sqlite3.Connection) -> int:
         if (sha, place) in at and person in people:
             scores[at[sha, place], people.index(person)] = -1
     answers: dict[int, tuple[int, float]] = {}
-    likely = np.argwhere(scores >= LIKELY)
+    likely = np.argwhere(scores >= least)
     for row, column in likely[np.argsort(-scores[likely[:, 0], likely[:, 1]], kind="stable")].tolist():
         sha = names[row][0]
         if row in answers or names[row] in said or (sha, column) in held:
             continue
         held.add((sha, column))
         answers[row] = (people[column], float(scores[row, column]))
+    return {int(ids[row]): answer for row, answer in answers.items()}
+
+
+def match(conn: sqlite3.Connection) -> int:
+    """Give everybody nobody spoke for to the named person they are most like, if any."""
+    said = said_of(conn)
+    named = matched(conn, *_faces(conn), said, LIKELY)
     friends = _friends(conn)
-    named = {int(ids[row]): answer for row, answer in answers.items()}
     known = set()
     for face, answer in dress(conn, named, said).items():
         if answer[0] is None:
@@ -533,7 +550,7 @@ def match(conn: sqlite3.Connection) -> int:
     conn.execute("BEGIN")
     conn.executemany("UPDATE face SET person = ?, sure = ?, friend = ? WHERE id = ?", [
         (*named.get(face, (None, None)), int(grp in friends or face in known), face)
-        for face, grp in conn.execute("SELECT id, grp FROM face").fetchall()])
+        for face, grp in conn.execute("SELECT id, grp FROM face WHERE animal IS NULL").fetchall()])
     conn.execute("COMMIT")
     return len(named)
 
@@ -548,7 +565,7 @@ def dress(
     taken for a friend for want of anybody else. Nobody is in one photograph twice."""
     faces, backs = _rows(conn)
     about = {row[0]: row[1:] for row in conn.execute(
-        "SELECT id, sha256, spot, grp, clear >= ? AND score >= ? FROM face", (CLEAR, FACE))}
+        "SELECT id, sha256, spot, grp, clear >= ? AND score >= ? FROM face WHERE animal IS NULL", (CLEAR, FACE))}
     size: dict[int, int] = {}
     for _, _, grp, _ in about.values():
         size[grp] = size.get(grp, 0) + 1
@@ -647,6 +664,16 @@ def run(conn: sqlite3.Connection, substrate_root: Path, **models) -> tuple[int, 
     return looked, regroup(conn), match(conn)
 
 
+def everything(conn: sqlite3.Connection, substrate_root: Path) -> None:
+    """The people and then the pets, saying what was found."""
+    from photolib import pets
+
+    for what, module in (("faces", sys.modules[__name__]), ("pets", pets)):
+        looked, groups, named = module.run(conn, substrate_root)
+        print(f"looked for {what} in {looked:,} new photographs; {groups:,} groups, {named:,} taken for somebody named",
+              flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m photolib.faces", description=__doc__.split("\n")[0])
     parser.add_argument("what", nargs="?", choices=("all", "match"), default="all")
@@ -655,11 +682,11 @@ def main(argv: list[str] | None = None) -> int:
     conn = db.connect(config.catalog_db, config.state_db, busy_timeout_ms=60_000)
     try:
         if args.what == "all":
-            looked, groups, named = run(conn, config.substrate_root)
-            print(f"looked for faces in {looked:,} new photographs; {groups:,} groups of faces")
+            everything(conn, config.substrate_root)
         else:
-            named = match(conn)
-        print(f"{named:,} faces taken for somebody named")
+            from photolib import pets
+
+            print(f"{match(conn) + pets.match(conn):,} faces and pets taken for somebody named")
         return 0
     finally:
         conn.close()

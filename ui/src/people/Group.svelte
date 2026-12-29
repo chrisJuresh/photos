@@ -37,8 +37,8 @@
   </div>
   <form onsubmit={submit}>
     <input
-      placeholder="Who is this?"
-      aria-label="Name of this person, in {group.photos} photos"
+      placeholder={group.animal ? `Which ${group.animal} is this?` : "Who is this?"}
+      aria-label="Name of this {group.animal ?? 'person'}, in {group.photos} photos"
       list="known"
       maxlength="60"
       autocomplete="off"
@@ -49,9 +49,9 @@
   </form>
   <div class="more">
     <span>{count(group.photos)} {group.photos === 1 ? "photo" : "photos"}</span>
-    <button class="plain" onclick={open} aria-expanded={all !== null}>{all ? "Hide faces" : "See all faces"}</button>
+    <button class="plain" onclick={open} aria-expanded={all !== null}>{all ? "Hide them" : "See them all"}</button>
     <button class="plain" disabled={busy} onclick={() => onanswer({ action: "nobody", grp: group.grp })}>
-      Not someone I know
+      {group.animal ? "Not a pet I know" : "Not someone I know"}
     </button>
   </div>
   {#if all}
