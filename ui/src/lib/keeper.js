@@ -2,31 +2,41 @@
 // shows them from there.
 //
 // What is asked for is a size in pixels, or `FULL`: every photograph at that size and at every smaller one,
-// or 0 for none. It is brought in only while the page is open and never over mobile data, and it
-// goes on from where it stopped. Afterwards each start fetches what is new and drops what has left
-// the gallery. In the Android app the photographs are the app's to keep, open or not, and only the lists
-// of them are fetched here: see `native.js`.
+// or 0 for none. It is never brought in over mobile data, and it goes on from where it stopped.
+// Afterwards what is new is fetched and what has left the gallery dropped.
+//
+// Where they are kept is all that differs between a browser and the Android app: `inbrowser.js` and
+// `inapp.js` are the two stores. All the rest is here, for both.
 
-import { apart } from "./apart.js";
-import { LISTED, atOnce, batches, edgeOf, nameOf, offers, owed, sizesOf } from "./kept.js";
+import { inApp } from "./inapp.js";
+import { inBrowser } from "./inbrowser.js";
+import { LISTED, offers, sizesOf } from "./kept.js";
 import { native } from "./native.js";
-import { NoRoom, dropSize, openSize, packsIn, remove, sizesKept, writeIndex, writePack } from "./packs.js";
+import { NoRoom } from "./packs.js";
 
-const KEY = "photos.keep";
+/** Where the pictures are kept.
+ * @typedef {object} Store
+ * @property {boolean} goesOn whether it goes on when the page is closed
+ * @property {() => boolean} can whether it can keep any
+ * @property {() => number} level the largest size to keep, or 0
+ * @property {(edge: number) => void} choose
+ * @property {(show: (change: object) => void) => void} [follow] has it say itself how far it is. Else that is said
+ *   here, and by `settle`
+ * @property {() => void} [lock] somebody signs out. In a browser `sw.js` sees to it
+ * @property {(with_: {signal: AbortSignal, read: (signal?: AbortSignal) => Promise<any[]>,
+ *   show: (change: object) => void, again: () => void, wifi: () => void}) => Promise<(() => Promise<void>) | null>} settle
+ *   drops what is not to be kept any more, and gives what fetches the rest if that is for the page to do.
+ *   `wifi` throws where there is only mobile data */
+
+/** @type {Store} */
+const store = native ? inApp : inBrowser;
+
 const VIEWS_KEY = "photos.keep.views";
-const REQUESTS = 4;
 const AGAIN = 30_000; // ms before another try, once the connection has failed
 const STALE = 5 * 60_000; // ms after which coming back to the page asks the server again
-const NOTED = 3000; // ms between writing down what has come; what comes in between is fetched again
-const LONG = 30e6; // bytes worth keeping the screen on for
 
-const wanted = () => (native ? edgeOf(native.level()) : Math.max(0, Number(localStorage.getItem(KEY)) || 0));
-
-/** Whether this browser can keep anything: not on http, nor in some private windows. */
-export const canKeep = () => 
-  "serviceWorker" in navigator &&
-  "caches" in window &&
-  (native !== null || "createWritable" in (window.FileSystemFileHandle?.prototype ?? {}));
+/** Whether anything can be kept here: not on http, nor in some private windows. */
+export const canKeep = () => "serviceWorker" in navigator && "caches" in window && store.can();
 
 class Halted extends Error {}
 
@@ -37,7 +47,7 @@ class Halted extends Error {}
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: wanted(), offers: null, state: "", done: 0, total: 0, closed: native !== null };
+  const state = { level: store.level(), offers: null, state: "", done: 0, total: 0, closed: store.goesOn };
   let halt = new AbortController();
   let running = Promise.resolve();
   let checked = 0;
@@ -48,10 +58,14 @@ export function createKeeper({ onState, onSaid, views }) {
     Object.assign(state, change);
     onState({ ...state });
   };
+  /** How far it is, unless the store says that. */
+  const far = store.follow ? () => {} : show;
 
   const metered = () => /** @type {any} */ (navigator).connection?.type === "cellular";
+  const wifi = () => {
+    if (metered()) throw new Halted();
+  };
   const worker = () => navigator.serviceWorker.controller;
-  const resized = () => worker()?.postMessage({ kept: true });
 
   function ask() {
     return new Promise((done) => {
@@ -69,7 +83,7 @@ export function createKeeper({ onState, onSaid, views }) {
     if (said.signedOut) return;
     if (!said.offline) return sync(said.mark);
     checked = 0; // nothing was learnt
-    if (!native && wanted() && state.state !== "kept") show({ state: "offline" });
+    if (store.level() && state.state !== "kept") far({ state: "offline" });
   }
 
   async function read(signal) {
@@ -88,116 +102,30 @@ export function createKeeper({ onState, onSaid, views }) {
     const { signal } = halt;
     waiting = false;
     // The app and a tab can both be open, and would throw out each other's packs.
-    const alone = () => navigator.locks.request("keep", { signal }, () => (native ? runNative : run)(signal, mark));
+    const alone = () => navigator.locks.request("keep", { signal }, () => run(signal, mark));
     running = running.then(alone).catch((error) => {
       if (signal.aborted) return;
-      if (native) return void (error instanceof Halted ? (waiting = true) : (timer = setTimeout(() => sync(mark), AGAIN)));
       const full = error instanceof NoRoom;
-      show({ state: full ? "full" : error instanceof Halted ? "wifi" : "offline" });
-      if (!full && !(error instanceof Halted)) timer = setTimeout(() => sync(mark), AGAIN);
+      waiting = error instanceof Halted;
+      far({ state: full ? "full" : waiting ? "wifi" : "offline" });
+      if (!full && !waiting) timer = setTimeout(() => sync(mark), AGAIN);
     });
     return running;
   }
 
-  async function runNative(signal, mark) {
-    if (signal.aborted) return;
-    native.sync();
-    for (const edge of await sizesKept()) await dropSize(edge); // from before the page knew of the app
-    if (wanted()) await listAll(signal, mark);
-  }
-
   async function run(signal, mark) {
     if (signal.aborted) return;
-    const level = wanted();
+    const level = store.level();
     show({ level });
-    for (const edge of await sizesKept()) if (edge > level) await dropSize(edge);
-    resized();
-    if (!level) return show({ state: "", done: 0, total: 0 });
-    const all = await read(signal);
-    const work = [];
-    let done = 0;
-    let total = 0;
-    for (const { edge, bytes, photos } of all) {
-      if (edge > level || !photos.length) continue;
-      const { folder, packs } = await openSize(edge, { create: true });
-      const there = await packsIn(folder);
-      const { good, missing } = owed(photos, packs.filter(({ name }) => there.has(name)));
-      for (const { name } of good) there.delete(name);
-      // Dropped, or never written down by a page that was closed. Before the index, which a full phone
-      // has no room for until they are gone.
-      await remove(folder, there);
-      if (good.length < packs.length) await writeIndex(folder, good);
-      const size = { folder, packs: good };
-      const each = bytes / photos.length;
-      total += bytes;
-      done += each * (photos.length - missing.length);
-      for (const list of batches(missing, atOnce(edge))) work.push({ size, edge, list, each });
-    }
-    resized();
-    if (signal.aborted) return;
-    const left = total - done;
-    const sizes = new Set(work.map(({ size }) => size));
-    let noted = performance.now();
-    show({ done, total, state: work.length ? "working" : "kept" });
+    const bring = await store.settle({ signal, read, show: far, again: () => sync(), wifi });
+    if (!level || signal.aborted) return;
     if (metered()) {
-      if (work.length) throw new Halted();
+      if (bring) throw new Halted();
       waiting = listsOwed(mark); // for Wi-Fi, though there is nothing to say about it
       return;
     }
-    // Not asked first whether it fits: Chrome's `estimate()` says 10 GiB are left on any phone, so that
-    // nobody is told apart by it. A write that does not fit says so.
-    const lock = left > LONG ? await stayOn() : null;
-    try {
-      await listAll(signal, mark);
-      const halted = new AbortController();
-      const until = AbortSignal.any([signal, halted.signal]);
-      const next = async () => {
-        for (let job; !until.aborted && (job = work.shift()); ) {
-          if (metered()) throw new Halted();
-          if (wanted() !== level) return void sync(); // chosen in another tab, which goes first
-          await bring(job, until);
-          done += job.each * job.list.length;
-          if (!until.aborted) show({ done });
-          if (performance.now() - noted < NOTED) continue;
-          noted = performance.now();
-          await write(job.size);
-        }
-      };
-      // When one fails the others stop, and are waited for: they may be in the middle of a pack.
-      let failed = null;
-      const stop = (error) => {
-        failed ??= error;
-        halted.abort();
-      };
-      await Promise.all(Array.from({ length: REQUESTS }, () => next().catch(stop)));
-      for (const size of sizes) await write(size).catch(() => {}); // signed out, or no room
-      if (failed) throw failed;
-    } finally {
-      lock?.release().catch(() => {});
-    }
-    if (!signal.aborted) show({ state: "kept", done: total });
-  }
-
-  async function write({ folder, packs }) {
-    await writeIndex(folder, packs);
-    resized();
-  }
-
-  let packed = 0;
-
-  async function bring({ edge, size, list }, signal) {
-    const answer = await fetch(`/many/${nameOf(edge)}/${list.join(",")}`, { signal });
-    if (!answer.ok) throw new Error(`/many ${answer.status}`);
-    const body = new Uint8Array(await answer.arrayBuffer());
-    const found = apart(body);
-    // One cut short would be taken for photographs that are not there.
-    if (found.length !== list.length) throw new Error("/many was cut short");
-    // One that is not to be had is asked for again next time: the next backup may bring it.
-    const here = found.flatMap((at, i) => (at ? [{ s: list[i], bytes: body.subarray(...at) }] : []));
-    if (!here.length || signal.aborted) return;
-    const name = `${Date.now().toString(36)}-${packed++}`;
-    await writePack(size.folder, name, new Blob(here.map(({ bytes }) => bytes)));
-    size.packs.push({ name, ids: here.map(({ s }) => s), sizes: here.map(({ bytes }) => bytes.length) });
+    await listAll(signal, mark);
+    await bring?.();
   }
 
   const listsFor = (mark) => `${mark} ${JSON.stringify(views().map((page) => page(null)))}`;
@@ -210,7 +138,7 @@ export function createKeeper({ onState, onSaid, views }) {
     const which = listsFor(mark);
     for (const page of views()) {
       for (let cursor = null; ; ) {
-        if (metered()) throw new Halted();
+        wifi();
         const answer = await fetch(page(cursor), { signal, priority: "low", headers: { [LISTED]: "1" } });
         if (!answer.ok) throw new Error(`the lists ${answer.status}`);
         cursor = (await answer.json()).next;
@@ -218,14 +146,6 @@ export function createKeeper({ onState, onSaid, views }) {
       }
     }
     localStorage.setItem(VIEWS_KEY, which);
-  }
-
-  async function stayOn() {
-    try {
-      return await navigator.wakeLock?.request("screen");
-    } catch {
-      return null; // the battery is low
-    }
   }
 
   const goOn = () => {
@@ -236,8 +156,8 @@ export function createKeeper({ onState, onSaid, views }) {
   return {
     /** `install` is whether to have `sw.js` here, where it may not be yet. */
     async start(install) {
-      if (native) window.addEventListener("photosapp", (event) => show(/** @type {CustomEvent} */ (event).detail));
-      show(native ? JSON.parse(native.told()) : {});
+      if (store.follow) store.follow(show);
+      else show({});
       navigator.serviceWorker.addEventListener("message", ({ data }) => (data.news ? check() : onSaid(data)));
       document.addEventListener("visibilitychange", goOn);
       window.addEventListener("online", goOn);
@@ -253,11 +173,10 @@ export function createKeeper({ onState, onSaid, views }) {
     look: () => (state.offers ? null : read().catch(() => {})),
     /** Keep this size and everything smaller, or 0 for nothing. */
     keep(level) {
-      if (native) native.keep(nameOf(level));
-      else localStorage.setItem(KEY, String(level));
+      store.choose(level);
       localStorage.removeItem(VIEWS_KEY);
-      if (level && !native) navigator.storage?.persist?.(); // or a phone short of room may clear it
-      show({ level, ...(!native && { state: level ? "working" : "" }) });
+      show({ level });
+      far({ state: level ? "working" : "" });
       return worker() && level ? check() : sync();
     },
     /** After a sign-out that did not go through. */
@@ -266,8 +185,8 @@ export function createKeeper({ onState, onSaid, views }) {
      * they do if `sw.js` is there to lock them. */
     halt() {
       halt.abort();
-      if (navigator.onLine) native?.lock(); // without a connection nobody is signed out
-      return wanted() > 0 && Boolean(worker());
+      if (navigator.onLine) store.lock?.(); // without a connection nobody is signed out
+      return store.level() > 0 && Boolean(worker());
     },
   };
 }
