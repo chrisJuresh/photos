@@ -233,8 +233,8 @@ restart to pick up changed Python.
 
 ### Leave `development` ready to release
 
-Whoever lands on `development` checks then that it can be released, so that a release is only
-waiting for CI and merging. Give a tricky judgment like this one to an Opus 5.6 agent
+Whoever lands on `development` releases it straight after (see Releasing), so check before landing
+that it can be. Give a tricky judgment like this one to an Opus 5.6 agent
 (`model: "opus"`): the question and the code, not your own answer.
 
 Before landing a change to what the server runs or is built from (`photolib/`, `ui/`,
@@ -250,19 +250,24 @@ worktree, which includes what else is waiting to be released:
 - Is there a step for the owner, such as `python -m photolib.publish site`?
 
 Fix what it finds, and put any step for the owner in the PR. After landing, wait for
-`development`'s run to pass; if it fails, fix that too.
+`development`'s run to pass; if it fails, fix that too. Then release it.
 
 ## Releasing
 
-A merge into `main` puts the gallery's code on https://gallery.chrisj.uk. Release only when the
-owner asks. `development` is tested by the same workflow (`.github/workflows/release.yml`), so wait
-for its run to pass first, and merge without deleting `development`:
+A merge into `main` puts the gallery's code on https://gallery.chrisj.uk. Every session
+releases what it landed on `development`, by itself: the owner has said so for good and is not to be
+asked. Only something that would break the site, or needs a step of the owner's first, holds it back,
+and then say what. `development` is tested by the same workflow (`.github/workflows/release.yml`), so
+wait for its run to pass first, and merge the commit that passed, without deleting `development`:
 
 ```bash
 gh pr create --base main --head development --title "Release <date>" --body "<what is in it>"
 gh pr checks <n> --watch
-gh pr merge <n> --merge
+gh pr merge <n> --merge --match-head-commit <sha>
 ```
+
+If a release is open already, use that one. If `development` has moved on, whoever moved it releases
+yours with theirs, unless that session has ended: then wait for the new run and release both.
 
 GitHub then tests `main`, sends the image to its registry, and waits for the site to say it runs
 that commit. The server fetches it within two minutes and goes back to the last one if it does not
