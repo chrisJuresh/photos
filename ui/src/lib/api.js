@@ -119,8 +119,8 @@ export const api = {
   faces: (params) => get("/api/people/faces", params),
   name: (answer) => post("/api/people", answer),
 
-  // The grid's: who is in these photographs, that somebody is in none of them, and never mind.
-  whoIn: (photos) => post("/api/people/photos", { action: "who", photos }),
+  // The grid's, on both sites: who is in these photographs, that somebody is in none of them, and never mind.
+  whoIn: (photos) => post("/api/people/in", { photos }),
   notIn: (person, photos) => post("/api/people/photos", { action: "not", person, photos }),
   undoNotIn: (undo) => post("/api/people/photos", undo),
 
@@ -133,6 +133,11 @@ export const api = {
 
   // The hosted site's: leave these photographs out of everything, or put them back.
   takeOut: (photos, out) => post("/api/take-out", { photos, out }),
+
+  // The hosted site's: who else may see some of it, how many photographs some people are in, and a change.
+  accounts: () => get("/api/accounts"),
+  accountPhotos: (person) => get("/api/accounts/count", { person }),
+  account: (change) => post("/api/accounts", change),
 
   // The hosted site's. Its answer has the browser drop every picture it has. On a phone that keeps
   // some they stay, and `sw.js` locks them.

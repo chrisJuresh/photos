@@ -3,9 +3,10 @@
 //
 //   node tests/keeping.mjs browser ORIGIN COOKIE
 //   node tests/keeping.mjs app ORIGIN COOKIE JAVA CLASSES FOLDER
+//   node tests/keeping.mjs app-1 ORIGIN COOKIE JAVA CLASSES FOLDER
 //
-// In the second the page is in the Android app: its Java keeps the pictures and answers for them, and what is
-// Android's own in `App.java` is played here. A line of JSON is asked and one is answered.
+// In the last two the page is in the Android app, as it is now and in its first version: its Java keeps the pictures
+// and answers for them, and what is Android's own in `App.java` is played here. A line of JSON is asked and one is answered.
 
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -54,7 +55,7 @@ const asRequest = (what, options) => (what instanceof Request ? what : new Reque
 async function outside(what, options) {
   const request = asRequest(what, options);
   const { pathname } = new URL(request.url);
-  if (way === "app" && request.method === "GET" && !app.locked && net.cookie) {
+  if (way !== "browser" && request.method === "GET" && app.open()) {
     const here = await app.ask(`answer ${pathname} ${!net.online}`);
     if (here !== "none") return new Response(Buffer.from(here, "hex"));
   }
@@ -154,7 +155,15 @@ async function inside(what, options) {
 
 // --- the app -----------------------------------------------------------------
 
-const app = { locked: false, level: "0", busy: Promise.resolve() };
+const first = way === "app-1";
+const app = {
+  level: "0",
+  busy: Promise.resolve(),
+  whose: "",
+  minded: "", // the session the server said whose it is
+  locked: "", // the first version's: the session that was signed out of
+  open: () => Boolean(net.cookie) && (first ? net.cookie !== app.locked : net.cookie === app.minded),
+};
 
 /** `App.java`, but for the jobs. Its `look` is this `sync`. */
 function startApp() {
@@ -170,9 +179,25 @@ function startApp() {
     told = { state, done: Number(done), total: Number(total) };
     dispatchEvent(Object.assign(new Event("photosapp"), { detail: told }));
   };
+  const mind = async () => {
+    const { cookie } = net;
+    if (!cookie || !net.online) return;
+    const answer = await server(asRequest("/api/mark", { headers: first ? {} : { "X-Who": "1" } }));
+    if (!answer.ok) return;
+    if (first) return void (app.locked = "");
+    const { who = "" } = await answer.json();
+    if (who !== app.whose) {
+      await app.ask("drop 0");
+      if ((await app.ask("empty")) !== "true") return;
+      app.whose = who;
+      show("", 0, 0);
+    }
+    app.minded = cookie;
+  };
   const look = async () => {
-    if (app.locked && net.online && (await server(asRequest("/api/mark"))).ok) app.locked = false;
-    if (app.level === "0" || app.locked) return show("", 0, 0);
+    if (!app.open()) await mind();
+    if (app.level === "0") return show("", 0, 0);
+    if (!app.open()) return;
     show("working");
     const requests = net.online && net.wifi ? 1e6 : 0;
     const cookie = net.cookie && `__Host-photos=${net.cookie}`;
@@ -180,7 +205,7 @@ function startApp() {
     show(end.toLowerCase(), done, total);
   };
   const next = (work) => (app.busy = app.busy.then(work));
-  // What version 1 of the app has. A page that asks an older app for more than it has fails here.
+  // A page that asks an older app for more than it has fails here.
   has("photosApp", Object.freeze({
     told: () => JSON.stringify(told),
     level: () => app.level,
@@ -190,8 +215,9 @@ function startApp() {
       next(() => app.ask(`drop ${level}`)).then(() => next(look));
     },
     sync: () => next(look),
-    lock: () => (app.locked = true),
+    lock: () => void Object.assign(app, { locked: net.cookie, minded: "" }),
     over: () => {},
+    ...(first ? {} : { version: () => 2 }),
   }));
 }
 
@@ -228,7 +254,7 @@ has("navigator", {
 });
 
 worker();
-if (way === "app") startApp();
+if (way !== "browser") startApp();
 const { canKeep, createKeeper } = await import(new URL("lib/keeper.js", LIB));
 const { STAY, edgeOf } = await import(new URL("lib/kept.js", LIB));
 if (!canKeep()) throw new Error("nothing can be kept");

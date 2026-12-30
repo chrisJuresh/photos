@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 import pytest
 import synthetic
 
-from photolib import db, hosted, publish, sealed, taken_out
+from photolib import answers, db, hosted, names, publish, sealed, taken_out, triage_api
 from photolib.backup_target import LocalTarget
 
 ORIGIN = "https://gallery.test"
@@ -69,8 +69,8 @@ class Site:
         sent = {"Origin": ORIGIN, "Content-Type": "application/x-www-form-urlencoded", **headers}
         return self.ask("POST", "/login", body=urlencode({"username": "photos", "password": password}).encode(), **sent)
 
-    def cookie(self) -> str:
-        return re.match(rf"{hosted.COOKIE}=([^;]+);", self.sign_in().getheader("Set-Cookie"))[1]
+    def cookie(self, password: str = PASSWORD) -> str:
+        return re.match(rf"{hosted.COOKIE}=([^;]+);", self.sign_in(password).getheader("Set-Cookie"))[1]
 
 
 @pytest.fixture
@@ -87,7 +87,8 @@ def everything(site) -> list[str]:
         "/bundle.js", "/bundle.css", "/api/photos", "/api/photos?stack=on", "/api/facets",
         "/api/day?day=2024-01-01", f"/p/384/{site.sha}", f"/p/full/{site.sha}", "/index.html", "/data/key.json",
         "/cards.js", f"/cards/{site.sha}", "/sw.js", f"/many/384/{site.sha}", f"/many/full/{site.sha}",
-        "/api/pictures", "/api/mark",
+        "/api/pictures", "/api/mark", "/api/accounts", "/api/accounts/count?person=1",
+        "/api/people", "/api/people/faces?person=1", "/f/1",
     ]
 
 
@@ -101,7 +102,7 @@ def test_without_the_password_there_is_only_the_sign_in_page(site):
             assert answer.body == b'{"error":"session"}'
     page = site.ask("GET", "/login")
     assert page.status == 200 and b"password" in page.body
-    assert site.server._conn is None  # nothing has been decrypted for any of that
+    assert not site.server.libraries  # nothing has been decrypted for any of that
 
 
 def test_nothing_on_the_servers_disk_can_be_read(site):
@@ -275,6 +276,20 @@ def test_wrong_passwords_are_refused_and_then_not_even_tried(site, monkeypatch):
     monkeypatch.undo()
 
 
+def test_an_address_out_of_tries_is_not_waited_for(site):
+    for _ in range(hosted.TRIES):
+        site.sign_in("wrong wrong wrong")
+    head = (b"POST /login HTTP/1.1\r\nHost: gallery.test\r\nOrigin: https://gallery.test\r\n"
+            b"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 500\r\n\r\npass")
+    started = time.monotonic()
+    assert raw(site, head).startswith(b"HTTP/1.1 429")
+    assert time.monotonic() - started < hosted.FORM_SECONDS / 2
+
+
+def test_a_session_that_ran_out_leaves_no_picture_in_the_browser(site):
+    assert site.ask("GET", "/login").getheader("Clear-Site-Data") == '"cache"'
+
+
 def test_one_address_does_not_lock_out_another(site):
     for _ in range(hosted.TRIES):
         site.server.tries.missed({"2001:db8:0:1::/64": hosted.TRIES})
@@ -334,9 +349,9 @@ def test_the_decrypted_catalogue_is_dropped_when_nobody_is_there(site):
     cookie = site.cookie()
     site.ask("GET", "/api/facets", cookie=cookie)
     site.server.forget()
-    assert site.server._conn is not None
+    assert site.server.libraries
     site.server.forget(idle=0)
-    assert site.server._conn is None and site.server._facets is None
+    assert not site.server.libraries
     assert site.ask("GET", "/api/facets", cookie=cookie).status == 200
 
 
@@ -376,6 +391,7 @@ def raw(site, data: bytes, wait: float = 5) -> bytes:
     b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nContent-Length: 0\r\nContent-Length: %d\r\n\r\n",
     b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nTransfer-Encoding: chunked\r\nX: %d\r\n\r\n",
     b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nnonsense\r\nContent-Length: %d\r\n\r\n",
+    b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nX: a\r\r\nContent-Length: %d\r\n\r\n",
     b"POST /logout HTTP/1.1\r\nHost: gallery.test\r\nOrigin: https://gallery.test\r\nContent-Length: %d\r\n\r\n",
 ])
 def test_a_request_cannot_hide_another_inside_it(site, how):
@@ -522,8 +538,240 @@ def test_without_a_place_to_keep_it_nothing_can_be_taken_out(site):
     cookie = site.cookie()
     assert b'data-hosted="out"' in site.ask("GET", "/", cookie=cookie).body
     without = hosted.HostedServer(("127.0.0.1", 0), site.data, site.sessions, [ORIGIN])
-    assert b'data-hosted=""' in without.assets["/"][0]
+    assert b'data-hosted=""' in without.page
     without.server_close()
     site.server.out = None
     assert take_out(site, cookie, [site.sha]).status == 404
     assert listed(site, cookie)
+
+
+# --- who is who -----------------------------------------------------------------
+
+
+@pytest.fixture
+def known(site):
+    """Ann in the first three photographs and Bob in the third, a friend nobody has named in the
+    next two, and a stranger."""
+    conn = site.conn = db.connect(site.catalog, site.state)
+    site.ann, site.bob = (conn.execute("INSERT INTO state.person (name, created_at) VALUES (?, 'now')", (name,)).lastrowid
+                          for name in ("Ann", "Bob"))
+    site.full = [row[1] for row in site.rows]
+    site.shas = [sha[: publish.SHORT] for sha in site.full]
+    for spot, (at, person, grp, friend) in enumerate((
+            (0, site.ann, 1, 0), (1, site.ann, 1, 0), (2, site.ann, 1, 0), (2, site.bob, 2, 0),
+            (3, None, 5, 1), (4, None, 5, 1), (5, None, 7, 0))):
+        conn.execute("INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, person, sure, grp, friend)"
+                     " VALUES (?, ?, 0, 0, .1, .1, 1, 20, x'', ?, ?, .3, ?, ?)",
+                     (site.full[at], spot, b"face %d" % spot, person, grp, friend))
+    site.publish()
+    publish.crops(conn, site.key, site.data, make=True)
+    yield site
+    conn.close()
+
+
+def post(site, cookie: str | None, route: str, payload, **headers):
+    sent = {"Origin": ORIGIN, "Content-Type": "application/json", **headers}
+    return site.ask("POST", f"/api/people{route}", cookie=cookie, body=json.dumps(payload).encode(), **sent)
+
+
+def said(site, cookie, payload, route="") -> dict:
+    answer = post(site, cookie, route, payload)
+    assert answer.status == 200, answer.body
+    return json.loads(answer.body)
+
+
+def page(site, cookie) -> dict:
+    return json.loads(site.ask("GET", "/api/people", cookie=cookie).body)
+
+
+def faces(site, cookie, **of) -> dict:
+    return json.loads(site.ask("GET", f"/api/people/faces?{urlencode(of)}", cookie=cookie).body)
+
+
+def named(site, cookie) -> dict[str, int]:
+    return {one["name"]: one["photos"] for one in page(site, cookie)["people"]}
+
+
+def home(site) -> None:
+    """What Apply to grid and then a backup do."""
+    writer = triage_api.writer(site.state)
+    answers.bring(writer, site.conn, answers.read(site.out, site.key))
+    writer.close()
+    site.publish()
+
+
+def test_the_people_page_is_the_one_at_home(known):
+    cookie = known.cookie()
+    assert known.ask("GET", "/people", cookie=cookie).body == known.ask("GET", "/", cookie=cookie).body
+    told = page(known, cookie)
+    assert told["ready"] and not told["matching"] and not told["failed"]
+    assert told["people"] == names.everybody(known.conn) and told["groups"] == names.groups(known.conn)
+    assert [group["friend"] for group in told["groups"]] == [True, False]
+    of = faces(known, cookie, person=known.ann)
+    assert [one["s"] for one in of["faces"]] == known.shas[:3] and of["wrong"] == []
+    assert len(faces(known, cookie, grp=5)["faces"]) == 2
+    assert known.ask("GET", "/api/people/faces?person=x", cookie=cookie).status == 400
+    # A picture of each, which on the disk says nothing.
+    first = of["faces"][0]["id"]
+    got = known.ask("GET", f"/f/{first}", cookie=cookie)
+    assert (got.status, got.body, got.getheader("Content-Type")) == (200, b"face 0", "image/webp")
+    assert known.ask("GET", "/f/999", cookie=cookie).status == 404
+    assert not any(b"face 0" in path.read_bytes() for path in known.data.rglob("*") if path.is_file())
+    assert known.ask("GET", "/people").getheader("Location") == "/login"
+    for path in ("/api/people", f"/api/people/faces?person={known.ann}", f"/f/{first}"):
+        assert known.ask("GET", path).status == 401
+
+
+def test_every_answer_shows_at_once_and_is_kept_encrypted(known):
+    cookie = known.cookie()
+    before = known.ask("GET", "/api/photos", cookie=cookie).getheader("ETag")
+    cat = said(known, cookie, {"action": "name", "name": " Cat  Smith", "grp": 5})["person"]
+    assert named(known, cookie) == {"Ann": 3, "Bob": 1, "Cat Smith": 2}
+    assert listed(known, cookie, f"&person={cat}") == set(known.shas[3:5])
+    assert known.ask("GET", "/api/photos", cookie=cookie, If_None_Match=before).status == 200
+    held = (known.out / answers.FILE).read_bytes()
+    assert not any(secret in held for secret in (b"Cat", known.shas[3].encode()))
+
+    # One face is not them, and is somebody known, by a name in other letters.
+    [one, two] = [face["id"] for face in faces(known, cookie, person=cat)["faces"]]
+    said(known, cookie, {"action": "not", "person": cat, "faces": [one]})
+    assert [face["id"] for face in faces(known, cookie, person=cat)["wrong"]] == [one]
+    assert said(known, cookie, {"action": "name", "name": "ann", "faces": [one]}) == {"person": known.ann}
+    said(known, cookie, {"action": "yes", "person": cat, "faces": [two]})
+    said(known, cookie, {"action": "nobody", "grp": 7})
+    assert page(known, cookie)["groups"] == []
+    assert named(known, cookie) == {"Ann": 4, "Bob": 1, "Cat Smith": 1}
+    # Two are one, with all that was matched to either.
+    assert said(known, cookie, {"action": "rename", "person": known.ann, "name": "Bob"}) == {"person": known.bob}
+    assert named(known, cookie) == {"Bob": 4, "Cat Smith": 1}
+    said(known, cookie, {"action": "rename", "person": cat, "name": "Kat"})
+    said(known, cookie, {"action": "forget", "person": known.bob})
+    known.server.forget(idle=0)
+    assert named(known, known.cookie()) == {"Kat": 1}
+
+
+def test_what_was_answered_there_comes_home_and_the_server_forgets_it(known):
+    cookie = known.cookie()
+    cat = said(known, cookie, {"action": "name", "name": "Cat", "grp": 5})["person"]
+    said(known, cookie, {"action": "rename", "person": cat, "name": "Kat"})
+    said(known, cookie, {"action": "not", "person": known.ann, "photos": known.shas[:2]}, "/photos")
+    there = page(known, cookie)
+    home(known)
+    here = page(known, cookie)
+    assert named(known, cookie) == {"Ann": 1, "Bob": 1, "Kat": 2}
+    assert [{**one, "id": 0} for one in there["people"]] == [{**one, "id": 0} for one in here["people"]]
+    assert names.everybody(known.conn) == here["people"]
+    assert max(one["id"] for one in here["people"]) < answers.THERE <= cat
+    assert answers.read(known.out, known.key) == []
+
+    # One given after home asked is still there after the next catalogue.
+    writer = triage_api.writer(known.state)
+    said(known, cookie, {"action": "forget", "person": known.bob})
+    entries = answers.read(known.out, known.key)
+    said(known, cookie, {"action": "nobody", "grp": 7})
+    answers.bring(writer, known.conn, entries)
+    writer.close()
+    known.publish()
+    assert named(known, cookie) == {"Ann": 1, "Kat": 2} and not any(g["grp"] == 7 for g in page(known, cookie)["groups"])
+    assert [one["action"] for one in answers.read(known.out, known.key)] == ["nobody"]
+
+
+def test_who_somebody_is_by_now_is_known_on_both_sides(known):
+    """Home renames, joins and numbers people between one catalogue and the next."""
+    cookie, conn = known.cookie(), known.conn
+    writer = triage_api.writer(known.state)
+    cat = said(known, cookie, {"action": "name", "name": "Cat", "grp": 5})["person"]
+    answers.bring(writer, conn, answers.read(known.out, known.key))
+    names.apply(writer, conn, {"action": "rename", "person": known.bob, "name": "Robert"})
+    # The site has heard of none of it.
+    said(known, cookie, {"action": "rename", "person": cat, "name": "Kat"})
+    said(known, cookie, {"action": "name", "name": "bob", "grp": 7})
+    known.publish()
+    assert named(known, cookie) == {"Ann": 3, "Kat": 2, "Robert": 2}
+    # A page still open has the number from before.
+    said(known, cookie, {"action": "not", "person": cat, "photos": known.shas[3:4]}, "/photos")
+    names.apply(writer, conn, {"action": "rename", "person": known.bob, "name": "Ann"})
+    known.publish()  # nobody is matched here, so only what was said of Robert is Ann's
+    said(known, cookie, {"action": "yes", "person": known.bob, "faces": [7]})
+    writer.close()
+    there = named(known, cookie)
+    home(known)
+    assert named(known, cookie) == there == {"Ann": 4, "Kat": 1}
+    assert answers.read(known.out, known.key) == []
+
+
+def test_an_answer_that_makes_no_sense_does_not_stop_the_site(known):
+    cookie = known.cookie()
+    said(known, cookie, {"action": "nobody", "grp": 7})
+    [one] = answers.read(known.out, known.key)
+    assert said(known, cookie, {"action": "undo", "of": one["id"]}, "/photos") == {}
+    assert named(known, cookie) == {"Ann": 3, "Bob": 1}
+
+
+def test_somebody_is_taken_off_photographs_and_can_be_put_back(known):
+    cookie, shas = known.cookie(), known.shas
+    who = said(known, cookie, {"photos": shas[1:4]}, "/in")
+    assert [(one["name"], one["photos"]) for one in who["people"]] == [("Ann", 2), ("Bob", 1)]
+    assert known.ask("GET", f"/f/{who['people'][0]['face']}", cookie=cookie).status == 200
+
+    first = said(known, cookie, {"action": "not", "person": known.ann, "photos": shas[:1]}, "/photos")
+    both = said(known, cookie, {"action": "not", "person": known.ann, "photos": shas[:4]}, "/photos")
+    assert (first["photos"], both["photos"]) == (1, 2)
+    assert listed(known, cookie, f"&person={known.ann}") == set() and listed(known, cookie, f"&person={known.bob}") == {shas[2]}
+    assert len(listed(known, cookie)) == 30
+    # Undoing one leaves the one before it.
+    assert said(known, cookie, both["undo"], "/photos") == {}
+    assert listed(known, cookie, f"&person={known.ann}") == set(shas[1:3])
+    # Once home has had it, home undoes it.
+    home(known)
+    said(known, cookie, first["undo"], "/photos")
+    home(known)
+    assert listed(known, cookie, f"&person={known.ann}") == set(shas[:3])
+
+
+def test_only_somebody_signed_in_asks_or_says_who_is_who(known):
+    cookie = known.cookie()
+    good = {"": {"action": "name", "name": "Cat", "grp": 5}, "/in": {"photos": known.shas[:1]},
+            "/photos": {"action": "not", "person": known.ann, "photos": known.shas[:1]}}
+    for route, payload in good.items():
+        assert post(known, None, route, payload).status == 401
+        assert post(known, cookie, route, payload, Origin="https://evil.test").status == 403
+        assert post(known, cookie, route, [1]).status == 400
+    for photos in ("all", ["x"], [1], None, known.full[:1]):
+        for route in ("/in", "/photos"):
+            assert post(known, cookie, route, {**good["/photos"], "photos": photos}).status == 400
+    for route, wrong in (
+        ("/photos", {"person": 99}), ("/photos", {"person": "1"}), ("/photos", {"action": "name"}),
+        ("/photos", {"action": "undo"}), ("/photos", {"action": "undo", "of": [1]}),
+        ("", {"action": "burn"}), ("", {"name": " "}), ("", {"grp": 99}), ("", {"action": "nobody", "grp": None}),
+        ("", {"action": "yes", "person": known.ann}), ("", {"action": "yes", "person": known.ann, "faces": [99]}),
+        ("", {"action": "forget", "person": 99}), ("", {"action": "rename", "person": known.ann, "name": 3}),
+    ):
+        assert post(known, cookie, route, {**good[route], **wrong}).status == 400, wrong
+    assert not list(known.out.iterdir())
+    known.server.out = None
+    assert all(post(known, cookie, route, payload).status == 404 for route, payload in good.items())
+
+
+def test_a_site_published_before_the_faces_were_sent_can_still_take_somebody_off(known, monkeypatch):
+    old = "known (id INTEGER PRIMARY KEY, sha256 TEXT, spot INTEGER, person INTEGER, sure REAL, friend INTEGER, animal TEXT)"
+    monkeypatch.setattr(publish, "_TABLES", [
+        (old, "SELECT id, substr(sha256, 1, 16), NULL, person, sure, friend, animal FROM main.face WHERE person > 0")
+        if table.startswith("known ") else (table, select)
+        for table, select in publish._TABLES if not table.startswith("face_no ")])
+    known.publish()
+    cookie = known.cookie()
+    assert page(known, cookie)["ready"] is False
+    assert faces(known, cookie, person=known.ann) == {"faces": [], "wrong": []}
+    assert known.ask("GET", "/f/1", cookie=cookie).status == 404
+    assert post(known, cookie, "", {"action": "forget", "person": known.ann}).status == 400
+    assert said(known, cookie, {"photos": known.shas[:1]}, "/in")["people"][0]["face"] is None
+    done = said(known, cookie, {"action": "not", "person": known.ann, "photos": known.shas[:1]}, "/photos")
+    assert done["photos"] == 1 and listed(known, cookie, f"&person={known.ann}") == set(known.shas[1:3])
+
+
+def test_a_site_published_before_anybody_was_found_has_nobody(site):
+    cookie = site.cookie()
+    assert page(site, cookie)["ready"] is False
+    assert said(site, cookie, {"photos": [site.sha]}, "/in")["people"] == []
+    assert post(site, cookie, "/photos", {"action": "not", "person": 1, "photos": [site.sha]}).status == 400

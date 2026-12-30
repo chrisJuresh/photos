@@ -1,6 +1,7 @@
 """The photographs a phone keeps, by both of the ways there are: in the browser's own storage, and in the
 Android app. They are one page with two stores (`inbrowser.js` and `inapp.js`), and each test here is of both,
-so that neither comes to do what the other does not.
+so that neither comes to do what the other does not. The app is installed by hand and the page comes with each
+release, so its first version, which may be on the phone yet, is tested with today's page too.
 
 `keeping.mjs` is the phone. What it asks is the real site.
 """
@@ -17,16 +18,17 @@ import pytest
 from client_js import ROOT, needs_node
 from test_android import JDK, Gallery, classes  # noqa: F401  a fixture
 
-from photolib import hosted, sealed
+from photolib import accounts, hosted, sealed
 
 pytestmark = needs_node
 LIB = ROOT / "ui/src/lib"
+THEIRS = "kavu-mote-sipa-ruba"
 NO_JDK = "no JDK; android/tools.ps1 fetches one"
 
 
 class Phone:
     def __init__(self, way: str, gallery: Gallery, *app: object) -> None:
-        self.gallery = gallery
+        self.way, self.gallery = way, gallery
         origin = f"http://127.0.0.1:{gallery.server.server_address[1]}"
         self.node = subprocess.Popen(
             [shutil.which("node"), ROOT / "tests/keeping.mjs", way, origin, gallery.cookie(), *map(str, app)],
@@ -79,10 +81,10 @@ def gallery(tmp_path, monkeypatch):
     made.server.server_close()
 
 
-@pytest.fixture(params=["browser", "app"])
+@pytest.fixture(params=["browser", "app", "app-1"])
 def phone(request, gallery, tmp_path):
     app = ()
-    if request.param == "app":
+    if request.param != "browser":
         if JDK is None:
             pytest.skip(NO_JDK)
         (tmp_path / "app").mkdir()
@@ -240,6 +242,31 @@ def test_signing_out_with_no_connection_does_nothing(phone, gallery):
     assert phone.here() == kept
 
 
+def test_somebody_else_who_signs_in_gets_none_of_it(phone, gallery):
+    phone.do("keep", level="768")
+    phone.do("signOut")
+    with sqlite3.connect(gallery.catalog) as conn:
+        conn.execute("ATTACH ? AS state", (str(gallery.state),))
+        ann = conn.execute("INSERT INTO state.person (name, created_at) VALUES ('Ann', 'now')").lastrowid
+        conn.executemany(
+            "INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, person, sure)"
+            " VALUES (?, 1, .1, .1, .1, .1, 1, 20, x'0102', x'0304', ?, .6)",
+            [(row[1], ann) for row in gallery.rows[:3]])
+    conn.close()
+    gallery.publish()
+    accounts.save(gallery.out, gallery.key, accounts.Account("ab" * 8, "Them", (ann,), False, "2026-12-30"), THEIRS)
+    phone.do("signIn", cookie=gallery.cookie(THEIRS))
+    assert not phone.do("look")["signedOut"]
+    theirs = set(gallery.photos[:3])
+    # The first version of the app cannot tell them apart, so the page has it drop everything.
+    assert phone.here() == ({} if phone.way == "app-1" else {edge: theirs for edge in (160, 384, 768)})
+    phone.do("signOut")
+    phone.do("signIn", cookie=gallery.cookie())
+    phone.do("look")
+    if phone.way != "app-1":
+        assert phone.here() == {edge: set(gallery.photos) for edge in (160, 384, 768)}
+
+
 def test_both_offer_the_same(phone, gallery):
     offers = phone.do("offers")["offers"]
     assert [edge for edge, _ in offers] == [384, 768, 1536, "full"]
@@ -265,7 +292,7 @@ def test_the_app_offers_what_the_page_asks_of_it():
     offered = set(re.findall(r"@JavascriptInterface\s+public \w+ (\w+)\(", shell))
     typed = re.search(r"@type \{\{(.*?)\}", page, re.S)[1]
     assert set(re.findall(r"(\w+)\??: \(", typed)) == offered
-    # What the first version has, which may be on the phone yet: none of it is taken away.
+    # What the first version has: none of it is taken away.
     assert offered >= {"told", "level", "keep", "sync", "lock", "over"}
 
 

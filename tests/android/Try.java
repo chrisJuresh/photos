@@ -34,12 +34,14 @@ final class Try {
                             kept.dropAbove(Kept.edgeOf(ask[1]));
                             yield "";
                         }
+                        case "empty" -> String.valueOf(kept.empty());
                         case "reopen" -> {
                             kept = new Kept(root);
                             yield "";
                         }
                         case "once" -> String.valueOf(Keeper.atOnce(Kept.edgeOf(ask[1])));
                         case "run" -> run(kept, root, ask);
+                        case "get" -> new String(site(ask[1], ask[2], new int[] {1}).get(ask[3], new Halt()), StandardCharsets.UTF_8);
                         default -> throw new IllegalArgumentException(line);
                     };
             System.out.println("= " + said);
@@ -50,7 +52,17 @@ final class Try {
     private static String run(Kept kept, File root, String[] ask) throws Exception {
         long[] far = {0, 0};
         int[] left = {Integer.parseInt(ask[4])}; // requests before the Wi-Fi goes
-        Site site = new Site(ask[5], "try", () -> ask[6].isEmpty() ? null : ask[6], url -> {
+        Site site = site(ask[5], ask[6], left);
+        Keeper.End end = new Keeper(kept, root, Long.parseLong(ask[3]), 1)
+                .run(Kept.edgeOf(ask[1]), Long.parseLong(ask[2]), site, Try::read, new Halt(), (done, total) -> {
+                    far[0] = done;
+                    far[1] = total;
+                });
+        return end + " " + far[0] + " " + far[1];
+    }
+
+    private static Site site(String origin, String cookie, int[] left) {
+        return new Site(origin, "try", () -> cookie.isEmpty() ? null : cookie, url -> {
             synchronized (left) {
                 if (left[0]-- <= 0) throw new Site.NoWifi();
             }
@@ -58,12 +70,6 @@ final class Try {
             asked.setRequestProperty("Host", "gallery.test"); // allowed by a flag that the test gives
             return asked;
         });
-        Keeper.End end = new Keeper(kept, root, Long.parseLong(ask[3]), 1)
-                .run(Kept.edgeOf(ask[1]), Long.parseLong(ask[2]), site, Try::read, new Halt(), (done, total) -> {
-                    far[0] = done;
-                    far[1] = total;
-                });
-        return end + " " + far[0] + " " + far[1];
     }
 
     /** Only as much of the answer as there is no reader for here, by hand. */

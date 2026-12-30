@@ -8,7 +8,7 @@ from contextlib import closing
 import pytest
 import synthetic
 
-from photolib import config as config_module, db, publish, sealed, taken_out, triage_api
+from photolib import answers, config as config_module, db, names, publish, sealed, taken_out, triage_api
 from photolib.backup_target import TargetError
 from photolib.config import Config, hosted_root
 from photolib.pipeline import backup_state
@@ -178,9 +178,21 @@ def test_a_server_that_does_not_answer_does_not_stop_the_rebuild(library, tmp_pa
     root.mkdir()
     monkeypatch.setattr(backup_state, "_volume", str)  # one disk here
     taken_out.write(root, key, out(shas[1], taken_out.now()))
-    monkeypatch.setattr(taken_out, "fetch", lambda _, key: taken_out.opened(key, (root / taken_out.MARKS).read_bytes()))
+    monkeypatch.setattr(taken_out, "fetch", lambda _, name: (root / name).read_bytes() if (root / name).exists() else b"")
     assert taken_out.main() == 0
     assert decided(writer) == {shas[1]: "exclude"}
     assert len(list(config.backup_root.iterdir())) == 1
     backup_state.snapshot(config.state_db, config.backup_root)  # as Apply to grid does next, under another name
     assert taken_out.read(root, sealed.new_key()) == {}
+
+    # And who was said there not to be in one, with it.
+    person = writer.execute("INSERT INTO person (name, created_at) VALUES ('Ann', 'now')").lastrowid
+    answers.write(root, key, [{"id": "0" * 12, "at": names.clock(), "action": "not", "person": person,
+                               "photos": [shas[2][:16]]}])
+    for one in config.backup_root.iterdir():
+        one.unlink()  # they go by the second, and all of this is in one
+    assert taken_out.main() == 0
+    assert writer.execute("SELECT sha256, person FROM photo_not").fetchall() == [(shas[2], person)]
+    assert len(list(config.backup_root.iterdir())) == 1  # as it was before that
+    assert taken_out.main() == 0 and len(list(config.backup_root.iterdir())) == 1
+    assert answers.read(root, sealed.new_key()) == []

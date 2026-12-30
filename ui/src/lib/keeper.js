@@ -23,6 +23,8 @@ import { NoRoom } from "./packs.js";
  * @property {(show: (change: object) => void) => void} [follow] has it say itself how far it is. Else that is said
  *   here, and by `settle`
  * @property {() => void} [lock] somebody signs out. In a browser `sw.js` sees to it
+ * @property {(who: string) => void} [signedIn] whose session it is, "" being the owner's. In a browser `sw.js` sees
+ *   to that too
  * @property {(with_: {signal: AbortSignal, read: (signal?: AbortSignal) => Promise<any[]>,
  *   show: (change: object) => void, again: () => void, wifi: () => void}) => Promise<(() => Promise<void>) | null>} settle
  *   drops what is not to be kept any more, and gives what fetches the rest if that is for the page to do.
@@ -81,6 +83,7 @@ export function createKeeper({ onState, onSaid, views }) {
     const said = await ask();
     onSaid(said);
     if (said.signedOut) return;
+    store.signedIn?.(said.who);
     if (!said.offline) return sync(said.mark);
     checked = 0; // nothing was learnt
     if (store.level() && state.state !== "kept") far({ state: "offline" });

@@ -19,7 +19,8 @@
     GET  /people, /api/people, /api/people/faces          whose face is whose, `names`
     GET  /f/<id>                                          one face
     POST /api/people                                      the owner's answer about some
-    POST /api/people/photos                               who is in these photographs, and who is not
+    POST /api/people/in                                   who is in these photographs
+    POST /api/people/photos                               that somebody is in none of them, or never mind
     GET  /add, /api/import*, POST /api/import/*           adding photos, `import_api`
     GET  /out, /api/out?list=                             what was triaged out, `hidden`
     GET  /o/<sha256>.webp                                 one of those, and never kept
@@ -199,6 +200,8 @@ REBUILD_ROUTE = "/api/triage/rebuild"
 STACK_ROUTE = "/api/stack"
 MAX_STACK_BODY = 512 * 1024
 PEOPLE_ROUTE = "/api/people"
+WHO_ROUTE = f"{PEOPLE_ROUTE}/in"
+NOT_IN_ROUTE = f"{PEOPLE_ROUTE}/photos"
 # Put on every page of a server on a copy of the owner's state, which looks just like the real one.
 COPY_BANNER = b'<p class="copy" role="note">Test copy. Nothing you change here reaches your library.</p>'
 MAX_PEOPLE_BODY = 128 * 1024
@@ -632,84 +635,17 @@ def serves_config(roots: Roots) -> bool:
     )
 
 
-class GridServer(ThreadingHTTPServer):
-    """Threaded because keep-alive plus one thread is a hang, not a slowdown.
+class Memos:
+    """What is remembered of one tile set: its facets, and how each view counts and stacks."""
 
-    A single-threaded HTTPServer serves one connection until the *client* closes
-    it, and the handler timeout defaults to None — so the browser's first socket
-    would hold the server while the other five sat in the backlog. Turning
-    keep-alive off instead means a TCP handshake per thumbnail, which is the
-    opposite of what this step is for.
-    """
-
-    daemon_threads = True
-
-    # How many connections may wait to be accepted. The default is 5, and a page of photographs
-    # opens more than that at once: Windows refuses the rest, which the client takes for a
-    # server that has stopped, and Linux leaves them to try again a second later.
-    request_queue_size = 128
-
-    _marks: hidden.Marks | None = None  # the hosted site has none: what it has was never triaged out
-
-    # http.server sets this to 1. On Windows SO_REUSEADDR does not mean what it
-    # means on POSIX: it lets a second process bind the same address and take
-    # over connections. Silently.
-    allow_reuse_address = False
-
-    def __init__(self, address, handler, roots: Roots, spawn, rebuild=None, select=None) -> None:
-        self.roots = roots
-        self.spawn = spawn
-        self.select = select or reveal_module.select
-        # Defaulted rather than required, so every existing construction of this
-        # server keeps working — and defaulted to a job that checks it is serving
-        # the configured databases before it runs, so the ones that pass
-        # temporary roots (every test, and `--catalog`) get a refusal instead of
-        # a rebuild of the real catalog. Opting *in* to a live rebuild is a
-        # deliberate act at the call site; opting out is not something anybody
-        # has to remember.
-        self.rebuild = rebuild or rebuild_module.Rebuild(
-            permitted=lambda: serves_config(self.roots),
-            after=self.invalidate,
-        )
-        self.imports = import_api.ImportJob(
-            permitted=lambda: serves_config(self.roots), after=self.invalidate
-        )
-        self.matcher = names.Matcher(
-            permitted=lambda: serves_config(self.roots), after=self.invalidate
-        )
-        self.textures = pack.Reader(pack_root(roots.thumb_root))
-        self.large_textures = pack.Reader(pack_root(roots.thumb_root), pack.LARGE)
-        self._local = threading.local()
+    def __init__(self) -> None:
         self._facets: dict | None = None
         self._totals: dict[browse.Query, int] = {}
         self._assignments: dict[browse.Query, tuple] = {}
         self._totals_lock = threading.Lock()
-        super().__init__(address, handler)
-        self._marks = hidden.Marks(roots.catalog_db, roots.state_db, *([roots.marks_db] if roots.marks_db else []))
-        port = self.server_address[1]
-        # Literal, built after binding. The Origin check compares against this
-        # too and never derives an expected origin from the Host header, which
-        # is what v1 did and what only worked because a host check ran first.
-        self.allowed_hosts = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
-        self.allowed_origins = frozenset({f"http://127.0.0.1:{port}", f"http://localhost:{port}"})
 
     def connection(self) -> sqlite3.Connection:
-        """This thread's read-only connection, opened on first use.
-
-        Per-thread rather than pooled or shared: a connection never crosses a
-        thread, which settles the sqlite thread-safety question instead of
-        arguing about it. The /t/ route never calls this, so the handful of
-        threads that exist because of thumbnails never open the database.
-        """
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = db.connect(self.roots.catalog_db, self.roots.state_db, read_only=True)
-            conn.execute("PRAGMA query_only = ON")
-            # Read from the system's own copy of the file. SQLite's 2 MB cache holds far less
-            # than one pass over the tiles, and every connection would start with it empty.
-            conn.execute(f"PRAGMA mmap_size = {MMAP_BYTES}")
-            self._local.conn = conn
-        return conn
+        raise NotImplementedError
 
     def facets(self) -> dict:
         """The filter vocabulary, built once and served from memory after.
@@ -815,6 +751,83 @@ class GridServer(ThreadingHTTPServer):
         """Forget how views stack, after the owner corrected one."""
         with self._totals_lock:
             self._assignments.clear()
+
+
+class GridServer(Memos, ThreadingHTTPServer):
+    """Threaded because keep-alive plus one thread is a hang, not a slowdown.
+
+    A single-threaded HTTPServer serves one connection until the *client* closes
+    it, and the handler timeout defaults to None — so the browser's first socket
+    would hold the server while the other five sat in the backlog. Turning
+    keep-alive off instead means a TCP handshake per thumbnail, which is the
+    opposite of what this step is for.
+    """
+
+    daemon_threads = True
+
+    # How many connections may wait to be accepted. The default is 5, and a page of photographs
+    # opens more than that at once: Windows refuses the rest, which the client takes for a
+    # server that has stopped, and Linux leaves them to try again a second later.
+    request_queue_size = 128
+
+    _marks: hidden.Marks | None = None  # the hosted site has none: what it has was never triaged out
+
+    # http.server sets this to 1. On Windows SO_REUSEADDR does not mean what it
+    # means on POSIX: it lets a second process bind the same address and take
+    # over connections. Silently.
+    allow_reuse_address = False
+
+    def __init__(self, address, handler, roots: Roots, spawn, rebuild=None, select=None) -> None:
+        self.roots = roots
+        self.spawn = spawn
+        self.select = select or reveal_module.select
+        # Defaulted rather than required, so every existing construction of this
+        # server keeps working — and defaulted to a job that checks it is serving
+        # the configured databases before it runs, so the ones that pass
+        # temporary roots (every test, and `--catalog`) get a refusal instead of
+        # a rebuild of the real catalog. Opting *in* to a live rebuild is a
+        # deliberate act at the call site; opting out is not something anybody
+        # has to remember.
+        self.rebuild = rebuild or rebuild_module.Rebuild(
+            permitted=lambda: serves_config(self.roots),
+            after=self.invalidate,
+        )
+        self.imports = import_api.ImportJob(
+            permitted=lambda: serves_config(self.roots), after=self.invalidate
+        )
+        self.matcher = names.Matcher(
+            permitted=lambda: serves_config(self.roots), after=self.invalidate
+        )
+        self.textures = pack.Reader(pack_root(roots.thumb_root))
+        self.large_textures = pack.Reader(pack_root(roots.thumb_root), pack.LARGE)
+        self._local = threading.local()
+        Memos.__init__(self)
+        ThreadingHTTPServer.__init__(self, address, handler)
+        self._marks = hidden.Marks(roots.catalog_db, roots.state_db, *([roots.marks_db] if roots.marks_db else []))
+        port = self.server_address[1]
+        # Literal, built after binding. The Origin check compares against this
+        # too and never derives an expected origin from the Host header, which
+        # is what v1 did and what only worked because a host check ran first.
+        self.allowed_hosts = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
+        self.allowed_origins = frozenset({f"http://127.0.0.1:{port}", f"http://localhost:{port}"})
+
+    def connection(self) -> sqlite3.Connection:
+        """This thread's read-only connection, opened on first use.
+
+        Per-thread rather than pooled or shared: a connection never crosses a
+        thread, which settles the sqlite thread-safety question instead of
+        arguing about it. The /t/ route never calls this, so the handful of
+        threads that exist because of thumbnails never open the database.
+        """
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = db.connect(self.roots.catalog_db, self.roots.state_db, read_only=True)
+            conn.execute("PRAGMA query_only = ON")
+            # Read from the system's own copy of the file. SQLite's 2 MB cache holds far less
+            # than one pass over the tiles, and every connection would start with it empty.
+            conn.execute(f"PRAGMA mmap_size = {MMAP_BYTES}")
+            self._local.conn = conn
+        return conn
 
     def hide(self, payload: dict) -> list[str]:
         """Mark some, or take the mark off, before another picture is sent."""
@@ -1001,8 +1014,10 @@ class GridHandler(BaseHTTPRequestHandler):
             self._fix_stack()
         elif path == PEOPLE_ROUTE:
             self._name()
-        elif path == f"{PEOPLE_ROUTE}/photos":
-            self._in_photos()
+        elif path == WHO_ROUTE:
+            self._who_in()
+        elif path == NOT_IN_ROUTE:
+            self._not_in()
         elif path == OUT_ROUTE:
             self._hide()
         elif path == REBUILD_ROUTE:
@@ -1042,12 +1057,17 @@ class GridHandler(BaseHTTPRequestHandler):
             (("Content-Type", content_type), ("Cache-Control", "no-cache")),
         )
 
+    @property
+    def library(self) -> Memos:
+        """What this request is about. `photolib.hosted` has one for each account."""
+        return self.server
+
     def _photos(self, query: str) -> None:
         params = parse_qs(query, keep_blank_values=True)
         try:
             limit = parse_limit(params.get("limit", []))
             view = browse.parse(params, kinds=parse_kinds(params.get("kind", [])))
-            if view.people and not names.ready(self.server.connection()):
+            if view.people and not names.ready(self.library.connection()):
                 raise browse.BadFilter("person")
             cursor = browse.parse_cursor(
                 view.ordering, params.get("before", []), params.get("before_id", [])
@@ -1057,15 +1077,15 @@ class GridHandler(BaseHTTPRequestHandler):
             self._fail(400, exc.field)
             return
         payload = page(
-            self.server.connection(),
+            self.library.connection(),
             view,
             cursor,
             limit,
-            total=self.server.total(view),
+            total=self.library.total(view),
             # Only when stacking is on: a reader who has not turned it on never
             # pays for the pass, and an unstacked page is a keyset read as before.
             assignment=(
-                self.server.assignment(view) if view.stack else None
+                self.library.assignment(view) if view.stack else None
             ),
         )
         self._json(200, self._told(payload, payload["photos"]))
@@ -1081,7 +1101,7 @@ class GridHandler(BaseHTTPRequestHandler):
     def _day(self, query: str) -> None:
         """One day, by `day=` or by a `photo=` taken on it, and its non-empty neighbours."""
         params = parse_qs(query, keep_blank_values=True)
-        conn = self.server.connection()
+        conn = self.library.connection()
         try:
             kinds = parse_kinds(params.get("kind", []))
             day = browse.parse_day(params.get("day", []))
@@ -1284,8 +1304,8 @@ class GridHandler(BaseHTTPRequestHandler):
 
     def _people(self) -> None:
         """Everybody named, and the groups of faces nobody has named."""
-        conn = self.server.connection()
-        ready = names.ready(conn)
+        conn = self.library.connection()
+        ready = names.whole(conn)
         self._json(200, {
             "ready": ready,
             "people": names.everybody(conn) if ready else [],
@@ -1300,10 +1320,10 @@ class GridHandler(BaseHTTPRequestHandler):
         if len(which) != 1 or not PHOTO_ID.match(params[which[0]][-1]):
             self._fail(400, "person")
             return
-        conn = self.server.connection()
+        conn = self.library.connection()
         field, value = which[0], int(params[which[0]][-1])
-        found = names.of(conn, **{field: value}) if names.ready(conn) else []
-        wrong = names.not_them(conn, value) if field == "person" and names.ready(conn) else []
+        found = names.of(conn, **{field: value}) if names.whole(conn) else []
+        wrong = names.not_them(conn, value) if field == "person" and names.whole(conn) else []
         self._json(200, self._told({"faces": found, "wrong": wrong}, found + wrong))
 
     def _face(self, face: int) -> None:
@@ -1339,27 +1359,34 @@ class GridHandler(BaseHTTPRequestHandler):
         self.server.matcher.soon()
         self._json(200, {"person": person})
 
-    def _in_photos(self) -> None:
-        """Who is in the photographs selected in the grid, or that somebody is not. A question comes
-        as a POST too, as an address has no room for so many."""
+    def _who_in(self) -> None:
+        """Who is in the photographs selected in the grid. A POST, as an address has no room for so many."""
         payload = self._json_body(MAX_IN_PHOTOS_BODY)
         if payload is None:
             return
         conn = self.server.connection()
-        action = payload.get("action")
-        if not names.ready(conn):
-            # A library where nobody was looked for has nobody in it.
-            self._json(200, {"people": [], "matching": False}) if action == "who" else self._fail(409, "faces")
-            return
         try:
-            if action == "who":
-                self._json(200, {"people": names.in_photos(conn, payload), "matching": self.server.matcher.busy})
-                return
-            if action == "not":
+            # A library where nobody was looked for has nobody in it.
+            people = names.in_photos(conn, payload) if names.ready(conn) else []
+        except names.BadName as exc:
+            self._fail(400, exc.field)
+            return
+        self._json(200, {"people": people, "matching": self.server.matcher.busy})
+
+    def _not_in(self) -> None:
+        payload = self._json_body(MAX_IN_PHOTOS_BODY)
+        if payload is None:
+            return
+        conn = self.server.connection()
+        if not names.ready(conn):
+            self._fail(409, "faces")
+            return
+        answer = {}
+        try:
+            if payload.get("action") == "not":
                 answer = names.not_in(self.server.state_writer(), conn, payload)
-            elif action == "undo":
+            elif payload.get("action") == "undo":
                 names.put_back(self.server.state_writer(), conn, payload)
-                answer = {}
             else:
                 raise names.BadName("action")
         except names.BadName as exc:

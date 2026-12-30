@@ -16,6 +16,11 @@ export const inApp = {
   choose: (edge) => native.keep(nameOf(edge)),
   lock: () => native.lock(),
 
+  /** A later one sees to this itself. The first shows what it kept for the owner to whoever is signed in. */
+  signedIn(who) {
+    if (!native.version && who && this.level()) native.keep("0");
+  },
+
   /** It says how far it is with `photosapp`, as `{state, done, total}`. */
   follow(show) {
     window.addEventListener("photosapp", (event) => show(/** @type {CustomEvent} */ (event).detail));
