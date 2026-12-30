@@ -40,6 +40,7 @@ import { NoRoom } from "./packs.js";
 const store = native ? inApp : inBrowser;
 
 const VIEWS_KEY = "photos.keep.views";
+const ASKED_KEY = "photos.app.asked"; // that the owner was asked to let the app update itself
 const AGAIN = 30_000; // ms before another try, once the connection has failed
 const STALE = 5 * 60_000; // ms after which coming back to the page asks the server again
 
@@ -52,12 +53,13 @@ class Halted extends Error {}
  * `onState` is told what to show: `{level, offers, app, updates, state, done, total}`, `app` being the version of the Android
  * app there is to get if this is not it, `updates` as the store's, `state` being "" |
  * "working" | "wifi" | "offline" | "full" | "kept", `closed` that it goes on when this is closed, and
- * `sealed` that they are encrypted, which the first two versions of the app do not do.
+ * `sealed` that they are encrypted, which the first two versions of the app do not do, and `asks` that the
+ * owner is to be asked to let the app update itself, as Android has it from nobody else.
  * `onSaid` is told what `sw.js` found: `{changed, released, signedOut}`.
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: store.level(), offers: null, app: 0, updates: null, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
+  const state = { level: store.level(), offers: null, app: 0, updates: null, asks: false, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
   let halt = new AbortController();
   let running = Promise.resolve();
   let key = null;
@@ -95,6 +97,7 @@ export function createKeeper({ onState, onSaid, views }) {
     if (said.signedOut) return;
     store.signedIn?.(said.who);
     if (!said.offline) {
+      if (said.who === "" && store.updates?.() === false && !localStorage.getItem(ASKED_KEY)) show({ asks: true });
       key = said.key ?? null;
       return sync(said.mark);
     }
@@ -111,6 +114,12 @@ export function createKeeper({ onState, onSaid, views }) {
     show({ offers: offers(sizes) });
     showApp();
     return sizes;
+  }
+
+  /** The owner has said yes or no to `asks`, which is asked once: the panel has it from then on. */
+  function answered() {
+    localStorage.setItem(ASKED_KEY, "1");
+    show({ asks: false });
   }
 
   const showApp = () => made && show({ app: made > store.app() ? made : 0, updates: store.updates?.() ?? null });
@@ -198,7 +207,13 @@ export function createKeeper({ onState, onSaid, views }) {
     },
     /** For the sizes, which are asked for when somebody looks. */
     look: () => (state.offers ? showApp() : read().catch(() => {})),
-    allow: () => store.allow?.(),
+    allow() {
+      answered();
+      store.allow?.();
+    },
+    notNow: answered,
+    /** It may not have been read, so it is asked again. */
+    away: () => show({ asks: false }),
     /** Keep this size and everything smaller, or 0 for nothing. */
     keep(level) {
       store.choose(level);
