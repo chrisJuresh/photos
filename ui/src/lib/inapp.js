@@ -15,12 +15,7 @@ export const inApp = {
   app: () => native.version?.() ?? 1, // which the first does not say
   updates: () => native.updates?.() ?? null,
   allow: () => native.allow?.(),
-  /** One without `update` gives the phone's browser any address that is not the site's own, as it is without the "s". The
-   * server sends that on to the one with it. An address of Chrome's own never reaches the app. */
-  update() {
-    if (!native.update) location.assign(`${location.origin.replace("https:", "http:")}/app`);
-    else native.update?.();
-  },
+  update: () => native.update?.(),
   byItself: () => Boolean(native.update),
   level: () => edgeOf(native.level()),
   choose: (edge) => native.keep(nameOf(edge)),

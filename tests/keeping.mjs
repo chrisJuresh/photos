@@ -361,11 +361,11 @@ const doing = {
   offers: () => keeper.look(),
   notNow: () => keeper.notNow(),
   away: () => keeper.away(),
-  /** Where it leads outside the app, if it does. */
-  update() {
+  /** Where it leads, if it does. */
+  async update() {
     let to = null;
     has("location", { origin: SITE, assign: (url) => (to = url) });
-    keeper.update();
+    await keeper.update();
     return to;
   },
   allow: () => (keeper.allow(), keeper.look()), // which the page does too when Android's own is closed
