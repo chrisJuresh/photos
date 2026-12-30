@@ -1,0 +1,386 @@
+"""The photographs a phone keeps, by both of the ways there are: in the browser's own storage, and in the
+Android app. They are one page with two stores (`inbrowser.js` and `inapp.js`), and each test here is of both,
+so that neither comes to do what the other does not. The app is installed by hand and the page comes with each
+release, so its first version, which may be on the phone yet, is tested with today's page too.
+
+`keeping.mjs` is the phone. What it asks is the real site.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sqlite3
+import subprocess
+
+import pytest
+from client_js import ROOT, needs_node
+from test_android import JDK, Gallery, classes  # noqa: F401  a fixture
+
+from photolib import accounts, hosted, sealed
+
+pytestmark = needs_node
+LIB = ROOT / "ui/src/lib"
+THEIRS = "kavu-mote-sipa-ruba"
+NO_JDK = "no JDK; android/tools.ps1 fetches one"
+
+
+class Phone:
+    def __init__(self, way: str, gallery: Gallery, *app: object) -> None:
+        self.way, self.gallery = way, gallery
+        gallery.last = gallery.cookie()
+        origin = f"http://127.0.0.1:{gallery.server.server_address[1]}"
+        self.node = subprocess.Popen(
+            [shutil.which("node"), ROOT / "tests/keeping.mjs", way, origin, gallery.last, *map(str, app)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        )
+        self.said = self.do("open")
+
+    def do(self, op: str, **how) -> dict:
+        self.node.stdin.write(json.dumps({"op": op, **how}) + "\n")
+        self.node.stdin.flush()
+        said = self.node.stdout.readline()
+        assert said, self.node.stderr.read()
+        self.said = json.loads(said)
+        return self.said
+
+    def get(self, path: str) -> str | int | None:
+        return self.do("get", path=path)["got"]
+
+    def here(self) -> dict[object, set[str]]:
+        """What is on the phone: each size, and the photographs it has of it. Asked with no connection."""
+        self.do("net", online=False)
+        out = {}
+        for edge in (*hosted.EDGES, "full"):
+            has = {photo for photo in self.gallery.photos if self.get(f"/p/{edge}/{photo}") == f"{edge} of {photo}"}
+            if has:
+                out[edge] = has
+        self.do("net", online=True)
+        return out
+
+    def close(self) -> None:
+        self.node.stdin.close()
+        self.node.wait(20)
+
+
+@pytest.fixture
+def gallery(tmp_path, monkeypatch):
+    monkeypatch.setattr(sealed, "SCRYPT", {"n": 2**4, "r": 8, "p": 1})
+    made = Gallery(tmp_path)
+    made.many = []  # what was asked for, a request at a time
+    cards = hosted.HostedHandler._cards
+
+    def noted(handler, key, edge, shas, kept=True):
+        if not kept:
+            made.many.append((str(edge), *shas))
+        cards(handler, key, edge, shas, kept)
+
+    monkeypatch.setattr(hosted.HostedHandler, "_cards", noted)
+    yield made
+    made.server.shutdown()
+    made.server.server_close()
+
+
+@pytest.fixture(params=["browser", "app", "app-1"])
+def phone(request, gallery, tmp_path):
+    app = ()
+    if request.param != "browser":
+        if JDK is None:
+            pytest.skip(NO_JDK)
+        (tmp_path / "app").mkdir()
+        app = (JDK / "java", request.getfixturevalue("classes"), tmp_path / "app")
+    made = Phone(request.param, gallery, *app)
+    yield made
+    made.close()
+
+
+def every(gallery) -> dict[object, set[str]]:
+    """All there is: the first photograph has none of its own size."""
+    return {**{edge: set(gallery.photos) for edge in hosted.EDGES}, "full": set(gallery.photos[1:])}
+
+
+def leave(gallery, *photos: str) -> None:
+    """These are taken out of the gallery, and it is published again."""
+    with sqlite3.connect(gallery.catalog) as conn:
+        for photo in photos:
+            ids = [row[0] for row in conn.execute("SELECT id FROM photo WHERE rep_sha256 LIKE ?", (photo + "%",))]
+            assert ids
+            for one in ids:
+                conn.execute("DELETE FROM photo_member WHERE photo_id = ?", (one,))
+                conn.execute("DELETE FROM photo WHERE id = ?", (one,))
+    conn.close()
+    gallery.publish()
+
+
+def test_nothing_is_kept_until_it_is_asked_for(phone, gallery):
+    assert (phone.said["level"], phone.said["state"]) == (0, "")
+    assert phone.here() == {} and gallery.many == []
+
+
+def test_what_was_chosen_is_brought_with_every_smaller_size(phone, gallery):
+    said = phone.do("keep", level="768")
+    assert (said["level"], said["state"]) == (768, "kept")
+    assert said["done"] == said["total"] > 0
+    assert phone.here() == {edge: set(gallery.photos) for edge in (160, 384, 768)}
+
+
+def test_everything_is_everything(phone, gallery):
+    assert phone.do("keep", level="full")["state"] == "kept"
+    assert phone.here() == every(gallery)
+
+
+def test_both_ask_the_server_for_the_same(phone, gallery):
+    """In the gallery's order, and as many at once."""
+    phone.do("keep", level="full")
+    want = []
+    for edge, most in ((160, 64), (384, 64), (768, 32), (1536, 12), ("full", 4)):
+        photos = [photo for photo in gallery.order() if edge != "full" or photo != gallery.photos[0]]
+        want += [(str(edge), *photos[at:at + most]) for at in range(0, len(photos), most)]
+    assert sorted(gallery.many) == sorted(want)
+
+
+def test_it_is_not_fetched_twice(phone, gallery):
+    phone.do("keep", level="384")
+    gallery.many.clear()
+    assert phone.do("look")["state"] == "kept"
+    phone.do("keep", level="768")
+    assert {edge for edge, *_ in gallery.many} == {"768"}
+
+
+def test_choosing_less_drops_the_larger_and_nothing_drops_all(phone, gallery):
+    phone.do("keep", level="full")
+    gallery.many.clear()
+    assert phone.do("keep", level="384")["state"] == "kept"
+    assert phone.here() == {edge: set(gallery.photos) for edge in (160, 384)}
+    said = phone.do("keep", level="0")
+    assert (said["level"], said["state"], said["done"], said["total"]) == (0, "", 0, 0)
+    assert phone.here() == {} and gallery.many == []
+
+
+def test_choosing_less_frees_the_space_at_once_whatever_the_connection(phone, gallery):
+    phone.do("keep", level="768")
+    phone.do("net", wifi=False)
+    phone.do("keep", level="384")
+    assert set(phone.here()) == {160, 384}
+
+
+def test_what_has_left_the_gallery_leaves_the_phone(phone, gallery):
+    phone.do("keep", level="full")
+    gone = gallery.photos[3:5]
+    leave(gallery, *gone)
+    assert phone.do("look")["state"] == "kept"
+    assert phone.here() == {edge: photos - set(gone) for edge, photos in every(gallery).items()}
+
+
+def test_mobile_data_is_never_used_and_it_goes_on_with_wifi(phone, gallery):
+    phone.do("net", wifi=False)
+    said = phone.do("keep", level="768")
+    assert said["state"] == "wifi"
+    assert gallery.many == [] and phone.here() == {}
+    phone.do("net", wifi=True)
+    assert phone.do("look")["state"] == "kept"
+    assert set(phone.here()) == {160, 384, 768}
+
+
+def test_it_stops_when_the_wifi_goes_and_goes_on_from_there(phone, gallery):
+    phone.do("net", many=6)
+    said = phone.do("keep", level="full")
+    assert said["state"] == "wifi" and 0 < said["done"] < said["total"]
+    asked = len(gallery.many)
+    phone.do("look")
+    assert len(gallery.many) == asked < 14
+    phone.do("net", many=1e9, wifi=True)
+    assert phone.do("look")["state"] == "kept"
+    assert phone.here() == every(gallery)
+    # What had come is not fetched again, but for the four under way at once, which are let go.
+    assert len(gallery.many) <= 14 + 4
+
+
+def test_a_phone_that_is_full_says_so_and_goes_on_once_there_is_room(phone, gallery):
+    phone.do("net", full=True)
+    assert phone.do("keep", level="384")["state"] == "full"
+    assert phone.here() == {}
+    phone.do("net", full=False)
+    assert phone.do("look")["state"] == "kept"
+    assert set(phone.here()) == {160, 384}
+
+
+def test_opened_again_it_has_what_it_had(phone, gallery):
+    phone.do("keep", level="768")
+    gallery.many.clear()
+    said = phone.do("open")
+    assert (said["level"], said["state"]) == (768, "kept")
+    assert set(phone.here()) == {160, 384, 768} and gallery.many == []
+
+
+def test_each_keeps_them_in_a_place_of_its_own(phone):
+    """The page may have kept some in the app before it knew of it, and nothing would drop those later."""
+    phone.do("keep", level="384")
+    assert phone.said["inPage"] == (["pictures-160", "pictures-384"] if phone.way == "browser" else [])
+
+
+def test_one_that_is_not_to_be_had_is_left_out_and_asked_for_again(phone, gallery):
+    photo = gallery.photos[2]
+    (gallery.data / sealed.picture_name(gallery.key, photo, 384)).unlink()
+    assert phone.do("keep", level="384")["state"] == "kept"
+    assert phone.here()[384] == set(gallery.photos) - {photo}
+    gallery.show(384, photo)
+    gallery.many.clear()
+    phone.do("look")
+    assert gallery.many == [("384", photo)]
+    assert phone.here()[384] == set(gallery.photos)
+
+
+def test_with_no_connection_another_size_stands_in(phone, gallery):
+    phone.do("keep", level="768")
+    photo = gallery.photos[1]
+    phone.do("net", online=False)
+    assert phone.get(f"/p/1536/{photo}") == f"768 of {photo}"
+    assert phone.get(f"/p/full/{photo}") is None  # the page has the next one under it
+    phone.do("net", online=True)
+    assert phone.get(f"/p/1536/{photo}") == f"1536 of {photo}"
+
+
+def test_the_small_ones_come_many_at_once_as_from_the_server(phone, gallery):
+    path = "/cards/" + ",".join(gallery.photos[:20])
+    served = phone.get(path)
+    phone.do("keep", level="384")
+    phone.do("net", online=False)
+    assert phone.get(path) == served
+    assert phone.get(f"{path},{'0' * 16}") is None  # not all of them are here
+
+
+def test_the_lists_are_kept_too(phone, gallery):
+    listed = gallery.ask("GET", "/api/photos", cookie=gallery.cookie()).body
+    phone.do("keep", level="384")
+    phone.do("net", online=False)
+    assert json.loads(phone.get("/api/photos")) == json.loads(listed)
+
+
+def test_signing_out_locks_and_deletes_nothing(phone, gallery):
+    phone.do("keep", level="768")
+    kept, cookie = phone.here(), gallery.last
+    phone.do("signOut")
+    assert phone.here() == {}
+    phone.do("net", online=False, cookie=cookie)  # left behind, and nobody there to say that it has ended
+    phone.do("look")
+    assert phone.here() == {}
+    assert phone.do("look")["signedOut"]
+    assert phone.here() == {}
+    gallery.many.clear()
+    phone.do("signIn", cookie=gallery.cookie())
+    assert not phone.do("look")["signedOut"]
+    assert phone.here() == kept and gallery.many == []
+
+
+def test_signing_out_with_no_connection_does_nothing(phone, gallery):
+    phone.do("keep", level="384")
+    kept = phone.here()
+    phone.do("net", online=False)
+    phone.do("signOut")
+    phone.do("net", online=False)
+    assert phone.here() == kept
+
+
+def them(gallery) -> str:
+    """The session of an account that sees the first three photographs."""
+    with sqlite3.connect(gallery.catalog) as conn:
+        conn.execute("ATTACH ? AS state", (str(gallery.state),))
+        ann = conn.execute("INSERT INTO state.person (name, created_at) VALUES ('Ann', 'now')").lastrowid
+        conn.executemany(
+            "INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, person, sure)"
+            " VALUES (?, 1, .1, .1, .1, .1, 1, 20, x'0102', x'0304', ?, .6)",
+            [(row[1], ann) for row in gallery.rows[:3]])
+    conn.close()
+    gallery.publish()
+    accounts.save(gallery.out, gallery.key, accounts.Account("ab" * 8, "Them", (ann,), False, "2026-12-30"), THEIRS)
+    return gallery.cookie(THEIRS)
+
+
+def test_the_lists_come_back_after_somebody_else(phone, gallery):
+    theirs = them(gallery)
+    phone.do("look")
+    phone.do("keep", level="384")
+    listed = json.loads(phone.get("/api/photos"))
+    phone.do("signOut")
+    phone.do("net", wifi=False)  # so that theirs do not come
+    phone.do("signIn", cookie=theirs)
+    phone.do("look")
+    phone.do("signOut")
+    phone.do("net", wifi=True)
+    phone.do("signIn", cookie=gallery.cookie())
+    phone.do("look")
+    if phone.way == "app-1":
+        phone.do("keep", level="384")  # it was told to keep nothing
+    phone.do("net", online=False)
+    assert json.loads(phone.get("/api/photos")) == listed
+
+
+def test_somebody_else_who_signs_in_gets_none_of_it(phone, gallery):
+    phone.do("keep", level="768")
+    phone.do("signOut")
+    phone.do("signIn", cookie=them(gallery))
+    assert not phone.do("look")["signedOut"]
+    theirs = set(gallery.photos[:3])
+    # The first version of the app cannot tell them apart, so the page has it drop everything.
+    assert phone.here() == ({} if phone.way == "app-1" else {edge: theirs for edge in (160, 384, 768)})
+    phone.do("signOut")
+    phone.do("signIn", cookie=gallery.cookie())
+    phone.do("look")
+    if phone.way != "app-1":
+        assert phone.here() == {edge: set(gallery.photos) for edge in (160, 384, 768)}
+
+
+def test_both_offer_the_same(phone, gallery):
+    offers = phone.do("offers")["offers"]
+    assert [edge for edge, _ in offers] == [384, 768, 1536, "full"]
+    for edge, size in offers:
+        assert phone.do("keep", level=str(edge))["total"] == pytest.approx(size, rel=0.01)
+
+
+# --- one client ----------------------------------------------------------------
+
+
+def test_only_the_app_s_own_modules_know_of_the_app():
+    """All else is the same page wherever it is shown."""
+    knows = {
+        path.name for path in (ROOT / "ui/src").rglob("*") if path.suffix in (".js", ".svelte")
+        if re.search(r"photosApp\b|from \"[./\w]*/native\.js\"", path.read_text("utf-8"))
+    }
+    assert knows == {"native.js", "inapp.js", "back.js", "keeper.js"}
+
+
+def test_the_app_offers_what_the_page_asks_of_it():
+    page = (LIB / "native.js").read_text("utf-8")
+    shell = (ROOT / "android/src/uk/chrisj/photos/Shell.java").read_text("utf-8")
+    offered = set(re.findall(r"@JavascriptInterface\s+public \w+ (\w+)\(", shell))
+    typed = re.search(r"@type \{\{(.*?)\}", page, re.S)[1]
+    assert set(re.findall(r"(\w+)\??: \(", typed)) == offered
+    # What the first version has: none of it is taken away. It has nothing else, so the page may not count on more.
+    first = {"told", "level", "keep", "sync", "lock", "over"}
+    assert set(re.findall(r"(\w+): \(", typed)) == first
+    for path in (LIB / "native.js", LIB / "inapp.js"):
+        assert set(re.findall(r"\bnative\.(\w+)\(", path.read_text("utf-8"))) <= first
+
+
+def test_an_app_of_version_1_can_read_what_the_server_says(gallery):
+    """It is installed by hand, so it may be much older than the server. More may be added to this, and none
+    of it changed: a test that has to be, is one of an app that stops working."""
+    cookie = gallery.cookie()
+    assert hosted.COOKIE == "__Host-photos"
+    told = json.loads(gallery.ask("GET", "/api/pictures", cookie=cookie).body)
+    assert sorted(told["photos"]) == sorted(gallery.photos)
+    assert set(told["bytes"]) >= {"160", "384"} and all(isinstance(one, int) for one in told["bytes"].values())
+    assert all(edge.isdigit() for edge in told["bytes"])
+    assert isinstance(told["full"]["bytes"], int) and told["full"]["without"] == [gallery.photos[0]]
+    a, b = gallery.photos[1:3]
+    many = gallery.ask("GET", f"/many/384/{a},{'0' * 16},{b}", cookie=cookie)
+    one = lambda photo: b"\0\0\0\x17384 of " + photo.encode()  # noqa: E731
+    assert many.status == 200 and many.body == one(a) + b"\0\0\0\0" + one(b)
+    for edge, most in ((160, 64), (384, 64), (768, 32), (1536, 12), ("full", 4)):  # as many as it asks for at once
+        many = gallery.ask("GET", f"/many/{edge}/" + ",".join(f"{one:016x}" for one in range(most)), cookie=cookie)
+        assert many.status == 200 and many.body == b"\0\0\0\0" * most
+    for path in ("/api/pictures", "/api/mark", f"/many/full/{a}"):
+        assert gallery.ask("GET", path, cookie=cookie).status == 200
+        assert gallery.ask("GET", path).status == 401

@@ -1,11 +1,12 @@
-// The Android app, `android/`, which is this site in a window of its own. It keeps the photographs itself,
-// where clearing the browser does not reach them, and fetches them whether or not it is open. So there it
-// does what `keeper.js` does elsewhere, and answers `sw.js` with what is kept as if it were the server.
+// What the Android app, `android/`, offers the page it shows, which is this site's own in a window of the app's.
+// Only `inapp.js`, which keeps the photographs there, and `back.js` differ for it.
 //
-// It says how far it is with `photosapp`, as `{state, done, total}`, and passes on the back gesture, while
-// anything is open over the grid, with `photosback`.
+// The app on a phone may be much older than the page: it is installed by hand, and the page comes with each
+// release. So these stay as they are. One that is added is asked for with `?.`, as an older app has none.
+//
+// The app passes on the back gesture, while anything is open over the grid, with `photosback`.
 
-/** What the app offers the page, or null in a browser: the `Page` in `Shell.java`.
+/** `Page` in `Shell.java`, or null in a browser.
  * @type {{told: () => string, version?: () => number, level: () => string, keep: (level: string) => void, sync: () => void,
  *   lock: () => void, over: (count: number) => void} | null} */
 export const native = /** @type {any} */ (globalThis).photosApp ?? null;

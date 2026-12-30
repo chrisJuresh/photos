@@ -69,8 +69,8 @@ class Site:
         sent = {"Origin": ORIGIN, "Content-Type": "application/x-www-form-urlencoded", **headers}
         return self.ask("POST", "/login", body=urlencode({"username": "photos", "password": password}).encode(), **sent)
 
-    def cookie(self) -> str:
-        return re.match(rf"{hosted.COOKIE}=([^;]+);", self.sign_in().getheader("Set-Cookie"))[1]
+    def cookie(self, password: str = PASSWORD) -> str:
+        return re.match(rf"{hosted.COOKIE}=([^;]+);", self.sign_in(password).getheader("Set-Cookie"))[1]
 
 
 @pytest.fixture
