@@ -12,6 +12,7 @@
   import { refract } from "../glass.js";
   import MixPanel from "../MixPanel.svelte";
   import StackPanel from "../StackPanel.svelte";
+  import WhoList from "../WhoList.svelte";
   import { current, set } from "../theme.js";
   import Icon from "./Icon.svelte";
   import PhoneKeep from "./PhoneKeep.svelte";
@@ -48,6 +49,8 @@
     onstackthese = null,
     ontakeout = null,
     seeingOut = false,
+    who = { all: [], one: null, theirs: false },
+    onnot = () => {},
     fixing = false,
     onsignout = null, // only on the hosted site
     keeping = null, // what is kept on this phone, where it can be: see `keeper.js`
@@ -55,7 +58,7 @@
     onlookkeep = () => {},
   } = $props();
 
-  let menu = $state(""); // "" | "filters" | "sort" | "mix" | "stacks" | "zoom" | "keep"
+  let menu = $state(""); // "" | "filters" | "sort" | "mix" | "stacks" | "zoom" | "keep" | "who"
   let from = $state(0);
   let opener = null;
   let title = $state(null);
@@ -128,8 +131,9 @@
     menu = "";
   });
 
-  // A menu covers half of each year at the edge, so they step out of its way.
-  $effect(() => document.documentElement.style.setProperty("--rail", menu ? "hidden" : "visible"));
+  // A menu covers half of each year at the edge, and Sign out opens over them, so they step
+  // out of the way.
+  $effect(() => document.documentElement.style.setProperty("--rail", menu || leaving ? "hidden" : "visible"));
 
   // Where the photographs start and stop: under the title, and clear of the pill at the end.
   const ROOM = { "--header-h": "", "--foot-h": "calc(68px + env(safe-area-inset-bottom, 0px))", "--rail-top": "24px", "--rail": "visible" };
@@ -229,6 +233,7 @@
       {/if}
     </span>
     {#if selectedTally.photos}
+      {#if who.all.length}{@render opens("who", "person", "Who is not in these photos")}{/if}
       <button class="word" onclick={() => oncopy()}>Copy ids</button>
       {#if onstackthese}
         <button class="word go" disabled={fixing} onclick={() => onstackthese()}>Stack</button>
@@ -332,6 +337,17 @@
     <div class="head"><h2>Keep on this phone</h2></div>
     <PhoneKeep {keeping} {onkeep} onlook={onlookkeep} />
   </PhonePanel>
+{:else if menu === "who" && who.all.length}
+  <PhonePanel label="Who is not in these photos" {from}>
+    <WhoList
+      people={who.all}
+      disabled={fixing}
+      onnot={(person) => {
+        menu = "";
+        onnot(person);
+      }}
+    />
+  </PhonePanel>
 {:else if menu === "zoom"}
   <PhonePanel label="Zoom" {from} slim><PhoneZoom {size} {onzoom} /></PhonePanel>
 {/if}
@@ -350,6 +366,12 @@
     left: var(--page-inset);
     right: var(--page-right);
     padding: calc(28px + env(safe-area-inset-top, 0px)) 0 8px;
+    --clear: 0px; /* what the corner's marks keep from where the photographs end */
+  }
+
+  /* The first year stands beside them: as far from the last mark as that is from the other. */
+  :global(:root.years) .title {
+    --clear: 22px;
   }
 
   h1 {
@@ -369,17 +391,18 @@
     color: var(--text-2);
   }
 
-  /* Centred on the title's first line. At rest the mark ends where the photographs do and is
-     quieter than anything beside it; open, the pill ends there. */
+  /* Centred on the title's first line. At rest the mark ends where the photographs do, or clear
+     of the years, and is quieter than anything beside it; open, the pill ends as
+     far from the screen's edge as the title starts from the other. */
   .out {
     position: absolute;
     top: calc(25px + env(safe-area-inset-top, 0px));
-    right: -4px;
+    right: calc(var(--clear) - 13px);
     display: flex;
     gap: 0;
     align-items: center;
     height: 44px;
-    padding: 0 0 0 22px;
+    padding: 0 9px;
     border: 0;
     border-radius: 22px;
     font-size: 15px;
@@ -393,19 +416,21 @@
       background 160ms var(--ease);
   }
 
-  /* As quiet as the mark beside it, and out of the way of its words. */
+  /* As quiet as the mark beside it, 28px from it, and out of the way of its words. */
   .corner,
   .corner:is(:hover, :active):not(:disabled) {
     position: absolute;
     top: calc(25px + env(safe-area-inset-top, 0px));
-    right: 32px;
-    width: 44px;
+    right: calc(var(--clear) + 27px);
+    width: 40px;
     height: 44px;
     padding: 0;
     border: 0;
     color: color-mix(in srgb, var(--text-2) 75%, var(--bg));
     background: none;
-    transition: opacity 160ms var(--ease);
+    transition:
+      right 220ms var(--ease),
+      opacity 160ms var(--ease);
   }
 
   .corner.away {
@@ -419,7 +444,7 @@
 
   .out.open,
   .out.open:is(:hover, :active):not(:disabled) {
-    right: 0;
+    right: calc(var(--page-inset) - var(--page-right));
     padding: 0 15px 0 12px;
     color: var(--text);
     background: color-mix(in srgb, var(--text) 13%, var(--bg));
@@ -453,6 +478,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .out,
+    .corner,
+    .corner:is(:hover, :active):not(:disabled),
     .words {
       transition: none;
     }

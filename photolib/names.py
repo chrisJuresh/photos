@@ -7,6 +7,8 @@ so it holds however they are grouped afterwards. The catalog is only ever read h
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -20,10 +22,23 @@ SURE = 0.45  # not worth looking over again
 LIKELY = 0.38
 UNSURE = 0.25
 ACTIONS = ("name", "yes", "not", "nobody", "rename", "forget")
-MAX_FACES = 5000
+MAX_FACES = 50_000
 MAX_NAME = 60
 SHOWN = 12  # faces of a group drawn to know it by
 MAX_ID = 2**63 - 1
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+# Who is not in a photograph at all. `face_not` is about one face, and with only that the next one
+# in the same photograph would be taken for them. Made at the first answer and not by a migration,
+# as `photolib.hidden` does.
+ABSENT = """
+CREATE TABLE IF NOT EXISTS photo_not (
+  sha256     TEXT NOT NULL,
+  person     INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (sha256, person)
+) WITHOUT ROWID
+"""
 
 # Whose each face is: what the owner said, else who it was matched to unless they said it is not
 # them. Joined to `person`, as somebody forgotten can still be in the catalog until it is matched again.
@@ -153,6 +168,24 @@ def not_them(conn: sqlite3.Connection, person: int) -> list[dict]:
     return [{"id": face, "s": sha256} for face, sha256 in rows]
 
 
+def among(conn: sqlite3.Connection, photos: list[str]) -> list[dict]:
+    """Everybody named who is in these photographs, the one in most of them first: in how many, and
+    the clearest of the faces there that are taken for them."""
+    rows = conn.execute(f"""
+        SELECT n.id, n.name, count(DISTINCT w.sha256), w.id, max({_SHOWS}) FROM ({WHOSE}) AS w
+        JOIN main.face AS f ON f.id = w.id JOIN state.person AS n ON n.id = w.person
+        WHERE w.sha256 IN (SELECT value FROM json_each(?)) GROUP BY n.id""", (json.dumps(photos),))
+    found = [{"id": person, "name": name, "photos": count, "face": face} for person, name, count, face, _ in rows]
+    return sorted(found, key=lambda one: (-one["photos"], one["name"].casefold()))
+
+
+def absent(conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """Every photograph the owner said somebody is not in, with who."""
+    if not conn.execute("SELECT 1 FROM state.sqlite_master WHERE name = 'photo_not'").fetchone():
+        return set()
+    return set(conn.execute("SELECT sha256, person FROM state.photo_not"))
+
+
 def crop(conn: sqlite3.Connection, face: int) -> bytes | None:
     row = conn.execute("SELECT crop FROM main.face WHERE id = ?", (face,)).fetchone()
     return row and row[0]
@@ -221,8 +254,9 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict)
 
     state.execute("BEGIN IMMEDIATE")
     try:
-        if person is not None and not state.execute("SELECT 1 FROM person WHERE id = ?", (person,)).fetchone():
-            raise BadName("person")
+        state.execute(ABSENT)
+        if person is not None:
+            _known(state, person)
         if action == "name":
             state.execute("INSERT INTO person (name, created_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", (name, now))
             person = state.execute("SELECT id FROM person WHERE name = ?", (name,)).fetchone()[0]
@@ -236,6 +270,8 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict)
                 [(sha256, spot, person, int(not whole), now) for sha256, spot in spots])
             state.executemany("DELETE FROM face_not WHERE sha256 = ? AND spot = ? AND person = ?",
                               [(sha256, spot, person) for sha256, spot in spots])
+            state.executemany("DELETE FROM photo_not WHERE sha256 = ? AND person = ?",
+                              [(sha256, person) for sha256, _ in spots])
         elif action == "not":
             state.executemany("DELETE FROM face_said WHERE sha256 = ? AND spot = ? AND person = ?",
                               [(sha256, spot, person) for sha256, spot in spots])
@@ -248,6 +284,8 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict)
             else:
                 state.execute("UPDATE face_said SET person = ? WHERE person = ?", (other[0], person))
                 state.execute("UPDATE OR IGNORE face_not SET person = ? WHERE person = ?", (other[0], person))
+                # Where one of the two was not, the other may well have been.
+                state.execute("DELETE FROM photo_not WHERE person = ?", (other[0],))
                 _drop(state, person)
                 person = other[0]
         elif action == "forget":
@@ -260,8 +298,87 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict)
     return person
 
 
+def not_in(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict) -> dict:
+    """`{"action": "not", "person": <id>, "photos": [<sha256>, ...]}`: they are in none of these.
+
+    Returns how many of them they were taken to be in, and the body for `put_back` that undoes it."""
+    person, photos = _id(payload, "person"), _photos(payload)
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    taken = catalog.execute(
+        f"SELECT f.sha256, f.spot, f.id, w.one FROM ({WHOSE}) AS w JOIN main.face AS f ON f.id = w.id"
+        " WHERE w.person = ? AND w.sha256 IN (SELECT value FROM json_each(?))", (person, json.dumps(photos))).fetchall()
+    spots = [(sha, spot) for sha, spot, *_ in taken]
+    state.execute("BEGIN IMMEDIATE")
+    try:
+        state.execute(ABSENT)
+        _known(state, person)
+        before = {sha for sha, in state.execute("SELECT sha256 FROM photo_not WHERE person = ?", (person,))}
+        new = [sha for sha in dict.fromkeys(photos) if sha not in before]
+        state.executemany("DELETE FROM face_said WHERE sha256 = ? AND spot = ? AND person = ?",
+                          [(*spot, person) for spot in spots])
+        state.executemany("INSERT OR IGNORE INTO face_not VALUES (?, ?, ?, ?)", [(*spot, person, now) for spot in spots])
+        # Also where they were not found: they may yet be, by a match that is still running.
+        state.executemany("INSERT INTO photo_not VALUES (?, ?, ?)", [(sha, person, now) for sha in new])
+        state.execute("COMMIT")
+    except BaseException:
+        state.execute("ROLLBACK")
+        raise
+    return {"photos": len({sha for sha, _ in spots}), "undo": {
+        "action": "undo", "person": person, "photos": new,
+        # As each was known: matched, said with its whole group, or said of itself.
+        "matched": [face for *_, face, one in taken if one is None],
+        "grouped": [face for *_, face, one in taken if one == 0],
+        "said": [face for *_, face, one in taken if one == 1],
+    }}
+
+
+def put_back(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict) -> None:
+    """Undo a `not_in`, by the body it gave. What was only a match is one again, and not an answer."""
+    person = _id(payload, "person")
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    found = {field: _spots(catalog, {"faces": payload[field]}, False) if payload.get(field) else []
+             for field in ("matched", "grouped", "said")}
+    spots = [spot for some in found.values() for spot in some]
+    photos = _photos(payload) if payload.get("photos") else []
+    if not spots and not photos:
+        raise BadName("faces")
+    state.execute("BEGIN IMMEDIATE")
+    try:
+        state.execute(ABSENT)
+        _known(state, person)
+        state.executemany("DELETE FROM face_not WHERE sha256 = ? AND spot = ? AND person = ?",
+                          [(*spot, person) for spot in spots])
+        state.executemany("DELETE FROM photo_not WHERE sha256 = ? AND person = ?", [(sha, person) for sha in photos])
+        # What was answered since then stands.
+        state.executemany("INSERT OR IGNORE INTO face_said (sha256, spot, person, one, created_at) VALUES (?, ?, ?, ?, ?)",
+                          [(*spot, person, int(field == "said"), now) for field in ("grouped", "said") for spot in found[field]])
+        state.execute("COMMIT")
+    except BaseException:
+        state.execute("ROLLBACK")
+        raise
+
+
+def in_photos(catalog: sqlite3.Connection, payload: dict) -> list[dict]:
+    """`{"action": "who", "photos": [...]}`: `among`."""
+    return among(catalog, _photos(payload))
+
+
+def _known(state: sqlite3.Connection, person: int) -> None:
+    if not state.execute("SELECT 1 FROM person WHERE id = ?", (person,)).fetchone():
+        raise BadName("person")
+
+
+def _photos(payload: dict) -> list[str]:
+    photos = payload.get("photos")
+    if (not isinstance(photos, list) or not photos
+            or any(not isinstance(one, str) or not _SHA256.fullmatch(one) for one in photos)):
+        raise BadName("photos")
+    return photos
+
+
 def _drop(state: sqlite3.Connection, person: int) -> None:
     state.execute("DELETE FROM face_not WHERE person = ?", (person,))
+    state.execute("DELETE FROM photo_not WHERE person = ?", (person,))
     state.execute("DELETE FROM person WHERE id = ?", (person,))
 
 

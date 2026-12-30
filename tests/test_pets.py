@@ -127,6 +127,11 @@ def test_a_blur_within_the_hour_is_the_pet_that_was_there(conn):
     pets.match(conn)
     assert taken_for(conn) == {beside[0]: person}
     assert later
+    # Said of the whole photograph, the other bird in it is not taken for Kiwi either.
+    conn.execute(names.ABSENT.replace("photo_not", "state.photo_not"))
+    conn.execute("INSERT INTO state.photo_not VALUES (?, ?, 'now')", (f"{3:064x}", person))
+    pets.match(conn)
+    assert taken_for(conn) == {}
 
 
 def test_the_who_filter_has_any_pet_and_does_not_take_one_for_a_friend(conn):

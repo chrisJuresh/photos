@@ -19,6 +19,7 @@
     GET  /people, /api/people, /api/people/faces          whose face is whose, `names`
     GET  /f/<id>                                          one face
     POST /api/people                                      the owner's answer about some
+    POST /api/people/photos                               who is in these photographs, and who is not
     GET  /add, /api/import*, POST /api/import/*           adding photos, `import_api`
     GET  /out, /api/out?list=                             what was triaged out, `hidden`
     GET  /o/<sha256>.webp                                 one of those, and never kept
@@ -201,6 +202,7 @@ PEOPLE_ROUTE = "/api/people"
 # Put on every page of a server on a copy of the owner's state, which looks just like the real one.
 COPY_BANNER = b'<p class="copy" role="note">Test copy. Nothing you change here reaches your library.</p>'
 MAX_PEOPLE_BODY = 128 * 1024
+MAX_IN_PHOTOS_BODY = 4 * 1024 * 1024  # every photograph in the grid, by name
 OUT_ROUTE = "/api/out"
 MAX_OUT_BODY = 1024 * 1024
 
@@ -999,6 +1001,8 @@ class GridHandler(BaseHTTPRequestHandler):
             self._fix_stack()
         elif path == PEOPLE_ROUTE:
             self._name()
+        elif path == f"{PEOPLE_ROUTE}/photos":
+            self._in_photos()
         elif path == OUT_ROUTE:
             self._hide()
         elif path == REBUILD_ROUTE:
@@ -1334,6 +1338,36 @@ class GridHandler(BaseHTTPRequestHandler):
         self.server.invalidate()
         self.server.matcher.soon()
         self._json(200, {"person": person})
+
+    def _in_photos(self) -> None:
+        """Who is in the photographs selected in the grid, or that somebody is not. A question comes
+        as a POST too, as an address has no room for so many."""
+        payload = self._json_body(MAX_IN_PHOTOS_BODY)
+        if payload is None:
+            return
+        conn = self.server.connection()
+        action = payload.get("action")
+        if not names.ready(conn):
+            # A library where nobody was looked for has nobody in it.
+            self._json(200, {"people": [], "matching": False}) if action == "who" else self._fail(409, "faces")
+            return
+        try:
+            if action == "who":
+                self._json(200, {"people": names.in_photos(conn, payload), "matching": self.server.matcher.busy})
+                return
+            if action == "not":
+                answer = names.not_in(self.server.state_writer(), conn, payload)
+            elif action == "undo":
+                names.put_back(self.server.state_writer(), conn, payload)
+                answer = {}
+            else:
+                raise names.BadName("action")
+        except names.BadName as exc:
+            self._fail(400, exc.field)
+            return
+        self.server.invalidate()
+        self.server.matcher.soon()
+        self._json(200, answer)
 
     def _out(self, query: str) -> None:
         """Some of what was triaged out."""
