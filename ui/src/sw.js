@@ -26,7 +26,7 @@ const NOTES = "notes"; // the cache that remembers `known` between one start of 
 
 const sw = /** @type {any} */ (self);
 
-/** @type {Promise<{mark: string | null, before: string | null, build: string | null, key: string | null, locked: boolean, who?: string}> | null} */
+/** @type {Promise<{mark: string | null, before: string | null, build: string | null, key: string | null, locked: boolean, who?: string, drop?: boolean}> | null} */
 let reading = null;
 /** @type {Promise<Map<number, any>> | null} the sizes that are kept, each read when it is first of use */
 let opening = null;
@@ -121,6 +121,10 @@ async function dropExcept(prefix, names) {
 async function shut() {
   await note({ locked: true, key: null, mark: null, before: null });
   using = null;
+  await dropSaid();
+}
+
+async function dropSaid() {
   for (const prefix of ["answers-", "lists-"]) await dropExcept(prefix, []);
 }
 
@@ -128,7 +132,21 @@ async function shut() {
 async function lock(but = "") {
   changes++;
   if (!(await known()).locked) await shut();
+  else await dropSaid(); // one may have been written by a `sw.js` that was ended before it looked again
+  if ((await known()).drop) await dropUnlocked();
   await tell({ signedOut: true }, but);
+}
+
+/** What was kept before it was encrypted goes when somebody signs out, as there is no locking it. If it will
+ * not, or the app is closed first, it does when the server next says that nobody is signed in. */
+async function dropUnlocked() {
+  try {
+    for (const edge of await sizesPlain()) await dropPlain(edge);
+    opening = null;
+    await note({ drop: false });
+  } catch {
+    // Next time.
+  }
 }
 
 /** Locked before it is asked for, as the app may be closed before the answer. Unless told otherwise
@@ -138,12 +156,9 @@ async function leave(request, but) {
   leaving++;
   try {
     await shut();
+    if ((await sizesPlain()).length) await note({ drop: true });
     const got = await fetch(request);
-    if (got.ok) {
-      await lock(but);
-      for (const edge of await sizesPlain()) await dropPlain(edge); // there is no locking those
-      opening = null;
-    }
+    if (got.ok) await lock(but);
     return got;
   } finally {
     changes++; // a check that asked meanwhile has to ask again
@@ -286,7 +301,7 @@ async function look() {
   }
   const { mark: was, build: had, locked } = await known();
   if (locked && leaving) return {}; // that will say
-  if (locked) await note({ locked: false });
+  if (locked) await note({ locked: false, drop: false });
   // What is on the screen came from that one, unless it was the server's answer.
   if (!locked && was !== null && was !== mark) news.changed = true;
   await turn(mark);

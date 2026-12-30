@@ -48,12 +48,13 @@ class Halted extends Error {}
 /**
  * `onState` is told what to show: `{level, offers, app, state, done, total}`, `app` being the version of the Android
  * app there is to get if this is not it, `state` being "" |
- * "working" | "wifi" | "offline" | "full" | "kept", and `closed` that it goes on when this is closed.
+ * "working" | "wifi" | "offline" | "full" | "kept", `closed` that it goes on when this is closed, and
+ * `sealed` that they are encrypted, which the first two versions of the app do not do.
  * `onSaid` is told what `sw.js` found: `{changed, released, signedOut}`.
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: store.level(), offers: null, app: 0, state: "", done: 0, total: 0, closed: store.goesOn };
+  const state = { level: store.level(), offers: null, app: 0, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
   let halt = new AbortController();
   let running = Promise.resolve();
   let key = null;

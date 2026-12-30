@@ -337,6 +337,98 @@ def test_what_was_not_yet_encrypted_goes_when_somebody_signs_out(phone, gallery)
     assert b"384 of " not in phone.written()
 
 
+def test_it_goes_when_the_app_was_closed_before_it_could(phone, gallery):
+    if phone.way == "app-1":
+        pytest.skip("it does not encrypt them")
+    phone.do("keep", level="160")
+    phone.do("old", edge=384, pictures={photo: f"384 of {photo}" for photo in gallery.photos})
+    phone.do("net", stuck=True)
+    phone.do("signOut")
+    assert b"384 of " in phone.written()
+    phone.do("net", stuck=False)
+    assert phone.do("look")["signedOut"]
+    phone.do("login")
+    assert b"384 of " not in phone.written()
+
+
+def test_a_sign_out_that_did_not_get_through_costs_nothing(phone, gallery):
+    if phone.way == "app-1":
+        pytest.skip("it does not encrypt them")
+    phone.do("keep", level="160")
+    phone.do("net", wifi=False)
+    phone.do("keep", level="384")
+    phone.do("old", edge=384, pictures={photo: f"384 of {photo}" for photo in gallery.photos})
+    phone.do("net", lost=["/logout"])
+    phone.do("signOut")
+    phone.do("net", lost=[])
+    gallery.many.clear()
+    phone.do("look")
+    assert phone.here() == {edge: set(gallery.photos) for edge in (160, 384)} and gallery.many == []
+    # And a session that ends later drops nothing for it.
+    phone.do("old", edge=768, pictures={gallery.photos[0]: f"768 of {gallery.photos[0]}"})
+    gallery.ask("POST", "/logout", cookie=gallery.last, Origin=ORIGIN)
+    phone.do("look")
+    phone.do("login")
+    assert b"768 of " in phone.written()
+
+
+@pytest.fixture
+def browser(gallery):
+    made = Phone("browser", gallery)
+    yield made
+    made.close()
+
+
+@pytest.mark.parametrize("spare", [400, 1200, 2500, 3200, 4000, 8000])
+def test_a_phone_that_is_nearly_full_loses_none_of_them(browser, gallery, spare):
+    browser.do("keep", level="160")
+    browser.do("net", wifi=False)
+    browser.do("keep", level="384")
+    browser.do("old", edge=384, pictures={photo: f"384 of {photo}" for photo in gallery.photos})
+    gallery.many.clear()
+    browser.do("net", room=browser.do("held")["got"] + spare)
+    for _ in range(3):
+        browser.do("open")
+        assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)}
+    if spare >= 4000:  # the index needs twice its own room for a moment, and is most of it with pictures so small
+        assert browser.said["inPage"] == ["sealed-160", "sealed-384"]
+    assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)} and gallery.many == []
+
+
+def test_a_phone_with_no_room_at_all_loses_nothing_and_fills_no_further(browser, gallery):
+    browser.do("keep", level="160")
+    browser.do("net", wifi=False)
+    browser.do("keep", level="384")
+    browser.do("old", edge=384, pictures={photo: f"384 of {photo}" for photo in gallery.photos})
+    before = browser.do("held")["got"]
+    browser.do("net", room=before)
+    for _ in range(3):
+        browser.do("open")
+        assert browser.said["state"] == "full"
+    assert browser.do("held")["got"] <= before
+    assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)}
+    browser.do("net", room=1e9)
+    assert browser.do("look")["inPage"] == ["sealed-160", "sealed-384"]
+
+
+def test_an_index_that_cannot_be_read_just_now_costs_nothing(browser, gallery):
+    browser.do("keep", level="384")
+    browser.do("old", edge=768, pictures={photo: f"768 of {photo}" for photo in gallery.photos})
+    gallery.many.clear()
+    browser.do("net", unread=True)
+    assert browser.do("open")["state"] == "offline"
+    browser.do("net", unread=False)
+    browser.do("open")
+    assert set(browser.here()) == {160, 384} and gallery.many == []
+
+
+def test_packs_that_a_power_cut_emptied_do_not_stop_it(browser, gallery):
+    browser.do("keep", level="384")
+    browser.do("empty", edge=384)
+    assert browser.do("open")["state"] == "kept"
+    assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)}
+
+
 def test_signing_out_with_no_connection_does_nothing(phone, gallery):
     phone.do("keep", level="384")
     kept = phone.here()

@@ -5,7 +5,7 @@
 import { apart } from "./apart.js";
 import { atOnce, batches, nameOf, owed } from "./kept.js";
 import {
-  dropPlain, dropSize, openSize, opens, packsIn, readPlain, remove, sizesKept, sizesPlain, writeIndex, writePack,
+  NoRoom, dropPlain, dropSize, openSize, opens, packsIn, readPlain, remove, sizesKept, sizesPlain, writeIndex, writePack,
 } from "./packs.js";
 
 const KEY = "photos.keep";
@@ -67,30 +67,64 @@ async function sealOver(key, signal, show) {
   try {
     for (const { edge, folder, packs } of old) {
       const size = await openSize(edge, { create: true });
+      // What the index does not name was left by a page that was closed.
+      const there = await packsIn(size.folder);
+      size.packs = size.packs.filter(({ name }) => there.delete(name));
+      await remove(size.folder, there);
       const here = new Set(size.packs.flatMap(({ ids }) => ids));
-      let over = [];
+      const over = []; // `{pack, sealed}`, the first of which is still to be removed
       let noted = performance.now();
-      // Not removed until the index says that they are in the other place.
-      const note = async () => {
-        const gone = over;
-        over = [];
-        noted = performance.now();
-        await write(size);
-        await remove(folder, gone);
-      };
-      const failed = await together(signal, async (until) => {
-        for (let pack; !until.aborted && (pack = packs.shift()); ) {
-          const pictures = pack.ids.every((s) => here.has(s)) ? null : await readPlain(folder, pack);
-          if (pictures) size.packs.push(await writePack(size.folder, key, edge, pictures));
-          over.push(pack.name);
-          done += add(pack.sizes);
-          show({ done });
-          if (performance.now() - noted > NOTED) await note();
+      /** Removes those, once the index says that they are in the other place. How many it was. */
+      const noteNow = async () => {
+        for (;;) {
+          const gone = over.splice(0);
+          try {
+            await write(size);
+            await remove(folder, gone.map(({ pack }) => pack.name));
+            return gone.length;
+          } catch (error) {
+            const last = gone.pop();
+            if (!(error instanceof NoRoom) || !last) throw error;
+            // The phone is full to the last byte: one of them makes room for the index.
+            over.unshift(...gone);
+            packs.push(last.pack);
+            done -= add(last.pack.sizes);
+            if (!last.sealed) continue;
+            size.packs.splice(size.packs.indexOf(last.sealed), 1);
+            await remove(size.folder, [last.sealed.name]);
+          }
         }
-      });
-      await note();
-      if (failed) throw failed;
-      if (signal.aborted) return;
+      };
+      // One at a time, or an index from before another could come to stand in its place.
+      let noting = Promise.resolve(0);
+      const note = () => {
+        noted = performance.now();
+        return (noting = noting.catch(() => 0).then(noteNow));
+      };
+      for (;;) {
+        const failed = await together(signal, async (until) => {
+          for (let pack; !until.aborted && (pack = packs.shift()); ) {
+            try {
+              const pictures = pack.ids.every((s) => here.has(s)) ? null : await readPlain(folder, pack);
+              const sealed = pictures && (await writePack(size.folder, key, edge, pictures));
+              if (sealed) size.packs.push(sealed);
+              over.push({ pack, sealed });
+            } catch (error) {
+              packs.push(pack);
+              throw error;
+            }
+            done += add(pack.sizes);
+            show({ done });
+            if (performance.now() - noted > NOTED) await note();
+          }
+        });
+        const freed = await note();
+        if (signal.aborted) return;
+        if (!failed && !packs.length) break;
+        // A phone that is nearly full has room again for each that was removed.
+        if (failed && !(failed instanceof NoRoom)) throw failed;
+        if (!freed) throw failed ?? new NoRoom("no room for the index");
+      }
       await dropPlain(edge);
     }
   } finally {

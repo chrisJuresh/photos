@@ -17,7 +17,7 @@ const [way, origin, session, java, classes, folder] = process.argv.slice(2);
 const SITE = "https://gallery.test";
 const LIB = new URL("../ui/src/", import.meta.url);
 
-const net = { online: true, wifi: true, cookie: session, full: false, many: Infinity }; // how many /many until Wi-Fi goes
+const net = { online: true, wifi: true, cookie: session, full: false, room: Infinity, many: Infinity }; // how many /many until Wi-Fi goes
 const last = {}; // what the page was told
 let signedOut = false;
 
@@ -28,7 +28,7 @@ const nap = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** The server's answer, by nothing but the network. */
 function server(request) {
-  if (!net.online) throw new TypeError("Failed to fetch");
+  if (!net.online || net.lost?.includes(new URL(request.url).pathname)) throw new TypeError("Failed to fetch");
   const { pathname, search } = new URL(request.url);
   if (pathname.startsWith("/many/") && --net.many <= 0) net.wifi = false;
   const headers = { ...Object.fromEntries(request.headers), Host: "gallery.test", Origin: SITE };
@@ -70,12 +70,13 @@ class Folder {
     this.all = new Map();
   }
   async getDirectoryHandle(name, { create = false } = {}) {
-    if (!this.all.has(name) && !create) throw new Error(`no ${name}`);
+    if (!this.all.has(name) && !create) throw new DOMException(`no ${name}`, "NotFoundError");
     if (!this.all.has(name)) this.all.set(name, new Folder());
     return this.all.get(name);
   }
   async getFileHandle(name, { create = false } = {}) {
-    if (!this.all.has(name) && !create) throw new Error(`no ${name}`);
+    if (net.unread && name === "index.json") throw new DOMException("it could not be read", "NotReadableError");
+    if (!this.all.has(name) && !create) throw new DOMException(`no ${name}`, "NotFoundError");
     if (!this.all.has(name)) this.all.set(name, new Blob([]));
     const { all } = this;
     return {
@@ -83,17 +84,27 @@ class Folder {
       createWritable: async () => {
         if (net.full) throw new Error("the phone is full");
         const parts = [];
-        return { write: async (part) => parts.push(part), close: async () => all.set(name, new Blob(parts)) };
+        const close = async () => {
+          const file = new Blob(parts);
+          if (held() + file.size > net.room) throw new Error("the phone is full"); // the old one is there until the new one is
+          all.set(name, file);
+        };
+        return { write: async (part) => parts.push(part), close };
       },
     };
   }
   async removeEntry(name) {
+    if (net.stuck && name.startsWith("pictures-")) throw new Error("the app was closed");
     if (!this.all.delete(name)) throw new Error(`no ${name}`);
   }
   async *keys() {
     yield* [...this.all.keys()];
   }
 }
+
+/** How many bytes there are in all of them. */
+const held = (folder = root) =>
+  [...folder.all.values()].reduce((sum, one) => sum + (one instanceof Folder ? held(one) : one.size), 0);
 
 class Store {
   constructor() {
@@ -201,6 +212,7 @@ function startApp() {
     if (given.who !== who) return;
     await app.ask(`key ${given.key}`);
     app.minded = cookie;
+    app.drop = false;
   };
   const look = async () => {
     if (!app.open()) await mind();
@@ -229,7 +241,8 @@ function startApp() {
     sync: () => next(look),
     lock: () => {
       Object.assign(app, { locked: net.cookie, minded: "" });
-      if (!first) next(() => app.ask("key ")).then(() => next(() => app.ask("plain")));
+      app.drop = true;
+      if (!first) next(() => app.ask("key "));
     },
     over: () => {},
     ...(first ? {} : { version: () => 2 }),
@@ -341,8 +354,26 @@ const doing = {
   async signOut() {
     const stay = keeper.halt();
     if (!net.online) return keeper.resume();
-    await inside("/logout", { method: "POST", headers: stay ? { [STAY]: "1" } : {} });
+    try {
+      await inside("/logout", { method: "POST", headers: stay ? { [STAY]: "1" } : {} });
+    } catch {
+      return keeper.resume();
+    }
+    doing.login();
   },
+  /** The page is at the password, where `Shell.java` minds that. */
+  login() {
+    if (way !== "app" || !app.drop || net.stuck) return;
+    app.drop = false;
+    app.busy = app.busy.then(() => app.ask("plain"));
+  },
+  /** All that is kept at a size is there and holds nothing. */
+  async empty({ edge }) {
+    const { all } = await root.getDirectoryHandle(`sealed-${edge}`);
+    for (const name of all.keys()) if (name !== "index.json") all.set(name, new Blob([]));
+  },
+  /** How many bytes there are in the browser's own storage. */
+  held: () => held(),
   async get({ path }) {
     try {
       const answer = await inside(path);
@@ -356,10 +387,10 @@ const doing = {
 for await (const line of createInterface({ input: process.stdin })) {
   const { op, ...how } = JSON.parse(line);
   const got = await doing[op](how);
-  if (!["get", "net", "old", "written"].includes(op)) await settled();
+  if (!["get", "net", "old", "written", "held", "empty"].includes(op)) await settled();
   const { offers, level, ...state } = last;
   const inPage = [...root.all.keys()].sort(); // in the browser's own storage
-  const said = { inPage, got: op === "get" || op === "written" ? got : undefined, signedOut, ...state };
+  const said = { inPage, got: ["get", "written", "held"].includes(op) ? got : undefined, signedOut, ...state };
   said.level = level === Infinity ? "full" : level;
   said.offers = offers?.map(({ edge, bytes }) => [edge === Infinity ? "full" : edge, bytes]);
   console.log(JSON.stringify(said));

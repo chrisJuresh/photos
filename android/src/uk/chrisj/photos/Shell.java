@@ -173,7 +173,7 @@ public final class Shell extends Activity {
         @Override
         public void onPageCommitVisible(WebView view, String url) {
             // The server shows it to nobody who is signed in.
-            if ("/login".equals(Uri.parse(url).getPath())) app.leave();
+            if ("/login".equals(Uri.parse(url).getPath())) app.left();
         }
 
         @Override
@@ -221,8 +221,7 @@ public final class Shell extends Activity {
 
         @JavascriptInterface
         public void lock() {
-            app.leave();
-            app.dropPlain();
+            app.leaving();
         }
 
         /** How many things are open over the grid, which the back gesture closes before it leaves. */

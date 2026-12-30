@@ -22,5 +22,6 @@ export async function seal(key, edge, s, picture) {
 
 /** Throws for anything that `seal` did not make of this picture with this key.
  * @param {CryptoKey} key @param {string} edge @param {string} s @param {ArrayBuffer} sealed */
-export const unseal = (key, edge, s, sealed) =>
-  crypto.subtle.decrypt(how(new Uint8Array(sealed, 0, NONCE), edge, s), key, new Uint8Array(sealed, NONCE));
+export async function unseal(key, edge, s, sealed) {
+  return crypto.subtle.decrypt(how(new Uint8Array(sealed, 0, NONCE), edge, s), key, new Uint8Array(sealed, NONCE));
+}

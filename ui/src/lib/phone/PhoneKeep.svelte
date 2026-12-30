@@ -69,7 +69,7 @@
       <span class="name">Get the Android app<small>It brings photos in with the app closed</small></span>
     </a>
   {/if}
-  <p class="quiet">Kept photos are encrypted, and open without a connection. Signing out locks them until you sign in again. Choose Nothing to remove them.</p>
+  <p class="quiet">{keeping.sealed ? "Kept photos are encrypted, and open" : "Kept photos open"} without a connection. Signing out locks them until you sign in again. Choose Nothing to remove them.</p>
 </div>
 
 <style>

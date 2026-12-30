@@ -147,8 +147,17 @@ public final class App extends Application {
         jobs().cancelAll();
     }
 
-    /** Drops what there is no locking, on signing out: what was kept before it was encrypted. */
-    void dropPlain() {
+    /** `leave`, before the server has heard of it. */
+    void leaving() {
+        leave();
+        notes.edit().putBoolean("drop", true).commit();
+    }
+
+    /** `leave`, by the server's word. What was kept before it was encrypted goes if somebody signed out, as there
+     * is no locking it. If the app is closed first, it does when this is next said. */
+    void left() {
+        leave();
+        if (!notes.getBoolean("drop", false)) return;
         aside.execute(() -> {
             running.lock();
             try {
@@ -156,6 +165,7 @@ public final class App extends Application {
             } finally {
                 running.unlock();
             }
+            notes.edit().remove("drop").commit();
         });
     }
 
@@ -164,7 +174,10 @@ public final class App extends Application {
     private Keeper.End mind() {
         int since = locks;
         String session = session();
-        if (session == null) return Keeper.End.SIGNED_OUT;
+        if (session == null) {
+            lock(); // it ran out, and the key may still be here
+            return Keeper.End.SIGNED_OUT;
+        }
         Kept kept = kept();
         byte[] key;
         try {
@@ -178,6 +191,7 @@ public final class App extends Application {
             if (!given.getString("who").equals(who)) return Keeper.End.HALTED;
             key = HexFormat.of().parseHex(given.getString("key"));
         } catch (Site.SignedOut over) {
+            if (since == locks) lock();
             return Keeper.End.SIGNED_OUT;
         } catch (IOException | JSONException | IllegalArgumentException still) {
             return Keeper.End.OFFLINE;
@@ -186,7 +200,7 @@ public final class App extends Application {
             if (since != locks) return Keeper.End.HALTED;
             kept.open(key);
             minded = digest(session);
-            notes.edit().putString("minded", minded).putString("key", Locker.close(key)).commit();
+            notes.edit().putString("minded", minded).putString("key", Locker.close(key)).remove("drop").commit();
         }
         return null;
     }

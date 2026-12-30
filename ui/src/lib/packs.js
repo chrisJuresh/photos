@@ -37,8 +37,9 @@ export async function openSize(edge, { create = false, plain = false } = {}) {
   let packs = [];
   try {
     packs = JSON.parse(await (await (await folder.getFileHandle(INDEX)).getFile()).text());
-  } catch {
-    // Nothing yet.
+  } catch (error) {
+    // Nothing yet, or half written. Any other is not to pass for nothing, or all of it would be fetched again.
+    if (error.name !== "NotFoundError" && !(error instanceof SyntaxError)) throw error;
   }
   return { folder, packs };
 }
@@ -76,7 +77,12 @@ let packed = 0;
 export async function writePack(folder, key, edge, pictures) {
   const bodies = await Promise.all(pictures.map(({ s, bytes }) => seal(key, nameOf(edge), s, bytes)));
   const name = `${Date.now().toString(36)}-${packed++}`;
-  await write(folder, name, new Blob(bodies));
+  try {
+    await write(folder, name, new Blob(bodies));
+  } catch (error) {
+    await folder.removeEntry(name).catch(() => {}); // or what there is of it takes room
+    throw error;
+  }
   return { name, ids: pictures.map(({ s }) => s), sizes: bodies.map((body) => body.length) };
 }
 
