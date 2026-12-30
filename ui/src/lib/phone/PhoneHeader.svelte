@@ -132,8 +132,9 @@
     menu = "";
   });
 
-  // A menu covers half of each year at the edge, so they step out of its way.
-  $effect(() => document.documentElement.style.setProperty("--rail", menu ? "hidden" : "visible"));
+  // A menu covers half of each year at the edge, and Sign out opens over them, so they step
+  // out of the way.
+  $effect(() => document.documentElement.style.setProperty("--rail", menu || leaving ? "hidden" : "visible"));
 
   // Where the photographs start and stop: under the title, and clear of the pill at the end.
   const ROOM = { "--header-h": "", "--foot-h": "calc(68px + env(safe-area-inset-bottom, 0px))", "--rail-top": "24px", "--rail": "visible" };
@@ -371,6 +372,12 @@
     left: var(--page-inset);
     right: var(--page-right);
     padding: calc(28px + env(safe-area-inset-top, 0px)) 0 8px;
+    --clear: 0px; /* what the corner's marks keep from where the photographs end */
+  }
+
+  /* The first year stands beside them: as far from the last mark as that is from the other. */
+  :global(:root.years) .title {
+    --clear: 22px;
   }
 
   h1 {
@@ -390,17 +397,18 @@
     color: var(--text-2);
   }
 
-  /* Centred on the title's first line. At rest the mark ends where the photographs do and is
-     quieter than anything beside it; open, the pill ends there. */
+  /* Centred on the title's first line. At rest the mark ends where the photographs do, or clear
+     of the years, and is quieter than anything beside it; open, the pill ends as
+     far from the screen's edge as the title starts from the other. */
   .out {
     position: absolute;
     top: calc(25px + env(safe-area-inset-top, 0px));
-    right: -4px;
+    right: calc(var(--clear) - 13px);
     display: flex;
     gap: 0;
     align-items: center;
     height: 44px;
-    padding: 0 0 0 22px;
+    padding: 0 9px;
     border: 0;
     border-radius: 22px;
     font-size: 15px;
@@ -414,19 +422,21 @@
       background 160ms var(--ease);
   }
 
-  /* As quiet as the mark beside it, and out of the way of its words. */
+  /* As quiet as the mark beside it, 28px from it, and out of the way of its words. */
   .corner,
   .corner:is(:hover, :active):not(:disabled) {
     position: absolute;
     top: calc(25px + env(safe-area-inset-top, 0px));
-    right: 32px;
-    width: 44px;
+    right: calc(var(--clear) + 27px);
+    width: 40px;
     height: 44px;
     padding: 0;
     border: 0;
     color: color-mix(in srgb, var(--text-2) 75%, var(--bg));
     background: none;
-    transition: opacity 160ms var(--ease);
+    transition:
+      right 220ms var(--ease),
+      opacity 160ms var(--ease);
   }
 
   .corner.beside,
@@ -445,7 +455,7 @@
 
   .out.open,
   .out.open:is(:hover, :active):not(:disabled) {
-    right: 0;
+    right: calc(var(--page-inset) - var(--page-right));
     padding: 0 15px 0 12px;
     color: var(--text);
     background: color-mix(in srgb, var(--text) 13%, var(--bg));
@@ -479,6 +489,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .out,
+    .corner,
+    .corner:is(:hover, :active):not(:disabled),
     .words {
       transition: none;
     }
