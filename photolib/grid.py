@@ -19,7 +19,8 @@
     GET  /people, /api/people, /api/people/faces          whose face is whose, `names`
     GET  /f/<id>                                          one face
     POST /api/people                                      the owner's answer about some
-    POST /api/people/photos                               who is in these photographs, and who is not
+    POST /api/people/in                                   who is in these photographs
+    POST /api/people/photos                               that somebody is in none of them, or never mind
     GET  /add, /api/import*, POST /api/import/*           adding photos, `import_api`
     GET  /out, /api/out?list=                             what was triaged out, `hidden`
     GET  /o/<sha256>.webp                                 one of those, and never kept
@@ -199,6 +200,8 @@ REBUILD_ROUTE = "/api/triage/rebuild"
 STACK_ROUTE = "/api/stack"
 MAX_STACK_BODY = 512 * 1024
 PEOPLE_ROUTE = "/api/people"
+WHO_ROUTE = f"{PEOPLE_ROUTE}/in"
+NOT_IN_ROUTE = f"{PEOPLE_ROUTE}/photos"
 # Put on every page of a server on a copy of the owner's state, which looks just like the real one.
 COPY_BANNER = b'<p class="copy" role="note">Test copy. Nothing you change here reaches your library.</p>'
 MAX_PEOPLE_BODY = 128 * 1024
@@ -1001,8 +1004,10 @@ class GridHandler(BaseHTTPRequestHandler):
             self._fix_stack()
         elif path == PEOPLE_ROUTE:
             self._name()
-        elif path == f"{PEOPLE_ROUTE}/photos":
-            self._in_photos()
+        elif path == WHO_ROUTE:
+            self._who_in()
+        elif path == NOT_IN_ROUTE:
+            self._not_in()
         elif path == OUT_ROUTE:
             self._hide()
         elif path == REBUILD_ROUTE:
@@ -1285,7 +1290,7 @@ class GridHandler(BaseHTTPRequestHandler):
     def _people(self) -> None:
         """Everybody named, and the groups of faces nobody has named."""
         conn = self.server.connection()
-        ready = names.ready(conn)
+        ready = names.whole(conn)
         self._json(200, {
             "ready": ready,
             "people": names.everybody(conn) if ready else [],
@@ -1302,8 +1307,8 @@ class GridHandler(BaseHTTPRequestHandler):
             return
         conn = self.server.connection()
         field, value = which[0], int(params[which[0]][-1])
-        found = names.of(conn, **{field: value}) if names.ready(conn) else []
-        wrong = names.not_them(conn, value) if field == "person" and names.ready(conn) else []
+        found = names.of(conn, **{field: value}) if names.whole(conn) else []
+        wrong = names.not_them(conn, value) if field == "person" and names.whole(conn) else []
         self._json(200, self._told({"faces": found, "wrong": wrong}, found + wrong))
 
     def _face(self, face: int) -> None:
@@ -1339,27 +1344,34 @@ class GridHandler(BaseHTTPRequestHandler):
         self.server.matcher.soon()
         self._json(200, {"person": person})
 
-    def _in_photos(self) -> None:
-        """Who is in the photographs selected in the grid, or that somebody is not. A question comes
-        as a POST too, as an address has no room for so many."""
+    def _who_in(self) -> None:
+        """Who is in the photographs selected in the grid. A POST, as an address has no room for so many."""
         payload = self._json_body(MAX_IN_PHOTOS_BODY)
         if payload is None:
             return
         conn = self.server.connection()
-        action = payload.get("action")
-        if not names.ready(conn):
-            # A library where nobody was looked for has nobody in it.
-            self._json(200, {"people": [], "matching": False}) if action == "who" else self._fail(409, "faces")
-            return
         try:
-            if action == "who":
-                self._json(200, {"people": names.in_photos(conn, payload), "matching": self.server.matcher.busy})
-                return
-            if action == "not":
+            # A library where nobody was looked for has nobody in it.
+            people = names.in_photos(conn, payload) if names.ready(conn) else []
+        except names.BadName as exc:
+            self._fail(400, exc.field)
+            return
+        self._json(200, {"people": people, "matching": self.server.matcher.busy})
+
+    def _not_in(self) -> None:
+        payload = self._json_body(MAX_IN_PHOTOS_BODY)
+        if payload is None:
+            return
+        conn = self.server.connection()
+        if not names.ready(conn):
+            self._fail(409, "faces")
+            return
+        answer = {}
+        try:
+            if payload.get("action") == "not":
                 answer = names.not_in(self.server.state_writer(), conn, payload)
-            elif action == "undo":
+            elif payload.get("action") == "undo":
                 names.put_back(self.server.state_writer(), conn, payload)
-                answer = {}
             else:
                 raise names.BadName("action")
         except names.BadName as exc:

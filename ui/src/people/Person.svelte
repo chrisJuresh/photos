@@ -229,7 +229,7 @@
     }
 
     .foot input {
-      flex: 1;
+      flex: 1 0 60%; /* a line of its own, with its button */
       order: 1;
     }
 

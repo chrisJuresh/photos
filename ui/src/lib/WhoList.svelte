@@ -1,6 +1,7 @@
 <script>
   // Everybody named who is in the selected photographs, each to be taken off them by a press.
-  // The face is the one there that was taken for them, so a mistake can be seen.
+  // The face is the one there that was taken for them, so a mistake can be seen. The hosted site has
+  // none until the next backup has sent them.
   import { count } from "./api.js";
 
   let { people, disabled = false, onnot } = $props();
@@ -10,7 +11,7 @@
   <h2 class="legend">Who is not in these?</h2>
   {#each people as person (person.id)}
     <button class="item" data-item {disabled} onclick={() => onnot(person)}>
-      <img src="/f/{person.face}" alt="" draggable="false" />
+      {#if person.face}<img src="/f/{person.face}" alt="" draggable="false" />{/if}
       <span class="name">Not {person.name}</span>
       <span class="n">{count(person.photos)} {person.photos === 1 ? "photo" : "photos"}</span>
     </button>
@@ -35,6 +36,9 @@
   .item {
     flex: none;
     min-height: 44px;
+  }
+
+  .item:has(img) {
     padding-left: 6px;
   }
 

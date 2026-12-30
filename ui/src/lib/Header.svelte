@@ -12,6 +12,7 @@
   import { rise } from "./menu.js";
   import { changed } from "./mix.js";
   import MixPanel from "./MixPanel.svelte";
+  import { canTakeOut } from "./pictures.js";
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
   import WhoMenu from "./WhoMenu.svelte";
@@ -359,6 +360,11 @@
       <Popover label="More" {left} {width}>
         <div class="sorts" data-col>
           {#if onsignout}
+            {#if canTakeOut}
+              <button class="item" data-item onclick={() => location.assign("/people")}>
+                <span class="name">People</span>
+              </button>
+            {/if}
             <button class="item" data-item onclick={() => onsignout()}>
               <span class="name">Sign out</span>
             </button>
