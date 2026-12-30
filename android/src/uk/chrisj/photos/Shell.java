@@ -63,6 +63,8 @@ public final class Shell extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowContentAccess(false);
+        settings.setBuiltInZoomControls(true); // a pinch zooms the page where the page does nothing with it
+        settings.setDisplayZoomControls(false);
         settings.setTextZoom(100); // as Chrome, which leaves the size of a page's text to the page
         WebView.setWebContentsDebuggingEnabled(Built.DEBUG);
         web.addJavascriptInterface(new Page(), "photosApp");
