@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 TOOLS = Path.home() / "Android"  # where tools.ps1 puts them
-VERSION = 2  # one more for each that goes on the phone, which takes none but a later one
+VERSION = 3  # one more for each that goes on the phone, which takes none but a later one
 ORIGIN = "https://gallery.chrisj.uk"
 MIN_SDK, SDK, BUILD_TOOLS = 34, 36, "36.0.0"
 ALIAS = "photos"

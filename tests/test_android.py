@@ -13,13 +13,15 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from client_js import call, needs_node
 from test_hosted import Site
 
 from photolib import accounts, hosted, sealed
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = [ROOT / f"android/src/uk/chrisj/photos/{name}.java" for name in ("Kept", "Keeper", "Site", "Halt")]
+SOURCES = [ROOT / f"android/src/uk/chrisj/photos/{name}.java" for name in ("Kept", "Sealed", "Keeper", "Site", "Halt")]
 A, B, C, D = (letter * 16 for letter in "abcd")
 PLENTY = 1 << 40
 SESSION = "__Host-photos=%s"
@@ -84,7 +86,22 @@ class Phone:
         return self.answer(f"/p/{edge}/{photo}", alone)
 
     def packs(self, edge) -> list[Path]:
-        return [path for path in (self.root / str(edge)).iterdir() if path.name != "index"]
+        return [path for path in (self.root / f"sealed-{edge}").iterdir() if path.name != "index"]
+
+    def old(self, edge, **bodies) -> None:
+        """Kept by the app before it encrypted any."""
+        folder = self.root / str(edge)
+        folder.mkdir()
+        for at, (photo, body) in enumerate(bodies.items()):
+            (folder / f"p-{at}").write_bytes(body.encode())
+            with open(folder / "index", "a", encoding="ascii", newline="\n") as index:
+                index.write(f"p-{at} {photo}:{len(body)}\n")
+        self.ask("reopen")
+
+
+def opened(key: bytes, edge, photo: str, sealed_: bytes) -> bytes:
+    """As `sealed.js` and `Sealed.java` both make it."""
+    return AESGCM(key).decrypt(sealed_[:12], sealed_[12:], f"{edge}/{photo}".encode())
 
 
 @pytest.fixture
@@ -109,7 +126,7 @@ def test_nothing_stays_of_a_photograph_that_has_left_the_gallery_and_the_rest_is
     phone.put(384, **{A: "first", B: "gone", C: "third"})
     assert phone.owed(384, A, C) == []
     assert phone.picture(384, B) is None
-    assert [path.read_bytes() for path in phone.packs(384)] == [b"firstthird"]
+    assert [path.stat().st_size for path in phone.packs(384)] == [len(b"firstthird") + 2 * 28]
     phone.ask("reopen")
     assert (phone.picture(384, A), phone.picture(384, C)) == (b"first", b"third")
 
@@ -118,7 +135,7 @@ def test_a_phone_that_went_off_in_the_middle_loses_only_that(phone):
     phone.owed(384, A, B, C)
     phone.put(384, **{A: "first"})
     phone.put(384, **{B: "second"})
-    folder = phone.root / "384"
+    folder = phone.root / "sealed-384"
     (folder / "half.part").write_bytes(b"sec")  # a pack half written
     (folder / "unsaid").write_bytes(b"whole, but not in the index")
     index = (folder / "index").read_bytes()
@@ -126,7 +143,7 @@ def test_a_phone_that_went_off_in_the_middle_loses_only_that(phone):
     phone.ask("reopen")
     assert phone.picture(384, A) == b"first"
     assert phone.owed(384, A, B, C) == [B, C]
-    assert [path.read_bytes() for path in phone.packs(384)] == [b"first"]
+    assert [opened(bytes(32), 384, A, path.read_bytes()) for path in phone.packs(384)] == [b"first"]
     phone.put(384, **{B: "second"})  # on a line of its own
     phone.ask("reopen")
     assert phone.owed(384, A, B, C) == [C]
@@ -135,7 +152,8 @@ def test_a_phone_that_went_off_in_the_middle_loses_only_that(phone):
 def test_a_pack_cut_short_counts_for_nothing(phone):
     phone.owed(384, A)
     phone.put(384, **{A: "first"})
-    phone.packs(384)[0].write_bytes(b"fir")
+    path = phone.packs(384)[0]
+    path.write_bytes(path.read_bytes()[:-2])
     phone.ask("reopen")
     assert phone.picture(384, A) is None
     assert phone.owed(384, A) == [A]
@@ -146,7 +164,7 @@ def test_choosing_less_removes_the_larger_sizes_and_nothing_removes_all(phone):
         phone.owed(edge, A)
         phone.put(edge, **{A: "here"})
     phone.ask("drop", 384)
-    assert sorted(path.name for path in phone.root.iterdir()) == ["160", "384"]
+    assert sorted(path.name for path in phone.root.iterdir()) == ["sealed-160", "sealed-384"]
     phone.ask("drop", 0)
     assert list(phone.root.iterdir()) == []
     assert phone.picture(160, A) is None
@@ -176,6 +194,73 @@ def test_nothing_else_is_answered_from_the_phone(phone):
     phone.put(160, **{A: "one"})
     for path in (f"/p/160/{A}/", f"/p/160/../{A}", "/p/160/index", f"/p/99999999999/{A}", "/", "/api/photos", f"/many/160/{A}"):
         assert phone.answer(path) is None
+
+
+def test_a_picture_is_encrypted_and_opens_only_as_the_one_it_is(phone):
+    phone.owed(384, A)
+    phone.put(384, **{A: "first"})
+    [path] = phone.packs(384)
+    assert b"first" not in path.read_bytes()
+    assert opened(bytes(32), 384, A, path.read_bytes()) == b"first"
+    for edge, photo in ((384, B), (768, A)):
+        with pytest.raises(InvalidTag):
+            opened(bytes(32), edge, photo, path.read_bytes())
+
+
+def test_without_the_key_nothing_is_shown_and_nothing_is_dropped(phone):
+    phone.owed(384, A)
+    phone.put(384, **{A: "first"})
+    phone.ask("key", "")
+    assert phone.picture(384, A) is None and phone.picture(768, A, alone=True) is None
+    phone.ask("reopen")
+    assert phone.picture(384, A) is None
+    phone.ask("key", "00" * 32)
+    assert phone.picture(384, A) == b"first" and phone.owed(384, A) == []
+
+
+def test_with_another_key_it_is_all_fetched_again(phone):
+    phone.owed(384, A, B)
+    phone.put(384, **{A: "first"})
+    phone.put(384, **{B: "second"})
+    phone.ask("key", "11" * 32)
+    assert phone.picture(384, A) is None
+    assert phone.owed(384, A, B) == [A, B]
+    assert phone.packs(384) == []
+
+
+def test_one_damaged_picture_costs_nothing_else(phone):
+    phone.owed(384, A, B)
+    phone.put(384, **{A: "first"})
+    phone.put(384, **{B: "second"})
+    path = next(path for path in phone.packs(384) if path.stat().st_size == 5 + 28)
+    path.write_bytes(bytes(5 + 28))
+    assert phone.picture(384, A) is None and phone.picture(384, B) == b"second"
+    assert phone.owed(384, A, B) == []
+
+
+def test_what_was_kept_before_is_encrypted_where_it_is(phone):
+    phone.old(384, **{A: "first", B: "second"})
+    phone.old("full", **{A: "whole"})
+    assert phone.picture(384, A) == b"first"  # until then it is shown as it is
+    # Stopped after one that was encrypted and not yet removed.
+    phone.owed(384, A)
+    phone.put(384, **{A: "first"})
+    assert phone.ask("seal") == "16 16"
+    assert sorted(path.name for path in phone.root.iterdir()) == ["sealed-384", "sealed-full"]
+    assert not any(b"first" in path.read_bytes() for path in phone.packs(384))
+    for _ in range(2):
+        assert (phone.picture(384, A), phone.picture(384, B), phone.picture("full", A)) == (b"first", b"second", b"whole")
+        assert phone.owed(384, A, B) == [] and phone.owed("full", A) == []
+        phone.ask("reopen")
+
+
+def test_what_cannot_be_locked_is_dropped(phone):
+    phone.old(384, **{A: "first"})
+    phone.owed(384, B)
+    phone.put(384, **{B: "second"})
+    phone.ask("plain")
+    assert [path.name for path in phone.root.iterdir()] == ["sealed-384"]
+    assert phone.picture(384, A) is None and phone.picture(384, B) == b"second"
 
 
 @needs_node
@@ -237,7 +322,7 @@ def test_it_brings_every_size_up_to_the_one_chosen(phone, gallery):
     end, done, total = bring(phone, gallery, level=768).split()
     assert end == "KEPT" and done == total != "0"
     assert all_here(phone, gallery, (160, 384, 768))
-    assert sorted(path.name for path in phone.root.iterdir()) == ["160", "384", "768"]
+    assert sorted(path.name for path in phone.root.iterdir()) == ["sealed-160", "sealed-384", "sealed-768"]
     assert bring(phone, gallery).startswith("KEPT")
     assert all_here(phone, gallery)
     assert phone.picture("full", gallery.photos[0]) is None

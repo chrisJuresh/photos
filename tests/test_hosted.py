@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 import pytest
 import synthetic
 
-from photolib import answers, db, hosted, names, publish, sealed, taken_out, triage_api
+from photolib import accounts, answers, db, hosted, names, publish, sealed, taken_out, triage_api
 from photolib.backup_target import LocalTarget
 
 ORIGIN = "https://gallery.test"
@@ -87,7 +87,7 @@ def everything(site) -> list[str]:
         "/bundle.js", "/bundle.css", "/api/photos", "/api/photos?stack=on", "/api/facets",
         "/api/day?day=2024-01-01", f"/p/384/{site.sha}", f"/p/full/{site.sha}", "/index.html", "/data/key.json",
         "/cards.js", f"/cards/{site.sha}", "/sw.js", f"/many/384/{site.sha}", f"/many/full/{site.sha}",
-        "/api/pictures", "/api/mark", "/api/accounts", "/api/accounts/count?person=1",
+        "/api/pictures", "/api/mark", "/api/key", "/api/accounts", "/api/accounts/count?person=1",
         "/api/people", "/api/people/faces?person=1", "/f/1",
     ]
 
@@ -775,3 +775,16 @@ def test_a_site_published_before_anybody_was_found_has_nobody(site):
     assert page(site, cookie)["ready"] is False
     assert said(site, cookie, {"photos": [site.sha]}, "/in")["people"] == []
     assert post(site, cookie, "/photos", {"action": "not", "person": 1, "photos": [site.sha]}).status == 400
+
+
+def test_a_phone_s_key_is_its_own_for_each_account_and_always_the_same(site):
+    them = accounts.Account("ab" * 8, "Them", [1], False, "2026-12-30")
+    accounts.save(site.out, site.key, them, "kavu-mote-sipa-ruba")
+    told = lambda cookie: json.loads(site.ask("GET", "/api/key", cookie=cookie).body)  # noqa: E731
+    owners, theirs = told(site.cookie()), told(site.cookie("kavu-mote-sipa-ruba"))
+    assert (owners["who"], theirs["who"]) == ("", them.id)
+    assert owners == told(site.cookie()) and len({owners["key"], theirs["key"], site.key.hex()}) == 3
+    assert len(bytes.fromhex(owners["key"])) == 32
+    answer = site.ask("GET", "/api/key", cookie=site.cookie())
+    assert answer.getheader("Cache-Control") == "private, no-store"
+    assert site.ask("GET", "/api/key").status == 401

@@ -15,6 +15,8 @@ final class Try {
     public static void main(String[] args) throws Exception {
         File root = new File(args[0]);
         Kept kept = new Kept(root);
+        byte[] key = new byte[32];
+        kept.open(key);
         for (String line; (line = readLine()) != null; ) {
             String[] ask = line.split(" ", -1);
             String said =
@@ -37,6 +39,25 @@ final class Try {
                         case "empty" -> String.valueOf(kept.empty());
                         case "reopen" -> {
                             kept = new Kept(root);
+                            if (key != null) kept.open(key);
+                            yield "";
+                        }
+                        case "key" -> { // KEY, or nothing to lock them
+                            key = ask[1].isEmpty() ? null : HexFormat.of().parseHex(ask[1]);
+                            if (key == null) kept.close();
+                            else kept.open(key);
+                            yield "";
+                        }
+                        case "seal" -> {
+                            long[] far = {0, 0};
+                            kept.sealOver(new Halt(), (done, total) -> {
+                                far[0] = done;
+                                far[1] = total;
+                            });
+                            yield far[0] + " " + far[1];
+                        }
+                        case "plain" -> {
+                            kept.dropPlain();
                             yield "";
                         }
                         case "once" -> String.valueOf(Keeper.atOnce(Kept.edgeOf(ask[1])));
