@@ -105,6 +105,10 @@ def test_the_app_is_for_the_owner(site):
     cookie = enter(site)
     assert site.ask("GET", "/app", cookie=site.owner).status == 404
     assert "app" not in told(site, site.owner, "/api/pictures")
+    for unreadable in (b"", sealed.seal(sealed.new_key(), "app", b"\0\0\0\x02PK")):
+        (site.data / "app").write_bytes(unreadable)
+        assert site.ask("GET", "/app", cookie=site.owner).status == 404
+        assert "app" not in told(site, site.owner, "/api/pictures")
     (site.data / "app").write_bytes(sealed.seal(site.key, "app", b"\0\0\0\x03PK and so on"))
     answer = site.ask("GET", "/app", cookie=site.owner)
     assert (answer.status, answer.body) == (200, b"PK and so on")

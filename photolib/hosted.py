@@ -417,8 +417,8 @@ class HostedServer(grid.GridServer):
         """The Android app and its version, if one was published."""
         try:
             told = sealed.unseal(key, APP_FILE, (self.data / APP_FILE).read_bytes())
-        except FileNotFoundError:
-            return None
+        except (FileNotFoundError, InvalidTag, ValueError):  # one sent with another key, say
+            return None  # and the photographs go on without it
         return int.from_bytes(told[:4], "big"), told[4:]
 
     def full_sizes(self, key: bytes, photos: list[str]) -> dict[str, int]:
