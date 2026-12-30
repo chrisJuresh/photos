@@ -26,6 +26,7 @@
 
   const fail = (err) => (failed = err.message);
 
+  let running = Promise.resolve(false);
   let timer = 0;
   async function refresh() {
     clearTimeout(timer);
@@ -39,8 +40,13 @@
   }
 
   // True once it is kept. The faces it moved are read again before the next one is taken.
-  async function answer(payload) {
-    if (busy) return false;
+  // One given while another is being kept is a second press of the same, unless it says it can `wait`.
+  function answer(payload, wait = false) {
+    if (busy) return wait ? running.then(() => answer(payload, true)) : Promise.resolve(false);
+    return (running = send(payload));
+  }
+
+  async function send(payload) {
     busy = true;
     failed = "";
     try {

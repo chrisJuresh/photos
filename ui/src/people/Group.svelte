@@ -1,26 +1,46 @@
 <script>
   // One group of faces nobody has named: who it looks like, and a place to say who it is.
+  import { tick } from "svelte";
   import { api, count } from "../lib/api.js";
   import Faces from "./Faces.svelte";
-  import { flip, naming, tidy } from "./people.js";
+  import Look from "./Look.svelte";
+  import { HOW, backTo, flip, naming, tidy } from "./people.js";
 
   let { group, busy = false, onanswer, onfail } = $props();
 
   let name = $state("");
   let all = $state(null); // every face of it, once asked for
   let out = $state(new Set()); // the ones that are somebody else
+  let looking = $state.raw(null); // the one whose whole photograph is open
 
   async function open() {
-    if (all) {
-      all = null;
-      out = new Set();
-      return;
-    }
     try {
       all = (await api.faces({ grp: group.grp })).faces;
     } catch (err) {
       onfail(err);
     }
+  }
+
+  function toggle() {
+    if (!all) return open();
+    all = null;
+    out = new Set();
+  }
+
+  // Who somebody is can be told by where they were, so the few faces shown open theirs too.
+  async function look(id) {
+    if (!all) await open();
+    looking = all?.find((face) => face.id === id) ?? null;
+  }
+
+  function say(face, them) {
+    if (out.has(face.id) === them) out = flip(out, face.id);
+  }
+
+  async function close(face) {
+    looking = null;
+    await tick();
+    backTo(face);
   }
 
   function submit(event) {
@@ -30,9 +50,11 @@
 </script>
 
 <article>
-  <div class="strip" aria-hidden="true">
+  <div class="strip">
     {#each group.faces.slice(0, 8) as face (face)}
-      <img src="/f/{face}" alt="" loading="lazy" draggable="false" />
+      <button title="See the whole photo" aria-label="See the whole photo" onclick={() => look(face)}>
+        <img src="/f/{face}" alt="" loading="lazy" draggable="false" />
+      </button>
     {/each}
   </div>
   <form onsubmit={submit}>
@@ -49,18 +71,31 @@
   </form>
   <div class="more">
     <span>{count(group.photos)} {group.photos === 1 ? "photo" : "photos"}</span>
-    <button class="plain" onclick={open} aria-expanded={all !== null}>{all ? "Hide them" : "See them all"}</button>
+    <button class="plain" onclick={toggle} aria-expanded={all !== null}>{all ? "Hide them" : "See them all"}</button>
     <button class="plain" disabled={busy} onclick={() => onanswer({ action: "nobody", grp: group.grp })}>
       {group.animal ? "Not a pet I know" : "Not someone I know"}
     </button>
   </div>
   {#if all}
     <div class="all">
-      <p>{out.size ? `${count(out.size)} left out. The rest get the name.` : "Press any that are somebody else, then name the rest."}</p>
-      <Faces faces={all} marked={out} word="left out" onpress={(face) => (out = flip(out, face.id))} />
+      <p>{out.size ? `${count(out.size)} left out. The rest get the name.` : `Press any that are somebody else, then name the rest. ${HOW}`}</p>
+      <Faces faces={all} marked={out} word="left out" onpress={(face) => (out = flip(out, face.id))} onlook={(face) => look(face.id)} />
     </div>
   {/if}
 </article>
+
+{#if looking}
+  {@const other = group.faces.find((face) => face !== looking.id)}
+  <Look
+    faces={all}
+    at={all.indexOf(looking)}
+    ask="Is this the same {group.animal ?? 'person'}?"
+    known={other ? { id: other, name: "The others" } : null}
+    said={(face) => (out.has(face.id) ? false : null)}
+    onsay={say}
+    onend={close}
+  />
+{/if}
 
 <style>
   article {
@@ -79,8 +114,16 @@
     overflow: hidden;
   }
 
-  .strip img {
+  .strip button {
     flex: none;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+  }
+
+  .strip img {
     width: 76px;
     height: 76px;
     border-radius: 12px;

@@ -401,7 +401,8 @@ def test_the_site_filters_by_who_is_named_as_home_does_and_is_sent_nobody_it_sho
     columns = [row[1] for row in site.execute("PRAGMA main.table_info(face)")]
     # Not what a face is recognised by.
     assert columns == [
-        "id", "sha256", "spot", "person", "sure", "friend", "animal", "grp", "clear", "shows", "crop"]
+        "id", "sha256", "spot", "person", "sure", "friend", "animal", "grp", "clear", "shows", "crop",
+        "x", "y", "w", "h"]
     assert site.execute("SELECT count(*) FROM main.face").fetchone()[0] == 5  # no nobody or `gone`
     assert b"Nowhere" not in database
 

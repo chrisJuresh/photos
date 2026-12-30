@@ -37,9 +37,10 @@ read or to write.
   `/people` (`names.py`, `ui/src/people/`). The names and answers are in `state.sqlite3`. The owner
   would rather take a wrong face out than miss one, so it leans towards tagging. `pets.py` does the
   same for animals, as rows of the same table. The grid of somebody named starts with the
-  surest and folds the less sure away, a part at a time (`names.TIERS`). Selected in the grid, photographs
+  surest and folds the less sure away, a part at a time (`names.TIERS`). On `/people` a face held, or "One by one", opens its whole photograph
+  with the face ringed, to answer there (`ui/src/people/Look.svelte`). Selected in the grid, photographs
   can be said not to be of somebody (`names.not_in`), which holds for every face in them. The hosted site has the same `/people`
-  and the same answers: `publish` sends it a small picture of each face, encrypted like the photographs, and whose each is,
+  and the same answers: `publish` sends it a small picture of each face, encrypted like the photographs, and whose each is and where in its photograph,
   inside the encrypted catalogue; never what a face is recognised by, nor one the owner said is nobody. What is answered there
   shows there at once and is kept encrypted on the server (`photolib/answers.py`), until Apply to grid here brings it home.
 - `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
