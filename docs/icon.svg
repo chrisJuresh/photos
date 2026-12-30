@@ -1,9 +1,11 @@
 <!-- The app's icon: two stacks as the grid draws them, with a different photograph on each. Flat, and in the colours of the
      Delta icon pack (github.com/Delta-Icons/android). It has its own outline and nothing behind it.
      The PNGs in photolib/static are drawn from this: icon-192.png and icon-512.png are viewBox="0 5.5 192 192", and
-     icon-maskable.png is viewBox="-42 -36.5 276 276", which keeps all of it inside the circle a launcher may cut. The tab's
-     icon in index.html is viewBox="10 15.5 172 172". A new drawing needs new addresses in manifest.webmanifest (the ?2
-     there): Chrome gives an installed app a new icon only when its address changes. -->
+     icon-maskable.png is viewBox="-42 -36.5 276 276", which keeps all of it inside the circle a launcher may cut.
+     `Open Photo Vault.ico` is this from 64 pixels up. Below that the cards would blur into each other, so its smaller sizes and
+     the tab's icon, in index.html and login.html, are drawn on whole pixels, with the same cards and photographs.
+     A new drawing needs new addresses in manifest.webmanifest (the ?2 there): Chrome gives an installed app a new icon only
+     when its address changes. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 5.5 192 192">
   <mask id="a"><path fill="#fff" d="M0 0h192v192H0z"/><rect x="10.3" y="29.5" width="101.4" height="120" rx="15.5"/></mask>
   <rect x="16.6" y="25" width="88.8" height="60" rx="11" fill="#de9c63" mask="url(#a)"/>
