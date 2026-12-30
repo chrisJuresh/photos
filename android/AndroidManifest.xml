@@ -15,6 +15,7 @@
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/icon"
         android:label="Photos"
+        android:largeHeap="true"
         android:theme="@style/Black">
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
         <activity

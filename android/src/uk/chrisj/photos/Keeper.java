@@ -93,6 +93,7 @@ final class Keeper {
         long[] here = {done};
         far.accept(done, all);
         if (work.isEmpty()) return End.KEPT;
+        room(); // before anybody is told that it goes on
         if (all - done > most) return End.MORE;
 
         // When one fails the others stop too, and are waited for: they may be in the middle of a pack.
@@ -134,8 +135,12 @@ final class Keeper {
         return End.KEPT;
     }
 
-    private void bring(Job job, Site site, Halt halt) throws IOException {
+    private void room() throws Kept.NoRoom {
         if (root.getUsableSpace() < spare) throw new Kept.NoRoom(null);
+    }
+
+    private void bring(Job job, Site site, Halt halt) throws IOException {
+        room();
         List<byte[]> came = site.many(job.edge, job.ids, halt);
         // One that is not to be had is asked for again next time: the next backup may bring it.
         List<String> ids = new ArrayList<>();

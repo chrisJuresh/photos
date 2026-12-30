@@ -52,7 +52,7 @@ public final class App extends Application {
     private final ExecutorService aside = Executors.newSingleThreadExecutor();
     private final ReentrantLock running = new ReentrantLock();
     private FutureTask<Kept> reading;
-    private Keeper keeper;
+    private File root;
     private SharedPreferences notes;
     private volatile Halt halt = new Halt();
     private volatile Consumer<String> page = state -> {};
@@ -74,11 +74,10 @@ public final class App extends Application {
         state = notes.getString("state", "");
         done = notes.getLong("done", 0);
         total = notes.getLong("total", 0);
-        File root = new File(getNoBackupFilesDir(), "pictures");
+        root = new File(getNoBackupFilesDir(), "pictures");
         root.mkdirs();
         reading = new FutureTask<>(() -> new Kept(root));
         new Thread(reading, "reading").start();
-        aside.execute(() -> keeper = new Keeper(kept(), root, SPARE, PAUSE));
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Keeping photos", NotificationManager.IMPORTANCE_LOW);
         channel.setShowBadge(false);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
@@ -245,7 +244,8 @@ public final class App extends Application {
             lost = false;
             int locksBefore = locks;
             show("working", done, total);
-            Keeper.End end = keeper().run(level(), most, site(network, true), App::read, mine, this::far);
+            Keeper.End end = new Keeper(kept(), root, SPARE, PAUSE)
+                    .run(level(), most, site(network, true), App::read, mine, this::far);
             if (end == Keeper.End.SIGNED_OUT && locksBefore == locks) lock();
             show(
                     switch (end) {
@@ -268,11 +268,6 @@ public final class App extends Application {
     void stop(boolean lost) {
         this.lost = lost;
         halt.now();
-    }
-
-    private Keeper keeper() {
-        kept();
-        return keeper;
     }
 
     private Site site(Network network, boolean wifi) {

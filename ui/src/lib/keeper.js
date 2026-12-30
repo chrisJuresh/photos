@@ -102,6 +102,7 @@ export function createKeeper({ onState, onSaid, views }) {
   async function runNative(signal, mark) {
     if (signal.aborted) return;
     native.sync();
+    for (const edge of await sizesKept()) await dropSize(edge); // from before the page knew of the app
     if (wanted()) await listAll(signal, mark);
   }
 

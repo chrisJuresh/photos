@@ -2,8 +2,8 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File android\tools.ps1
 #
-# The SDK comes under Google's terms, which this shows and which are for a person to accept, so it is run
-# by hand. About 0.5 GB, and with -Emulator another 2.4 GB for a phone to try the app on.
+# The SDK comes under Google's terms, which are for a person to accept, so it is run by hand. About
+# 0.5 GB, and with -Emulator another 2.4 GB for a phone to try the app on.
 param([switch]$Emulator, [string]$Into = "$env:USERPROFILE\Android")
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # with it Windows PowerShell downloads at a crawl
@@ -29,18 +29,15 @@ function Get-Unpacked($what, $to) {
   Remove-Item -Recurse -Force $new, $zip
 }
 
+Write-Host "The Android SDK comes under Google's terms: https://developer.android.com/studio/terms"
+if ((Read-Host 'Do you accept them? (y/n)') -ne 'y') { throw 'The terms were not accepted, so nothing was fetched.' }
+
 New-Item -ItemType Directory -Force "$Into\sdk\cmdline-tools" | Out-Null
 Get-Unpacked $jdk "$Into\jdk"
 Get-Unpacked $sdk "$Into\sdk\cmdline-tools\latest"
 
-$env:JAVA_HOME = "$Into\jdk"
-$manager = "$Into\sdk\cmdline-tools\latest\bin\sdkmanager.bat"
-Write-Host "`nGoogle's terms for the Android SDK follow. Read them and answer y to accept.`n"
-& $manager "--sdk_root=$Into\sdk" --licenses
-if (-not (Test-Path "$Into\sdk\licenses\android-sdk-license")) { throw 'The terms were not accepted, so nothing more was fetched.' }
-
-$packages = 'platforms;android-36', 'build-tools;36.0.0'
-if ($Emulator) { $packages += 'platform-tools', 'emulator', 'system-images;android-36;google_apis;x86_64' }
-& $manager "--sdk_root=$Into\sdk" @packages
+$packages = 'platforms/android-36', 'build-tools/36.0.0'
+if ($Emulator) { $packages += 'platform-tools', 'emulator', 'system-images/android-36/google_apis/x86_64' }
+& "$Into\sdk\cmdline-tools\latest\bin\android.exe" --no-metrics "--sdk=$Into\sdk" sdk install @packages
 if ($LASTEXITCODE) { throw 'The SDK was not installed.' }
 Write-Host "`nDone: $Into"
