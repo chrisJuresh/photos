@@ -543,6 +543,29 @@ def test_an_app_that_can_is_let_update_itself(phone, gallery):
     assert phone.do("allow")["updates"] is (True if can else None)
 
 
+def test_the_owner_is_asked_once_to_let_the_app_update_itself(phone, gallery):
+    can = phone.way == "app"
+    assert phone.said["asks"] is can
+    phone.do("open")
+    assert phone.said["asks"] is can  # it was closed with no answer
+    assert phone.do("away")["asks"] is False
+    phone.do("open")
+    assert phone.said["asks"] is can  # nor is a press beside it one
+    assert phone.do("notNow")["asks"] is False
+    assert phone.do("open")["asks"] is False and phone.do("look")["asks"] is False
+
+
+def test_an_account_is_not_asked(phone, gallery):
+    phone.do("signOut")
+    phone.do("signIn", cookie=them(gallery))
+    assert phone.do("open")["asks"] is False and not phone.said["signedOut"]
+
+
+def test_an_app_that_is_let_update_itself_does_not_ask(phone, gallery):
+    phone.do("allow")
+    assert phone.said["asks"] is False and phone.do("open")["asks"] is False
+
+
 # --- one client ----------------------------------------------------------------
 
 

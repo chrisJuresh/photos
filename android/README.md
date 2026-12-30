@@ -61,8 +61,10 @@ It goes there encrypted, and never in place of a later one. A backup sends it to
 ## How a phone updates itself
 
 Version 3 is the first that can. It, or a later one, is installed by hand once: in Chrome, from the panel under the phone
-icon, which only the owner's sign-in shows. Then the panel in the app has "Let this app update itself", which leads to
-Android's "Allow from this source". That is asked once, and without it Android wants a yes to every version.
+icon, which only the owner's sign-in shows. Once the owner has signed in there the app asks by itself to be let update itself,
+and leads to Android's "Allow from this source", which nothing but a person can turn on. It asks once, and again after a sign-out that clears the phone (`asks` in
+`ui/src/lib/keeper.js`); after "Not now" the panel has it, as "Let this app update itself". Without it Android wants a yes
+to every version.
 
 The app looks a quarter of an hour after it was closed, and every six hours. It fetches the file by free Wi-Fi with the owner's
 sign-in, and only installs it if it is this app, by the same key, and later. It waits while the app is on the screen or
