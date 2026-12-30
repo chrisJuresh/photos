@@ -69,6 +69,9 @@ read or to write.
   chose under the phone icon, packed by `packs.js`. `/api/mark` says when that is out of date, so whatever changes an
   answer without changing the catalogue or the code has to change the mark. Signing out
   leaves it there where pictures are kept, locked: `sw.js` shows none of it until somebody signs in again.
+- `android/` is the hosted site as an Android app, which fetches the pictures with the app closed and keeps them
+  itself. The page knows it by `ui/src/lib/native.js`, and a release of the site reaches it without a new app.
+  `android/README.md` says how to build and try it. Its signing key is in `E:\photolib\android`, and never in git.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 
