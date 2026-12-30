@@ -104,7 +104,6 @@ WHO = "X-Who"  # on a request for `/api/mark` by whatever minds whose the photog
 PAGES = ("/", "/people", "/accounts")
 ACCOUNTS = ("/api/accounts", "/api/accounts/count")
 ANSWERS = ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark", "/api/key")
-PRIVATE = (*ACCOUNTS, grid.PEOPLE_ROUTE, FACES_ROUTE)  # for the owner alone, as is a face
 APP = "/app"  # with no .apk, which Cloudflare takes for something to keep
 PRIVATE = (APP, *ACCOUNTS, grid.PEOPLE_ROUTE, FACES_ROUTE)  # for the owner alone, as is a face
 PEOPLE = re.compile(r"[0-9]{1,18}(?:,[0-9]{1,18}){0,%d}" % (accounts.MAX_PEOPLE - 1))
