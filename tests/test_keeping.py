@@ -283,9 +283,8 @@ def test_signing_out_with_no_connection_does_nothing(phone, gallery):
     assert phone.here() == kept
 
 
-def test_somebody_else_who_signs_in_gets_none_of_it(phone, gallery):
-    phone.do("keep", level="768")
-    phone.do("signOut")
+def them(gallery) -> str:
+    """The session of an account that sees the first three photographs."""
     with sqlite3.connect(gallery.catalog) as conn:
         conn.execute("ATTACH ? AS state", (str(gallery.state),))
         ann = conn.execute("INSERT INTO state.person (name, created_at) VALUES ('Ann', 'now')").lastrowid
@@ -296,7 +295,32 @@ def test_somebody_else_who_signs_in_gets_none_of_it(phone, gallery):
     conn.close()
     gallery.publish()
     accounts.save(gallery.out, gallery.key, accounts.Account("ab" * 8, "Them", (ann,), False, "2026-12-30"), THEIRS)
-    phone.do("signIn", cookie=gallery.cookie(THEIRS))
+    return gallery.cookie(THEIRS)
+
+
+def test_the_lists_come_back_after_somebody_else(phone, gallery):
+    theirs = them(gallery)
+    phone.do("look")
+    phone.do("keep", level="384")
+    listed = json.loads(phone.get("/api/photos"))
+    phone.do("signOut")
+    phone.do("net", wifi=False)  # so that theirs do not come
+    phone.do("signIn", cookie=theirs)
+    phone.do("look")
+    phone.do("signOut")
+    phone.do("net", wifi=True)
+    phone.do("signIn", cookie=gallery.cookie())
+    phone.do("look")
+    if phone.way == "app-1":
+        phone.do("keep", level="384")  # it was told to keep nothing
+    phone.do("net", online=False)
+    assert json.loads(phone.get("/api/photos")) == listed
+
+
+def test_somebody_else_who_signs_in_gets_none_of_it(phone, gallery):
+    phone.do("keep", level="768")
+    phone.do("signOut")
+    phone.do("signIn", cookie=them(gallery))
     assert not phone.do("look")["signedOut"]
     theirs = set(gallery.photos[:3])
     # The first version of the app cannot tell them apart, so the page has it drop everything.

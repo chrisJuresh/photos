@@ -10,7 +10,7 @@
 
 import { inApp } from "./inapp.js";
 import { inBrowser } from "./inbrowser.js";
-import { LISTED, offers, sizesOf } from "./kept.js";
+import { LISTED, listsIn, offers, sizesOf } from "./kept.js";
 import { native } from "./native.js";
 import { NoRoom } from "./packs.js";
 
@@ -124,7 +124,7 @@ export function createKeeper({ onState, onSaid, views }) {
     if (!level || signal.aborted) return;
     if (metered()) {
       if (bring) throw new Halted();
-      waiting = listsOwed(mark); // for Wi-Fi, though there is nothing to say about it
+      waiting = await listsOwed(mark); // for Wi-Fi, though there is nothing to say about it
       return;
     }
     const lists = () => listAll(signal, mark);
@@ -132,12 +132,15 @@ export function createKeeper({ onState, onSaid, views }) {
   }
 
   const listsFor = (mark) => `${mark} ${JSON.stringify(views().map((page) => page(null)))}`;
-  const listsOwed = (mark) => Boolean(mark) && localStorage.getItem(VIEWS_KEY) !== listsFor(mark);
+  /** `sw.js` drops them when somebody else signs in, whatever was noted here. */
+  const listsOwed = async (mark) =>
+    Boolean(mark) && (localStorage.getItem(VIEWS_KEY) !== listsFor(mark) || !(await caches.has(listsIn(mark))));
 
   /** Have the lists of photographs too, or there is nothing to show the pictures by. `sw.js` keeps
    * what goes through it. */
   async function listAll(signal, mark) {
-    if (!listsOwed(mark)) return;
+    if (!(await listsOwed(mark))) return;
+    localStorage.removeItem(VIEWS_KEY); // or some of them would pass for all
     const which = listsFor(mark);
     for (const page of views()) {
       for (let cursor = null; ; ) {

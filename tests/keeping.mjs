@@ -110,6 +110,7 @@ const stores = new Map();
 const caches = {
   open: async (name) => stores.get(name) ?? stores.set(name, new Store()).get(name),
   keys: async () => [...stores.keys()],
+  has: async (name) => stores.has(name),
   delete: async (name) => stores.delete(name),
   match: async (what, { cacheName }) => stores.get(cacheName)?.match(what),
 };
