@@ -71,6 +71,9 @@ read or to write.
   given a catalogue of its own that holds nothing else (`only`, which lists the tables that may stay), a
   picture is sent only if it is in that, and what is the owner's alone is in `PRIVATE` and `OWNERS` in
   `hosted.py`, refused to everybody else. A new route, or a new table or column in the catalogue, has to keep to all three.
+  The page also lists who is signed in on which device, the owner too, and ends any of it from there. Each is a file of
+  `sealed.Sessions`, and what it says of the device is encrypted. An open page asks `/api/here` each minute (`ui/src/lib/ended.js`),
+  so that one signed out from elsewhere locks what the phone keeps.
 - On a phone the hosted site installs as an app. `ui/src/sw.js` answers from what the phone keeps and
   `ui/src/lib/keeper.js` keeps it: the page, the lists, and as many sizes of the pictures as the owner
   chose under the phone icon, packed by `packs.js`. `/api/mark` says when that is out of date, so whatever changes an

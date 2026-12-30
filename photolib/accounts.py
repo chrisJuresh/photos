@@ -80,6 +80,11 @@ def _lock_id(who: str, entry: dict) -> str:
     return hashlib.sha256(f"{who} {entry['key']}".encode()).hexdigest()
 
 
+def lock_ids(root: Path) -> dict[str, str]:
+    """That of each account's sessions, which a new password changes."""
+    return {who: _lock_id(who, entry) for who, entry in _read(root)["accounts"].items()}
+
+
 def _wrapping(held: dict, password: str) -> bytes:
     return sealed.password_key(password, bytes.fromhex(held["salt"]), sealed.SCRYPT)
 

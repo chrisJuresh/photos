@@ -18,6 +18,17 @@ export function namesOf(ids, people) {
   return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+const UNITS = /** @type {const} */ ([["day", 86400], ["hour", 3600], ["minute", 60]]);
+
+/** "5 minutes ago". The server notes it every five, so any less is now.
+ * @param {number} then @param {number} now both in seconds */
+export function ago(then, now) {
+  const gone = now - then;
+  const [unit, long] = UNITS.find(([, seconds]) => gone >= seconds) ?? UNITS[2];
+  if (gone < 360) return "just now";
+  return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-Math.floor(gone / long), unit);
+}
+
 /** What to send somebody. @param {string} origin @param {string} password */
 export const invitation = (origin, password) => `${origin}\nPassword: ${password}`;
 
@@ -29,6 +40,7 @@ export function why({ message }, shortest) {
   if (/ 400 \(name\)/.test(message)) return "Give the account a name of up to 60 characters.";
   if (/ 400 \(people\)/.test(message)) return "Somebody you chose is no longer named. Load the page again.";
   if (/ 400 \(id\)/.test(message)) return "That account is no longer there. Load the page again.";
+  if (/ 400 \(session\)/.test(message)) return "That device is no longer signed in. Load the page again.";
   if (/ 503 /.test(message)) return "The site is busy. Try again in a moment.";
   return `That did not work: ${message}`;
 }
