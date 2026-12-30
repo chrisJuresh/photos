@@ -4,7 +4,7 @@
   import { bytes } from "../api.js";
   import { FULL } from "../kept.js";
 
-  let { keeping, onkeep, onlook, onallow, onupdate } = $props();
+  let { keeping, onkeep, onlook, onupdate } = $props();
 
   onMount(() => onlook());
 
@@ -72,11 +72,6 @@
   {#if keeping.app && keeping.closed}
     <button class="item own" data-item disabled={keeping.updating === "working"} onclick={() => onupdate()}>
       <span class="name">{keeping.updating === "working" ? "Updating…" : "Update this app"}<small>{how}</small></span>
-    </button>
-  {/if}
-  {#if keeping.updates === false}
-    <button class="item own" data-item onclick={() => onallow()}>
-      <span class="name">Let this app update itself<small>Android asks you to allow it, once</small></span>
     </button>
   {/if}
   {#if keeping.latest}
