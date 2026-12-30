@@ -296,7 +296,7 @@ async function look() {
     return {};
   }
   if (!got.ok) return {};
-  const { mark, build, who = "" } = await got.json();
+  const { mark, build, who = "", app } = await got.json();
   if (at !== changes) return look(); // it may be from before
   if (who !== ((await known()).who ?? "")) {
     await handOver(who);
@@ -313,7 +313,7 @@ async function look() {
     await dropExcept("shell-", [shellIn(build)]);
     if (had !== null) news.released = true;
   }
-  return { mark, who };
+  return { mark, who, app };
 }
 
 /** The key of what is kept, once the server has given it to whoever is signed in. */
@@ -408,8 +408,8 @@ sw.addEventListener("fetch", (event) => {
   if (request.mode === "navigate" && ([...PAGES, "/login"].includes(pathname) || rootOf(pathname))) event.waitUntil(checkAndTell());
 });
 
-// `{ask: "check"}` is answered on the port it came with: `{mark, who, changed, released}`, `{signedOut}`
-// or `{offline}`, and with `key: true` it has the `key` too, by which pictures are to be kept. A page is sent `{news: true}` when it had better ask, and
+// `{ask: "check"}` is answered on the port it came with: `{mark, who, app, changed, released}`, `{signedOut}`
+// or `{offline}`, `app` being the version of the Android app that the server has, and with `key: true` it has the `key` too, by which pictures are to be kept. A page is sent `{news: true}` when it had better ask, and
 // `{changed, released}` when another one has, and `{signedOut}`. `{kept: true}` is that `keeper.js` has
 // begun or dropped a size.
 sw.addEventListener("message", (event) => {

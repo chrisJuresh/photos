@@ -61,7 +61,7 @@ It goes there encrypted, and never in place of a later one. A backup sends it to
 
 ## How a phone updates it
 
-Only when somebody asks it to. While the site has a later version, the panel under the phone icon has "Update this app", which
+Only when somebody asks it to. While the site has a later version, the phone icon has a red mark and the panel under it begins with "Update", which
 only the owner's sign-in shows. From version 6 the app then fetches and installs it there and then, by whatever connection
 there is, if it is this app, by the same key, and later. Android ends the app to do it, so it is opened again by hand, and
 `Updated` has a download go on. The first time, Android leads to its "Allow from this source". An older one has the phone's
@@ -90,7 +90,7 @@ Wi-Fi off with mobile data on, a restart, a full phone, signing out without a co
 somebody else, and a session that ended while the app was closed (`adb shell cmd jobscheduler run -f uk.chrisj.photos 2` looks at once).
 
 For an update, build the later one with `--version`, seal it into the made-up site as `send_app` in `photolib/publish.py` does,
-and press "Update this app". Worth trying: the same in the middle of a download, on mobile data, a file signed with another key,
+and press "Update". Worth trying: the same in the middle of a download, on mobile data, a file signed with another key,
 without the permission, and leaving the app at once.
 
 Chrome is on that phone too, for the other two ways. It opens the made-up site if `/data/local/tmp/chrome-command-line`
