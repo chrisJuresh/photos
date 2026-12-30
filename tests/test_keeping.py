@@ -402,6 +402,16 @@ def test_both_offer_the_same(phone, gallery):
         assert phone.do("keep", level=str(edge))["total"] == pytest.approx(size, rel=0.01)
 
 
+def test_a_newer_app_is_offered_to_whoever_has_none_or_an_older_one(phone, gallery):
+    assert phone.do("offers")["app"] == 0
+    has = {"browser": 0, "app-1": 1, "app": 2}[phone.way]
+    for version in (1, 2, 3):
+        (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", version.to_bytes(4, "big") + b"PK"))
+        phone.do("open")
+        assert phone.do("offers")["app"] == (version if version > has else 0)
+    assert phone.do("keep", level="384")["state"] == "kept"  # which an app of any version still can
+
+
 # --- one client ----------------------------------------------------------------
 
 

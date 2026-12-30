@@ -36,9 +36,16 @@ python android/build.py
 ```
 
 The first is needed once. It fetches a JDK and Google's Android SDK into `%USERPROFILE%\Android` and asks you to
-accept Google's terms. The second writes `android/build/photos.apk`, which git ignores.
+accept Google's terms. The second writes `photos-<version>.apk` beside the signing key.
 
-Raise `VERSION` in `build.py` for each one that goes on a phone.
+Raise `VERSION` in `build.py` for each one that goes on a phone, try it, and then send the newest to the site:
+
+```powershell
+python -m photolib.publish app
+```
+
+It goes there encrypted. The owner, and nobody else, gets it on a phone from the panel under the phone icon, in Chrome. In
+an older app that panel says that there is a newer one. An app cannot fetch it itself.
 
 **The signing key is not in the repository.** It is two files, `photos.p12` and `password`, in `android` beside
 the library's key (`E:\photolib\android`). Android takes a later version only if the same key signed it. Without
