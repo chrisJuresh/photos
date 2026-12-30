@@ -1,0 +1,34 @@
+<!-- The app's icon: two stacks as the grid draws them, with a different photograph on each. Flat, and in the colours of the
+     Delta icon pack (github.com/Delta-Icons/android). It has its own outline and nothing behind it.
+     The PNGs in photolib/static are drawn from this: icon-192.png and icon-512.png are viewBox="0 5.5 192 192", and
+     icon-maskable.png is viewBox="-42 -36.5 276 276", which keeps all of it inside the circle a launcher may cut.
+     `Open Photo Vault.ico` is this from 64 pixels up. Below that the cards would blur into each other, so its smaller sizes and
+     the tab's icon, in index.html and login.html, are drawn on whole pixels, with the same cards and photographs.
+     A new drawing needs new addresses in manifest.webmanifest (the ?2 there): Chrome gives an installed app a new icon only
+     when its address changes. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 5.5 192 192">
+  <mask id="a"><path fill="#fff" d="M0 0h192v192H0z"/><rect x="10.3" y="29.5" width="101.4" height="120" rx="15.5"/></mask>
+  <rect x="16.6" y="25" width="88.8" height="60" rx="11" fill="#de9c63" mask="url(#a)"/>
+  <mask id="b"><path fill="#fff" d="M0 0h192v192H0z"/><rect x="8.1" y="40.5" width="105.8" height="120" rx="15.5"/></mask>
+  <rect x="14.8" y="34" width="92.4" height="60" rx="11" fill="#de9c63" mask="url(#b)"/>
+  <mask id="c"><path fill="#fff" d="M0 0h192v192H0z"/><rect x="5.5" y="53.5" width="111" height="120" rx="15.5"/></mask>
+  <rect x="12.6" y="45" width="96.8" height="60" rx="11" fill="#de9c63" mask="url(#c)"/>
+  <clipPath id="left"><rect x="10" y="58" width="102" height="120" rx="11"/></clipPath>
+  <g clip-path="url(#left)">
+    <path fill="#f8c18c" d="M10 58h102v120H10z"/>
+    <clipPath id="far"><path d="M49.92 181 89.58 134.2a8 8 0 0 1 12.2 0L141.44 181z"/></clipPath>
+    <g clip-path="url(#far)"><path fill="#9abeff" d="M0 0h192v192H0z"/><path fill="#728dbe" d="M95.68 118H19.92v64h63.86z"/></g>
+    <clipPath id="near"><path d="M-15.65 181 42.66 112.2a8 8 0 0 1 12.2 0L113.17 181z"/></clipPath>
+    <g clip-path="url(#near)"><path fill="#bd9aff" d="M-20 0h212v192H-20z"/><path fill="#8c72bd" d="M48.76 96h-94.41v86h77.66z"/></g>
+  </g>
+  <mask id="d"><path fill="#fff" d="M0 0h192v192H0z"/><rect x="120.1" y="31.5" width="63.8" height="120" rx="15.5"/></mask>
+  <rect x="126.8" y="25" width="50.4" height="60" rx="11" fill="#728dbe" mask="url(#d)"/>
+  <mask id="e"><path fill="#fff" d="M0 0h192v192H0z"/><rect x="117.5" y="44.5" width="69" height="120" rx="15.5"/></mask>
+  <rect x="124.6" y="36" width="54.8" height="60" rx="11" fill="#728dbe" mask="url(#e)"/>
+  <clipPath id="right"><rect x="122" y="49" width="60" height="129" rx="11"/></clipPath>
+  <g clip-path="url(#right)">
+    <path fill="#9abeff" d="M122 49h60v129h-60z"/>
+    <circle cx="152" cy="87" r="15" fill="#f9de81"/>
+    <path fill="#98dc9a" d="M100 192v-42c24-22 46-16 60-4s20 10 32 4v42z"/>
+  </g>
+</svg>
