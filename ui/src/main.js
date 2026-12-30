@@ -5,6 +5,7 @@ import AddPhotos from "./add/AddPhotos.svelte";
 import App from "./App.svelte";
 import Out from "./out/Out.svelte";
 import People from "./people/People.svelte";
+import { watch } from "./lib/ended.js";
 import { apply } from "./lib/glass.js";
 import { restore } from "./lib/theme.js";
 
@@ -14,6 +15,8 @@ import { restore } from "./lib/theme.js";
 // paints before this has run is the same pane.
 restore();
 apply();
+
+if (document.documentElement.dataset.hosted !== undefined) watch();
 
 const pages = { "/accounts": Accounts, "/add": AddPhotos, "/people": People, "/out": Out };
 

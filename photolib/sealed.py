@@ -17,8 +17,11 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESSIV
@@ -38,7 +41,9 @@ MIN_DIFFERENT = 8  # characters in it, or it is one word over and over
 MAX_PASSWORD = 1024
 
 SESSION_SECONDS = 30 * 24 * 3600
+USED_SECONDS = 5 * 60  # between notes that a session is in use
 MAX_SESSIONS = 100
+SESSION = re.compile(r"[0-9a-f]{64}")  # the file of one
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
@@ -215,16 +220,31 @@ def unlock(document: bytes, password: str) -> bytes:
 # --- sessions ----------------------------------------------------------------
 
 
+class Session(NamedTuple):
+    """What the owner is told of one."""
+
+    id: str
+    who: str
+    device: str
+    started: int
+    used: int
+
+
 class Sessions:
     """Who is signed in: one small file per session, named by its token's digest.
 
     `lock_id` is a digest of what the password opened, `key.json` for the owner, so a new password
     ends every session. `who` is the account of `photolib.accounts` that signed in, "" for the owner.
     The file says it, and one edited to say another opens nothing: the `lock_id` is another too.
+
+    `about` in it is for the owner to know one from another, sealed as the photographs are: which device it
+    is, and the `lock_id`, by which one that a new password ended is not listed. When the file was last
+    touched is when the session was last used.
     """
 
     def __init__(self, root: Path, *, now=time.time) -> None:
         self.root, self.now = root, now
+        self.changing = threading.RLock()  # or one that is noted as used could come back after it was ended
 
     @staticmethod
     def _named(token: str) -> str:
@@ -234,26 +254,79 @@ class Sessions:
     def _label(lock_id: str, expires: int) -> str:
         return f"session {lock_id} {expires}"
 
-    def start(self, key: bytes, lock_id: str, who: str = "") -> str:
+    def start(self, key: bytes, lock_id: str, who: str = "", device: str = "") -> str:
         """Remember one more session and return its token, which is not kept."""
-        self.tidy()
         token = secrets.token_urlsafe(32)
+        name = self._named(token)
         expires = int(self.now()) + SESSION_SECONDS
         # The expiry is part of what is sealed, so editing the file does not extend it.
         wrapped = seal(_derive(token.encode(), "session"), self._label(lock_id, expires), key)
-        path = self.root / self._named(token)
-        part = path.with_suffix(".part")
-        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
-            handle.write(json.dumps({"expires": expires, "key": wrapped.hex(), **({"who": who} if who else {})}).encode())
-        part.replace(path)
+        about = self._about(key, name, lock_id, device)
+        with self.changing:
+            self.tidy()
+            self._write(name, {"expires": expires, "key": wrapped.hex(), "about": about, **({"who": who} if who else {})})
         return token
+
+    @staticmethod
+    def _about(key: bytes, name: str, lock_id: str, device: str) -> str:
+        return seal(key, f"about session {name}", json.dumps({"lock": lock_id, "device": device}).encode()).hex()
+
+    def _write(self, name: str, held: dict) -> None:
+        path = self.root / name
+        part = path.with_suffix(".part")
+        part.unlink(missing_ok=True)  # one that was cut short
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
+            handle.write(json.dumps(held).encode())
+        os.utime(part, (self.now(), self.now()))
+        part.replace(path)
+
+    def used(self, token: str, key: bytes, lock_id: Callable[[], str], device: str) -> None:
+        """Note that this session, a live one, is in use, to within `USED_SECONDS`. One from before there was an
+        `about` gets it now."""
+        name = self._named(token)
+        path = self.root / name
+        try:
+            if self.now() - path.stat().st_mtime < USED_SECONDS:
+                return
+            with self.changing:
+                held = json.loads(path.read_bytes())
+                if "about" in held:
+                    os.utime(path, (self.now(), self.now()))
+                else:
+                    self._write(name, {**held, "about": self._about(key, name, lock_id(), device)})
+        except (OSError, ValueError, KeyError):
+            pass  # it was ended meanwhile, or the disk is full: it is only not noted
+
+    def listed(self, key: bytes, lock_ids: dict[str, str]) -> list[Session]:
+        """Whoever is signed in, the last used first. `lock_ids` are those that hold now, by `who`."""
+        found = []
+        for path in self.root.iterdir():
+            if not SESSION.fullmatch(path.name):
+                continue
+            try:
+                held = json.loads(path.read_bytes())
+                who, expires, used = held.get("who", ""), int(held["expires"]), path.stat().st_mtime
+                if expires <= self.now() or who not in lock_ids:
+                    continue
+                device = ""  # not used since before there was an `about`, so that it may have ended with a password
+                if "about" in held:
+                    about = json.loads(unseal(key, f"about session {path.name}", bytes.fromhex(held["about"])))
+                    if about["lock"] != lock_ids[who]:
+                        continue
+                    device = about["device"]
+                found.append(Session(path.name, who, device, expires - SESSION_SECONDS, int(used)))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidTag):
+                continue
+        return sorted(found, key=lambda one: one.used, reverse=True)
 
     def who(self, token: str) -> str | None:
         """Whose session the file says it is, which only `key` proves. None if there is none."""
-        if not TOKEN.fullmatch(token):
-            return None
+        return self._whose(self.root / self._named(token)) if TOKEN.fullmatch(token) else None
+
+    @staticmethod
+    def _whose(path: Path) -> str | None:
         try:
-            who = json.loads((self.root / self._named(token)).read_bytes()).get("who", "")
+            who = json.loads(path.read_bytes()).get("who", "")
         except (OSError, ValueError, AttributeError):
             return None
         return who if isinstance(who, str) else None
@@ -275,9 +348,26 @@ class Sessions:
         except (OSError, ValueError, KeyError, TypeError, InvalidTag):
             return None
 
+    def is_of(self, name: str, token: str) -> bool:
+        return name == self._named(token)
+
     def end(self, token: str) -> None:
         if TOKEN.fullmatch(token):
-            (self.root / self._named(token)).unlink(missing_ok=True)
+            self.end_one(self._named(token))
+
+    def end_one(self, name: str) -> None:
+        """The session that `listed` calls that."""
+        if SESSION.fullmatch(name):
+            with self.changing:
+                (self.root / name).unlink(missing_ok=True)
+
+    def end_all(self, who: str, but: str | None = None) -> None:
+        """Every session of theirs, `but` that of this token."""
+        kept = but and self._named(but)
+        with self.changing:
+            for path in self.root.iterdir():
+                if path.name != kept and self._whose(path) == who:
+                    path.unlink(missing_ok=True)
 
     def tidy(self) -> None:
         """Drop what has expired, and of one person's the oldest beyond `MAX_SESSIONS`: nobody signs

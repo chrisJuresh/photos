@@ -119,3 +119,32 @@ def test_old_sessions_are_tidied_away(sessions, tmp_path, monkeypatch):
     (tmp_path / "junk").write_text("not a session")
     sessions.tidy()
     assert not (tmp_path / "junk").exists()
+
+
+def test_a_session_is_noted_as_used_now_and_then_and_never_after_it_ended(sessions, tmp_path):
+    key = sealed.new_key()
+    token = sessions.start(key, "lock", device="A phone")
+    [one] = sessions.listed(key, {"": "lock"})
+    assert (one.device, one.started, one.used) == ("A phone", int(sessions.clock[0]), int(sessions.clock[0]))
+    begun = sessions.clock[0]
+    sessions.clock[0] += sealed.USED_SECONDS - 1
+    sessions.used(token, key, lambda: "lock", "")
+    assert sessions.listed(key, {"": "lock"})[0].used == int(begun)
+    sessions.clock[0] += 1
+    sessions.used(token, key, lambda: "lock", "")
+    [one] = sessions.listed(key, {"": "lock"})
+    assert (one.device, one.used) == ("A phone", int(sessions.clock[0])) and sessions.key(token, "lock") == key
+    sessions.end_one(one.id)
+    sessions.clock[0] += sealed.USED_SECONDS
+    sessions.used(token, key, lambda: "lock", "A phone")
+    assert sessions.listed(key, {"": "lock"}) == [] and sessions.key(token, "lock") is None
+
+
+def test_only_sessions_that_still_hold_are_listed(sessions):
+    key = sealed.new_key()
+    sessions.start(key, "lock"), sessions.start(key, "theirs", "them")
+    assert {one.who for one in sessions.listed(key, {"": "lock", "them": "theirs"})} == {"", "them"}
+    assert [one.who for one in sessions.listed(key, {"": "another", "them": "theirs"})] == ["them"]
+    assert sessions.listed(sealed.new_key(), {"": "lock", "them": "theirs"}) == []
+    sessions.clock[0] += sealed.SESSION_SECONDS
+    assert sessions.listed(key, {"": "lock", "them": "theirs"}) == []

@@ -16,14 +16,16 @@
     GET  /api/mark            which catalogue and which release this is, so that a phone knows
                               whether what it keeps still holds
     GET  /api/key             what a phone encrypts what it keeps with, and forgets on signing out
+    GET  /api/here            nothing, or 401 once the session has ended: an open page asks every minute
     GET  /manifest.webmanifest, /icon-*.png      what a phone installs it by; anybody may see them
     POST /api/take-out        take photographs out, or put them back: `photolib.taken_out`
     GET  /people, /api/people, /api/people/faces, /f/<id>      the People page, as at home
     POST /api/people, /api/people/in, /api/people/photos       and its answers: `photolib.answers`
     GET  /app                 the Android app, to put on a phone: `python -m photolib.publish app` sends it
     GET  /accounts            who else may see some of it, and of whom: `photolib.accounts`
-    GET  /api/accounts, /api/accounts/count?person=      the accounts, and how many photographs that would be
-    POST /api/accounts        add one, change it or remove it
+    GET  /api/accounts, /api/accounts/count?person=      the accounts, who is signed in on which device, and how
+                              many photographs that would be
+    POST /api/accounts        add one, change it or remove it, or sign somebody out wherever they are
 
 The last seven are the owner's alone, and so is taking out. An account has a password of its own and gets a
 catalogue cut down to the photographs of the people it is for, so none of the rest can show it anything else.
@@ -102,6 +104,7 @@ ASSETS = {
 }
 WHO = "X-Who"  # on a request for `/api/mark` by whatever minds whose the photographs it keeps are
 PAGES = ("/", "/people", "/accounts")
+HERE = "/api/here"
 ACCOUNTS = ("/api/accounts", "/api/accounts/count")
 ANSWERS = ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark", "/api/key")
 APP = "/app"  # with no .apk, which Cloudflare takes for something to keep
@@ -178,6 +181,22 @@ class Tries:
         with self._lock:
             for address in addresses:
                 self._missed.pop(address, None)
+
+
+# In this order, as most of them say that they are the ones after them too.
+BROWSERS = (("; wv)", "App"), ("Edg", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser/", "Samsung Internet"),
+            ("Firefox/", "Firefox"), ("FxiOS/", "Firefox"), ("Chrome/", "Chrome"), ("CriOS/", "Chrome"), ("Safari/", "Safari"))
+SYSTEMS = (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("CrOS", "Chromebook"),
+           ("Macintosh", "Mac"), ("Linux", "Linux"))
+MODEL = re.compile(r"Android [0-9.]+; ([A-Za-z0-9][A-Za-z0-9 ()_+.-]{1,39}?)(?: Build/[^;)]*)?(?:; wv)?\)")
+
+
+def device(agent: str) -> str:
+    """What the owner knows it by, "Chrome on Windows" or "App on Pixel 8", from what it says of itself."""
+    program, system = (next((name for mark, name in known if mark in agent), "") for known in (BROWSERS, SYSTEMS))
+    if system == "Android" and (model := MODEL.search(agent)):  # Chrome says "K" for every one
+        system = model[1]
+    return " on ".join(filter(None, (program or "Browser", system)))
 
 
 class Visitor(NamedTuple):
@@ -290,15 +309,19 @@ class HostedServer(grid.GridServer):
         found = self.out and accounts.signed_in(self.out, who, lambda lock_id: self.sessions.key(token, lock_id))
         return Visitor(*found) if found else None
 
-    def sign_in(self, password: str) -> tuple[str, str]:
+    def lock_ids(self) -> dict[str, str]:
+        """What a session of each of those who may sign in is held to now."""
+        return {"": _mark(self.lock_document() or b""), **(accounts.lock_ids(self.out) if self.out else {})}
+
+    def sign_in(self, password: str, agent: str = "") -> tuple[str, str]:
         """A new session's token and whose it is, or WrongPassword."""
         document = self.lock_document()
         # An account goes first: should the owner ever be given the password of one, whoever has the
         # account must not become the owner by it.
         if self.out and (found := accounts.unlock(self.out, password)):
             key, who, lock_id = found
-            return self.sessions.start(key, lock_id, who), who
-        return self.sessions.start(sealed.unlock(document, password), _mark(document)), ""
+            return self.sessions.start(key, lock_id, who, device(agent)), who
+        return self.sessions.start(sealed.unlock(document, password), _mark(document), device=device(agent)), ""
 
     # -- the catalogue ----------------------------------------------------
 
@@ -612,6 +635,11 @@ class HostedHandler(grid.GridHandler):
         if visitor is None:
             self._go("/login") if path in PAGES else self._fail(401, "session")
             return
+        agent = self.headers.get("User-Agent") or ""
+        self.server.sessions.used(self._token(), visitor.key, lambda: self.server.lock_ids()[visitor.who], device(agent))
+        if path == HERE:
+            self._respond(204, b"", (("Cache-Control", "no-store"),))
+            return
         try:
             self._signed_in(visitor, path, query)
         except InvalidTag:
@@ -857,10 +885,17 @@ class HostedHandler(grid.GridHandler):
         self._json(200, accounts.count(conn, map(int, given.split(","))))
 
     def _listed(self, key: bytes, conn: sqlite3.Connection) -> dict:
+        server, token = self.server, self._token()
+        devices: dict[str, list[dict]] = {}
+        for one in server.sessions.listed(key, server.lock_ids()):
+            told = {"id": one.id, "device": one.device, "started": one.started, "used": one.used}
+            devices.setdefault(one.who, []).append({**told, "here": server.sessions.is_of(one.id, token)})
         return {
+            "devices": devices.get("", []),
             "people": accounts.offered(conn),
             "accounts": [
-                {**one._asdict(), "people": accounts.current(conn, one.people), "photos": accounts.count(conn, one.people)["all" if one.unsure else "sure"]}
+                {**one._asdict(), "people": accounts.current(conn, one.people), "photos": accounts.count(conn, one.people)["all" if one.unsure else "sure"],
+                 "devices": devices.get(one.id, [])}
                 for one in accounts.listed(self.server.out, key)
             ],
             "shortest": sealed.MIN_PASSWORD,
@@ -868,16 +903,26 @@ class HostedHandler(grid.GridHandler):
 
     def _account(self, owner: Visitor, asked: dict) -> None:
         """`{"action": "save", "name": ..., "people": [...], "unsure": true | false}`, with an `id` to change
-        that one, and a `password` unless it keeps the one it has; or `{"action": "remove", "id": ...}`."""
+        that one, and a `password` unless it keeps the one it has; or `{"action": "remove", "id": ...}`; or
+        `{"action": "sign-out"}` with the `session` to end, or with the `id` of an account to end all of its, or
+        with neither, to end all of the owner's but this one."""
         server, key = self.server, owner.key
         conn = server.ready(owner).connection()
         action, who, password = (asked.get(field) for field in ("action", "id", "password"))
         before = next((one for one in accounts.listed(server.out, key) if one.id == who), None)
-        if action not in ("save", "remove"):
+        if action not in ("save", "remove", "sign-out"):
             raise names.BadName("action")
         if who is not None and before is None:
             raise names.BadName("id")
-        if action == "remove":
+        if action == "sign-out":
+            session = asked.get("session")
+            if session is None:
+                server.sessions.end_all(before.id if before else "", but=self._token())
+            elif isinstance(session, str) and sealed.SESSION.fullmatch(session):
+                server.sessions.end_one(session)
+            else:
+                raise names.BadName("session")
+        elif action == "remove":
             if before is None:
                 raise names.BadName("id")
             with server.changing:
@@ -977,7 +1022,7 @@ class HostedHandler(grid.GridHandler):
             if not server.tries.allowed(address):
                 self._login(429, "Too many wrong passwords. Try again in 15 minutes.")
                 return
-            token, who = server.sign_in(password)
+            token, who = server.sign_in(password, self.headers.get("User-Agent") or "")
         except sealed.WrongPassword:
             server.tries.missed(address)
             self._login(403, "That is not the password.")

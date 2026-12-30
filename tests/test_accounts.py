@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import sqlite3
 
 import pytest
@@ -456,3 +457,106 @@ def test_somebody_first_named_on_the_site_is_the_same_once_home_knows_them(site)
     assert seen(site, cookie) == {site.short[5]}
     dan, = told(site, site.owner, "/api/accounts")["accounts"][0]["people"]
     assert dan < answers.THERE
+
+
+# --- signing somebody out from elsewhere ---------------------------------------
+
+PIXEL = "Mozilla/5.0 (Linux; Android 16; Pixel 8 Build/BP1A; wv) AppleWebKit/537.36 Version/4.0 Chrome/143.0 Mobile Safari/537.36"
+LAPTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+
+
+def enter_on(site, agent, password=THEIRS) -> str:
+    answer = site.ask("POST", "/login", body=f"password={password.replace(' ', '+')}".encode(), Origin=ORIGIN,
+                      Content_Type="application/x-www-form-urlencoded", User_Agent=agent)
+    assert answer.status == 303
+    return answer.getheader("Set-Cookie").split(";")[0].partition("=")[2]
+
+
+def status(site, cookie, path="/api/here"):
+    return site.ask("GET", path, cookie=cookie).status
+
+
+def test_one_device_is_signed_out_and_no_other(site):
+    add(site, site.ann)
+    phone, laptop = enter_on(site, PIXEL), enter_on(site, LAPTOP)
+    account = told(site, site.owner, "/api/accounts")["accounts"][0]
+    assert {one["device"] for one in account["devices"]} == {"App on Pixel 8", "Chrome on Windows"}
+    assert not any(one["here"] for one in account["devices"])
+    lost = next(one for one in account["devices"] if "Pixel" in one["device"])
+    assert status(site, phone) == status(site, laptop) == 204
+    answer = change(site, action="sign-out", session=lost["id"])
+    assert [one["device"] for one in json.loads(answer.body)["accounts"][0]["devices"]] == ["Chrome on Windows"]
+    for path in ("/api/here", "/api/mark", "/api/key", "/api/photos", f"/p/160/{site.short[0]}"):
+        assert status(site, phone, path) == 401
+    assert status(site, laptop) == status(site, site.owner) == 204
+
+
+def test_an_account_is_signed_out_everywhere_and_can_come_back(site):
+    account, other = add(site, site.ann), add(site, site.bob, name="Another", password=ANOTHER)
+    theirs, another = [enter(site), enter(site)], enter(site, ANOTHER)
+    listed = json.loads(change(site, action="sign-out", id=account["id"]).body)
+    assert [one["devices"] for one in listed["accounts"] if one["id"] == account["id"]] == [[]]
+    assert [status(site, cookie) for cookie in theirs] == [401, 401]
+    assert status(site, another) == status(site, site.owner) == 204 and other["devices"] == []
+    assert status(site, enter(site)) == 204
+
+
+def test_the_owner_signs_out_their_other_devices_but_not_this_one(site):
+    add(site, site.ann)
+    phone, theirs = enter_on(site, PIXEL, PASSWORD), enter(site)
+    mine = told(site, site.owner, "/api/accounts")["devices"]
+    assert len(mine) == 2 and [one["here"] for one in mine if one["device"] == "App on Pixel 8"] == [False]
+    listed = json.loads(change(site, action="sign-out").body)
+    assert [one["here"] for one in listed["devices"]] == [True]
+    assert (status(site, phone), status(site, site.owner), status(site, theirs)) == (401, 204, 204)
+
+
+def test_nobody_but_the_owner_sees_or_ends_a_session(site):
+    account = add(site, site.ann)
+    cookie = enter(site)
+    mine = told(site, site.owner, "/api/accounts")["devices"][0]["id"]
+    for asked in ({}, {"session": mine}, {"id": account["id"]}):
+        assert change(site, cookie, action="sign-out", **asked).status == 403
+        assert change(site, "A" * 43, action="sign-out", **asked).status == 401
+    assert status(site, cookie, "/api/accounts") == 403
+    assert status(site, None) == 401
+    for bad in ("", "../key", "A" * 64, 5, [mine], mine + "0", mine + "\n"):
+        assert change(site, action="sign-out", session=bad).status == 400
+    assert change(site, action="sign-out", id="nobody").status == 400
+    assert status(site, site.owner) == status(site, cookie) == 204
+
+
+def test_a_session_that_a_new_password_ended_is_not_listed(site):
+    account = add(site, site.ann)
+    enter(site)
+    answer = change(site, action="save", id=account["id"], name="For them", people=[site.ann], unsure=False, password=ANOTHER)
+    assert json.loads(answer.body)["accounts"][0]["devices"] == []
+
+
+def test_a_session_from_before_devices_were_noted_gets_its_own_when_it_is_used(site):
+    add(site, site.ann)
+    cookie = enter(site)
+    path = site.sessions / sealed.Sessions._named(cookie)
+    held = json.loads(path.read_bytes())
+    path.write_text(json.dumps({name: value for name, value in held.items() if name != "about"}))
+    os.utime(path, (1, 1))
+    devices = lambda: told(site, site.owner, "/api/accounts")["accounts"][0]["devices"]  # noqa: E731
+    assert [one["device"] for one in devices()] == [""]
+    assert site.ask("GET", "/api/here", cookie=cookie, User_Agent=PIXEL).status == 204
+    assert [one["device"] for one in devices()] == ["App on Pixel 8"] and devices()[0]["used"] > 1
+    assert change(site, action="sign-out", session=devices()[0]["id"]).status == 200
+    assert status(site, cookie) == 401 and not path.exists()
+
+
+def test_nothing_about_a_device_can_be_read_on_the_server(site):
+    add(site, site.ann)
+    enter_on(site, PIXEL)
+    for path in site.sessions.iterdir():
+        assert b"Pixel" not in path.read_bytes() and b"App" not in path.read_bytes()
+
+
+@needs_node
+@pytest.mark.parametrize("gone, said", [
+    (-5, "just now"), (300, "just now"), (600, "10 minutes ago"), (7300, "2 hours ago"), (90_000, "yesterday"), (300_000, "3 days ago")])
+def test_when_a_device_was_last_used(gone, said):
+    assert call("ui/src/accounts/accounts.js", "ago", 1_000_000 - gone, 1_000_000) == said
