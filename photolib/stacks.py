@@ -640,18 +640,21 @@ def shortlists(
 
 
 def weigh(
-    scores: np.ndarray, names: list[str], lists: list[tuple[list[int], list[int]]], chosen: covers.Chosen
+    scores: np.ndarray, names: list[str], lists: list[tuple[list[int], list[int]]], chosen: covers.Chosen,
+    first: np.ndarray,
 ) -> np.ndarray:
-    """The scores with what `covers` said of each shortlist added. The rest of its stack stays below it."""
-    weighed = scores.copy()
+    """The scores with what `covers` said of each shortlist added. The rest of its stack stays below
+    it, and a copy goes wherever the photograph it is of (`first`) goes."""
+    weighed, highest = scores.copy(), scores.copy()
+    np.maximum.at(highest, first, scores)
     answers = chosen.among([[names[index] for index in shown] for shown, _ in lists])
     for (shown, rest), answer in zip(lists, answers):
         if answer is None:
             continue
         weighed[shown] += [answer[names[index]] for index in shown]
         if rest:
-            weighed[shown] += max(0.0, scores[rest].max() + BEATEN - weighed[shown].min())
-    return np.minimum(weighed, RAISED)
+            weighed[shown] += max(0.0, highest[rest].max() + BEATEN - weighed[shown].min())
+    return np.minimum(scores + (weighed - scores)[first], RAISED)
 
 
 def raised(scores: np.ndarray, contests: list[tuple[int, list[int]]]) -> np.ndarray:
@@ -765,7 +768,7 @@ def assign(
             if here:
                 contests.append((loser, here))
         weighed = scores if chosen is None else weigh(
-            scores, names, shortlists(scores, labels, crowd, np.flatnonzero(~alone & (behind == 0) & ~np.isnan(tasted))), chosen)
+            scores, names, shortlists(scores, labels, crowd, np.flatnonzero(~alone & (behind == 0) & ~np.isnan(tasted))), chosen, first)
         liked = raised(weighed, contests)
         earliest: dict[int, str] = {}
         for index in whole:  # photos are in capture order

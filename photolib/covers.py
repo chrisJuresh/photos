@@ -215,7 +215,7 @@ class Chooser(judge.Judge):
             scores = (letters - letters.mean(1, keepdim=True)).mean(0)
             if not torch.isfinite(scores).all():
                 raise RuntimeError("the cover model answered with something that is not a number")
-        return scores.cpu().numpy() / SPREAD
+        return scores.cpu().numpy()
 
 
 _net: Chooser | None = None  # in the process that has it
@@ -278,7 +278,8 @@ class Chosen:
                 left = (len(todo) - done) * (now - started) / done / 60
                 print(f"  weighed up {done:,}/{len(todo):,} stacks, {left:.0f} min left", flush=True)
         self.missed += sum(key not in self.answers for key in new)
-        return [self.answers.get(key) for key in keys]
+        return [{name: score / SPREAD for name, score in self.answers[key].items()} if key in self.answers else None
+                for key in keys]
 
     def close(self) -> None:
         if self.net:

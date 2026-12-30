@@ -9,9 +9,14 @@ import pytest
 
 from photolib import covers, stacks, verdicts
 from photolib.config import substrate_path
-from test_stacks import photo, said, scene
+from test_stacks import near, photo, said, scene
 
 NAMES = [f"{i:064x}" for i in range(1, 6)]
+
+
+@pytest.fixture(autouse=True)
+def as_it_answers(monkeypatch):
+    monkeypatch.setattr(covers, "SPREAD", 1.0)
 
 
 class Net:
@@ -97,6 +102,15 @@ def test_only_the_best_few_that_may_be_on_top_are_shown_and_the_rest_stay_below(
     assert set(map(tuple, chosen.lists)) == {tuple(f"p{i}" for i in range(covers.MOST))}
     rows = [name for name in order if name != "nobody"]
     assert rows == [f"p{i}" for i in range(covers.MOST + 2)]
+
+
+def test_a_copy_goes_where_the_photograph_it_is_of_goes():
+    photos = [photo("p", 0, scene(1), phash=0, taste=2.0), photo("q", 5, near(scene(1), 0.05), phash=(1 << 24) - 1 << 20, taste=0.5),
+              photo("copy", None, scene(1), phash=0, taste=1.99)]
+    assert on_top(photos, None) == ["p", "copy", "q"]
+    chosen = Says(p=-1.0, q=1.0)
+    assert on_top(photos, chosen) == ["q", "p", "copy"]
+    assert all(one == ["p", "q"] for one in chosen.lists)
 
 
 def test_the_memory_is_what_a_word_at_a_time_would_leave(monkeypatch):

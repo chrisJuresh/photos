@@ -298,7 +298,10 @@ class Apart:
         return self.pool.submit(_compare, paths, pairs).result(timeout=PATIENCE)
 
     def close(self) -> None:
+        workers = list((self.pool._processes or {}).values())
         self.pool.kill_workers()
+        for worker in workers:  # its memory on the card is free once it has ended
+            worker.join(10)
 
 
 def room(weights: str, free: int) -> bool:
