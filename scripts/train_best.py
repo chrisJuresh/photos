@@ -7,7 +7,8 @@ Reads the catalog and `labels.sqlite3` and changes neither. The work folder keep
 sees in every photograph, which is the slow part (one to two minutes with the GPU free).
 
 `photo_liked` holds what the owner put on Instagram: every file of each posted photograph, and of
-each story. `photo_rating` holds agents' marks out of ten for how well a photograph fits the feed.
+each story. `photo_rating` holds agents' marks out of ten for how well a photograph fits the feed, and
+may be empty. `scripts/liked_photos.py` fills both.
 A photograph that was never posted is unknown, not bad: the fit only asks that a liked one rank
 above others of its year and above others of its subject, and that marks given in one sitting keep
 their order. Two things are held where `taste` had them: photographs of people against the rest,
@@ -38,8 +39,7 @@ softplus = torch.nn.functional.softplus
 def everything(work: Path) -> dict:
     config = load()
     catalog = sqlite3.connect(config.catalog_db.as_uri() + "?mode=ro", uri=True)
-    vectors = dict(catalog.execute("SELECT v.sha256, v.vector FROM fingerprint v JOIN taste t ON t.sha256 = v.sha256"
-                                   " WHERE v.model = ? AND v.version = ?", (looks.MODEL, looks.MODEL_VERSION)))
+    vectors = dict(catalog.execute("SELECT sha256, vector FROM fingerprint WHERE model = ? AND version = ?", (looks.MODEL, looks.MODEL_VERSION)))
     tiles = {row[0] for row in catalog.execute("SELECT rep_sha256 FROM photo")}
     cache = work / f"seen-{best.VERSION}.npz"
     if not cache.is_file():
@@ -50,9 +50,13 @@ def everything(work: Path) -> dict:
     taken = dict(catalog.execute("SELECT sha256, taken_at FROM file"))
     people = dict(catalog.execute("SELECT sha256, subjects FROM people"))
     edited = {sha for sha, path in catalog.execute("SELECT sha256, path FROM origin") if any(w in path.lower() for w in EDITED)}
-    labels = sqlite3.connect(verdicts.path(config).as_uri() + "?mode=ro", uri=True)
+    said = verdicts.path(config)
+    labels = sqlite3.connect(said.as_uri() + "?mode=ro" if said.is_file() else ":memory:", uri=True)
     at = {name: i for i, name in enumerate(names)}
     liked: dict[tuple, list[int]] = {}
+    labels.execute("ATTACH ':memory:' AS none")  # for a library where nobody has said anything
+    labels.execute("CREATE TABLE none.photo_liked (sha256, source, item)")
+    labels.execute("CREATE TABLE none.photo_rating (sha256, score, sitting)")
     for sha, source, item in labels.execute("SELECT sha256, source, item FROM photo_liked ORDER BY source, item, sha256"):
         if sha in at:
             liked.setdefault((source, item), []).append(at[sha])
@@ -115,13 +119,17 @@ class Fit:
             one, other = rng.integers(0, len(index), (2, 6000))
             keep = score[one] - score[other] >= 1
             better.append(index[one[keep]]), worse.append(index[other[keep]]), by.append((score[one] - score[other])[keep])
-        better, worse, by = map(np.concatenate, (better, worse, by))
-        by = torch.tensor(by / by.sum(), dtype=torch.float32)
+        better, worse = (np.concatenate([np.empty(0, int), *some]) for some in (better, worse))
+        by = np.concatenate([np.empty(0), *by])  # nothing, where no agent marked anything
+        by = torch.tensor(by / max(by.sum(), 1), dtype=torch.float32)
         pairs = [(i, self.original(files)) for files in d["liked"].values() for i in files
                  if d["edited"][i] and not d["edited"][self.original(files)]]
         people = self.unknown[d["people"][self.unknown]], self.unknown[~d["people"][self.unknown]]
-        held = [(self.x[people[0]].mean(0) - self.x[people[1]].mean(0), self.start[people[0]].mean() - self.start[people[1]].mean()),
-                (np.mean([self.x[a] - self.x[b] for a, b in pairs], 0), np.mean([self.start[a] - self.start[b] for a, b in pairs]))]
+        held = []
+        if len(people[0]) and len(people[1]):
+            held.append(tuple(of[people[0]].mean(0) - of[people[1]].mean(0) for of in (self.x, self.start)))
+        if pairs:
+            held.append(tuple(np.mean([of[a] - of[b] for a, b in pairs], 0) for of in (self.x, self.start)))
         held = [(torch.tensor(gap), float(was)) for gap, was in held]
         x, start = torch.tensor(self.x), torch.tensor(self.start)
         a, g = torch.zeros(x.shape[1], requires_grad=True), torch.ones(1, requires_grad=True)
@@ -160,8 +168,12 @@ class Fit:
 
 def main() -> None:
     work = Path(sys.argv[1])
+    work.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(6)
-    fit = Fit(everything(work))
+    d = everything(work)
+    if not d["liked"]:
+        raise SystemExit(f"nothing is liked yet: see scripts/liked_photos.py. {work} has what the styles need")
+    fit = Fit(d)
     print(f"{len(fit.d['names']):,} photographs, {len(fit.known)} liked files, {len(fit.unknown):,} unknown")
     fit.report("covers", [fit.start] * FOLDS)
     fit.report("held out", [fit.fit(fold)[0] for fold in range(FOLDS)])

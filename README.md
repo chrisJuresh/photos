@@ -23,9 +23,16 @@ There are two modes: the grid, and the triage screens, which decide what the gri
 
 ## Setting up
 
-Python 3.14 with `pytest`, `pillow`, `numpy`, `rawpy`, `opencv-python` and `torch`, plus
-`ffmpeg` and `exiftool` on PATH. Only the fingerprint and people passes need `torch`. Node 22
-is needed only to rebuild the UI. Every path is in `config.toml`.
+Python 3.14 with `pytest`, `pillow`, `numpy`, `rawpy`, `opencv-python`, `scipy`, `onnxruntime`,
+`torch` and `torchvision`, plus `ffmpeg` and `exiftool` on PATH. Only what looks at the photographs
+needs the last four packages: people, stacks, covers and scores. Backups to a server and the hosted
+site also need `cryptography`. Node 22 is needed only to rebuild the UI. Every path is in `config.toml`.
+
+## Making it know your photographs
+
+The stacks, covers, best photos, styles and names come from models taught on one private library, which are
+not here. [`docs/methods`](docs/methods/README.md) says how each was made, with every model, script and
+rubric, so that a coding agent can make them for yours.
 
 ## Working on it
 
