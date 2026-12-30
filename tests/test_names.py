@@ -288,3 +288,108 @@ def test_somebodys_photographs_come_in_parts_the_surest_first(make_grid, sort, s
     assert walk("person=friends", 100)[1] is None and walk("kind=image", 100)[1] is None
     assert http_request(grid.port, "GET", f"/api/photos?person={ann}&before=2020&before_id=1")[0] == 400
     assert http_request(grid.port, "GET", f"/api/photos?person={ann}&before=2020&before_id=1&before_tier=9")[0] == 400
+
+
+@pytest.fixture
+def twice(conn):
+    """Ann alone, and Ann beside somebody who looks much like her. The two are not one person."""
+    ann = somebody()
+    found = [add(conn, 1, like(ann)), add(conn, 2, like(ann), like(ann))]
+    faces.regroup(conn)
+    faces.match(conn)
+    conn.faces = found
+    return conn
+
+
+def shas(conn, *photos) -> list[str]:
+    return [conn.execute("SELECT rep_sha256 FROM photo WHERE id = ?", (one,)).fetchone()[0] for one in photos]
+
+
+def test_who_is_in_some_photographs(library):
+    ann = answer(library, action="name", name="Ann", faces=library.ann)
+    bob = answer(library, action="name", name="Bob", faces=library.bob)
+    found = names.among(library, shas(library, 1, 2, 3))
+    assert [(one["id"], one["name"], one["photos"]) for one in found] == [(ann, "Ann", 3), (bob, "Bob", 1)]
+    assert found[0]["face"] in library.ann and found[1]["face"] == library.bob[0]
+    assert [one["id"] for one in names.among(library, shas(library, 4))] == [bob]
+
+
+def test_somebody_who_is_not_in_a_photograph_is_not_found_in_another_face_of_it(twice):
+    ann = answer(twice, action="name", name="Ann", faces=twice.faces[0])
+    assert asked(twice, ann) == [1, 2]
+    # Saying it of the one face leaves the other to be taken for her.
+    face, = [one["id"] for one in names.of(twice, person=ann) if one["id"] in twice.faces[1]]
+    answer(twice, action="not", person=ann, faces=[face])
+    assert asked(twice, ann) == [1, 2]
+    said = names.not_in(twice.writer, twice, {"person": ann, "photos": shas(twice, 2)})
+    assert said["photos"] == 1 and asked(twice, ann) == [1]
+    faces.match(twice)
+    assert asked(twice, ann) == [1]
+    # Unless one of the two is named after all.
+    answer(twice, action="yes", person=ann, faces=[face])
+    assert asked(twice, ann) == [1, 2] and names.absent(twice) == set()
+
+
+@pytest.mark.parametrize("again", [False, True])  # whether anything was matched in between
+def test_undoing_it_leaves_each_answer_as_it_was(library, again):
+    ann = answer(library, action="name", name="Ann", faces=library.ann[:1])
+    library.writer.execute("INSERT INTO face_said SELECT sha256, 5, 99, 0, 'then' FROM face_said")  # nobody's
+    before = library.execute("SELECT sha256, spot, person, one FROM state.face_said ORDER BY 1, 2").fetchall()
+    levels = names.of(library, person=ann)
+    assert {face["level"] for face in levels} > {"said"}
+    said = names.not_in(library.writer, library, {"person": ann, "photos": shas(library, 1, 2, 3, 4)})
+    assert said["photos"] == 3 and asked(library, ann) == []
+    if again:
+        faces.match(library)
+        assert asked(library, ann) == []
+    names.put_back(library.writer, library, said["undo"])
+    faces.match(library)
+    assert names.of(library, person=ann) == levels
+    assert library.execute("SELECT sha256, spot, person, one FROM state.face_said ORDER BY 1, 2").fetchall() == before
+    assert library.execute("SELECT count(*) FROM state.face_not").fetchone() == (0,) and names.absent(library) == set()
+
+
+def test_who_is_not_in_a_photograph_goes_with_the_name(library):
+    ann = answer(library, action="name", name="Ann", faces=library.ann)
+    bob = answer(library, action="name", name="Bob", faces=library.bob)
+    names.not_in(library.writer, library, {"person": bob, "photos": shas(library, 4)})
+    answer(library, action="rename", person=bob, name="Ann")
+    assert names.absent(library) == {(shas(library, 4)[0], ann)}
+    answer(library, action="forget", person=ann)
+    assert names.absent(library) == set()
+
+
+def test_the_grid_asks_who_is_in_a_selection_and_answers_for_it(make_grid):  # noqa: F811
+    grid = make_grid(count=3)
+    chosen = [row[1] for row in grid.rows]
+
+    def ask(**payload):
+        body = json.dumps(payload).encode()
+        headers = (("Origin", f"http://127.0.0.1:{grid.port}"), ("Content-Type", "application/json"))
+        status, _, answered = http_request(grid.port, "POST", "/api/people/photos", headers=headers, body=body)
+        return status, json.loads(answered)
+
+    assert ask(action="who", photos=chosen) == (200, {"people": [], "matching": False})  # nobody was looked for
+    assert ask(action="not", person=1, photos=chosen)[0] == 409
+
+    conn = db.connect(grid.roots.catalog_db, grid.roots.state_db)
+    ann = conn.execute("INSERT INTO state.person (name, created_at) VALUES ('Ann', 'now')").lastrowid
+    for sha in chosen[:2]:
+        conn.execute("INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, person, sure)"
+                     " VALUES (?, 1, 0, 0, .1, .1, 1, 20, x'', x'', ?, .4)", (sha, ann))
+    conn.close()
+
+    who, = ask(action="who", photos=chosen)[1]["people"]
+    assert (who["id"], who["name"], who["photos"]) == (ann, "Ann", 2)
+    status, said = ask(action="not", person=ann, photos=chosen[1:])
+    assert (status, said["photos"]) == (200, 1)
+    assert [one["s"] for one in get_json(grid.port, f"/api/photos?person={ann}")["photos"]] == chosen[:1]
+    assert ask(**said["undo"]) == (200, {})
+    assert len(get_json(grid.port, f"/api/photos?person={ann}")["photos"]) == 2
+
+    assert ask(action="not", person=99, photos=chosen) == (400, {"error": "person"})
+    for photos in (None, [], ["x"], [1], [chosen[0] + "\n"]):
+        assert ask(action="who", photos=photos) == (400, {"error": "photos"})
+    assert ask(action="undo", person=ann) == (400, {"error": "faces"})
+    assert ask(action="else", photos=chosen) == (400, {"error": "action"})
+    assert http_request(grid.port, "POST", "/api/people/photos", body=b"{}")[0] == 403

@@ -8,6 +8,7 @@ const WHAT = [
   ["/api/day", "That day did not load."],
   ["/api/stack", "The stack was not changed."],
   ["/api/take-out", "That was not saved."],
+  ["/api/people", "That was not saved."],
   ["/logout", "You are still signed in."],
   ["/api/reveal", "That photo could not be shown in its folder."],
   ["/api/triage/rules", "The rules were not changed."],

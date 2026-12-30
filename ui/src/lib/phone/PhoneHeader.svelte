@@ -12,6 +12,7 @@
   import { refract } from "../glass.js";
   import MixPanel from "../MixPanel.svelte";
   import StackPanel from "../StackPanel.svelte";
+  import WhoList from "../WhoList.svelte";
   import { current, set } from "../theme.js";
   import Icon from "./Icon.svelte";
   import PhoneKeep from "./PhoneKeep.svelte";
@@ -48,6 +49,8 @@
     onstackthese = null,
     ontakeout = null,
     seeingOut = false,
+    who = { all: [], one: null, theirs: false },
+    onnot = () => {},
     fixing = false,
     onsignout = null, // only on the hosted site
     keeping = null, // what is kept on this phone, where it can be: see `keeper.js`
@@ -55,7 +58,7 @@
     onlookkeep = () => {},
   } = $props();
 
-  let menu = $state(""); // "" | "filters" | "sort" | "mix" | "stacks" | "zoom" | "keep"
+  let menu = $state(""); // "" | "filters" | "sort" | "mix" | "stacks" | "zoom" | "keep" | "who"
   let from = $state(0);
   let opener = null;
   let title = $state(null);
@@ -229,6 +232,7 @@
       {/if}
     </span>
     {#if selectedTally.photos}
+      {#if who.all.length}{@render opens("who", "person", "Who is not in these photos")}{/if}
       <button class="word" onclick={() => oncopy()}>Copy ids</button>
       {#if onstackthese}
         <button class="word go" disabled={fixing} onclick={() => onstackthese()}>Stack</button>
@@ -331,6 +335,17 @@
   <PhonePanel label="Keep on this phone" {from}>
     <div class="head"><h2>Keep on this phone</h2></div>
     <PhoneKeep {keeping} {onkeep} onlook={onlookkeep} />
+  </PhonePanel>
+{:else if menu === "who" && who.all.length}
+  <PhonePanel label="Who is not in these photos" {from}>
+    <WhoList
+      people={who.all}
+      disabled={fixing}
+      onnot={(person) => {
+        menu = "";
+        onnot(person);
+      }}
+    />
   </PhonePanel>
 {:else if menu === "zoom"}
   <PhonePanel label="Zoom" {from} slim><PhoneZoom {size} {onzoom} /></PhonePanel>

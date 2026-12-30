@@ -14,6 +14,7 @@
   import MixPanel from "./MixPanel.svelte";
   import Popover from "./Popover.svelte";
   import StackPanel from "./StackPanel.svelte";
+  import WhoMenu from "./WhoMenu.svelte";
   import ThemeButton from "./ThemeButton.svelte";
   import ZoomSlider from "./ZoomSlider.svelte";
 
@@ -60,13 +61,16 @@
     // is being seen.
     ontakeout = null,
     seeingOut = false,
+    // Who is in the selection, as `who.js` has it, and what takes one of them off it.
+    who = { all: [], one: null, theirs: false },
+    onnot = () => {},
     fixing = false,
     ontriage = () => {},
     // On the hosted site, which has nothing to add to or to triage.
     onsignout = null,
   } = $props();
 
-  let panel = $state(""); // "" | "sort" | "mix" | "filters" | "stacks" | "more"
+  let panel = $state(""); // "" | "sort" | "mix" | "filters" | "stacks" | "more" | "who"
   let row = $state(null);
   let room = $state(0);
   // The control the open panel hangs from, which gets the keyboard back on Escape.
@@ -111,6 +115,19 @@
 
   function onkeydown(event) {
     if (event.key === "Escape" && panel) close();
+  }
+
+  let middle = $state(0); // of the button the list of who is selected stands over
+
+  function toggleWho(event) {
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    middle = left + width / 2;
+    toggle("who", event);
+  }
+
+  function not(person) {
+    panel = "";
+    onnot(person);
   }
 
   // On window rather than on a backdrop, which would eat the click on a photograph.
@@ -379,13 +396,41 @@
         {/if}
       </span>
       {#if onstackthese}
-        <button class="menu go" disabled={fixing} onclick={() => onstackthese()}>
+        <button class="menu" class:go={!who.theirs} disabled={fixing} onclick={() => onstackthese()}>
           Stack these
         </button>
       {/if}
       {#if ontakeout}
         <button class="menu go" disabled={fixing} onclick={() => ontakeout()}>
           {seeingOut ? "Put back" : "Take out"}
+        </button>
+      {/if}
+      {#if who.one}
+        {@const { name, photos } = who.one}
+        <button
+          class="menu not"
+          class:go={who.theirs}
+          disabled={fixing}
+          title="{name} is not in {photos === 1 ? 'this photo' : `these ${count(photos)} photos`}"
+          onclick={() => not(who.one)}
+        >
+          <span class="name">Not {name}</span>
+          {#if photos < selectedTally.photos}<span class="in">in {count(photos)}</span>{/if}
+        </button>
+      {/if}
+      {#if who.all.length > 1}
+        <button
+          class="menu"
+          class:round={who.one}
+          class:open={panel === "who"}
+          disabled={fixing}
+          aria-label={who.one ? "Somebody else who is not in these" : null}
+          aria-haspopup="dialog"
+          aria-expanded={panel === "who"}
+          onclick={toggleWho}
+        >
+          {#if !who.one}Wrong person{/if}
+          <svg class="caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 5l4-4 4 4" /></svg>
         </button>
       {/if}
       <button class="menu" onclick={() => oncopy()} title="Copy the ids of these photos, stack by stack">
@@ -397,6 +442,9 @@
       <button class="menu" onclick={() => onselecting(false)}>Done</button>
     {/if}
   </div>
+  {#if panel === "who" && who.all.length}
+    <WhoMenu x={middle} people={who.all} disabled={fixing} onnot={not} />
+  {/if}
 {/if}
 
 <style>
@@ -516,6 +564,18 @@
     height: 44px;
     padding: 0 7px 0 var(--s-4);
     border-radius: var(--r-pill);
+  }
+
+  .not .name {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.5;
+  }
+
+  .not .in {
+    margin-left: -3px;
+    opacity: 0.75;
   }
 
   .selected .nums {
