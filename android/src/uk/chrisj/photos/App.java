@@ -1,0 +1,385 @@
+package uk.chrisj.photos;
+
+import android.app.Application;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.text.format.Formatter;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.TreeMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** What the window and the downloads share: what is kept, how far along it is, and whether it is locked. */
+public final class App extends Application {
+    static final int DOWNLOAD = 1; // the jobs, and the notification of the first
+    static final int LOOK = 2;
+    static final int TOLD = 3;
+    static final int REST = 4;
+    private static final String CHANNEL = "keeping";
+    private static final String SESSION = "__Host-photos=";
+    private static final long SPARE = 1_000_000_000; // bytes left free, near what Android calls a full phone
+    private static final long HERE = 30_000_000; // bytes fetched with no more ado while the app is open
+    private static final long PAUSE = 5_000; // ms
+    private static final long EVERY = 12 * 60 * 60_000L; // ms between looks for new photographs with the app closed
+    private static final long NOTED = 1_000; // ms between saying how far it is
+
+    private final ExecutorService aside = Executors.newSingleThreadExecutor();
+    private final ReentrantLock running = new ReentrantLock();
+    private FutureTask<Kept> reading;
+    private Keeper keeper;
+    private SharedPreferences notes;
+    private volatile Halt halt = new Halt();
+    private volatile Consumer<String> page = state -> {};
+    private volatile String agent;
+    private volatile String locked; // the session that was signed out of, by its digest
+    private volatile int locks;
+
+    private String state;
+    private long done;
+    private long total;
+    private long said;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        notes = getSharedPreferences("notes", MODE_PRIVATE);
+        locked = notes.getString("locked", "");
+        state = notes.getString("state", "");
+        done = notes.getLong("done", 0);
+        total = notes.getLong("total", 0);
+        File root = new File(getNoBackupFilesDir(), "pictures");
+        root.mkdirs();
+        reading = new FutureTask<>(() -> new Kept(root));
+        new Thread(reading, "reading").start();
+        aside.execute(() -> keeper = new Keeper(kept(), root, SPARE, PAUSE));
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Keeping photos", NotificationManager.IMPORTANCE_LOW);
+        channel.setShowBadge(false);
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+    }
+
+    private Kept kept() {
+        try {
+            return reading.get();
+        } catch (Exception broken) {
+            throw new IllegalStateException(broken);
+        }
+    }
+
+    // --- the lock --------------------------------------------------------------
+
+    /** The session's cookie, which the page's own sign-in left, or null. */
+    private String session() {
+        String all = CookieManager.getInstance().getCookie(Built.ORIGIN);
+        for (String one : all == null ? new String[0] : all.split("; *")) {
+            if (one.startsWith(SESSION) && one.length() > SESSION.length()) return one;
+        }
+        return null;
+    }
+
+    private static String digest(String session) {
+        try {
+            byte[] sum = MessageDigest.getInstance("SHA-256").digest(session.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(sum);
+        } catch (NoSuchAlgorithmException never) {
+            throw new IllegalStateException(never);
+        }
+    }
+
+    /** Whether somebody is signed in, without whom nothing that is kept is shown. */
+    boolean open() {
+        String session = session();
+        return session != null && !digest(session).equals(locked);
+    }
+
+    /** Shows nothing until there is another session, or the server says that this one holds. */
+    void lock() {
+        halt.now();
+        String session = session();
+        synchronized (this) {
+            locks++;
+            locked = session == null ? "" : digest(session);
+            notes.edit().putString("locked", locked).commit();
+        }
+    }
+
+    private void unlock(int since) {
+        synchronized (this) {
+            if (since != locks || locked.isEmpty()) return;
+            locked = "";
+            notes.edit().putString("locked", locked).commit();
+        }
+    }
+
+    // --- pictures --------------------------------------------------------------
+
+    /** What is kept of what this address answers with, or null for the server to answer. */
+    byte[] answer(String path) {
+        if (!path.startsWith("/p/") && !path.startsWith("/cards/") || !open()) return null;
+        return kept().answer(path, connectivity().getActiveNetwork() == null);
+    }
+
+    // --- keeping ---------------------------------------------------------------
+
+    /** The largest size to keep, or 0. */
+    int level() {
+        return notes.getInt("level", 0);
+    }
+
+    void keep(int level) {
+        notes.edit().putInt("level", level).putString("state", "").commit();
+        halt.now();
+        jobs().cancel(DOWNLOAD);
+        show(level == 0 ? "" : "working", 0, 0);
+        aside.execute(() -> {
+            running.lock(); // once the last one has stopped
+            running.unlock();
+            look();
+        });
+    }
+
+    /** The page is open, and the server told it that somebody is signed in. */
+    void sync() {
+        aside.execute(this::look);
+    }
+
+    private void look() {
+        int level = level();
+        if (level == 0) {
+            jobs().cancelAll();
+            if (!running.tryLock()) return;
+            try {
+                kept().dropAbove(0);
+            } finally {
+                running.unlock();
+            }
+            show("", 0, 0);
+            return;
+        }
+        if (!open()) {
+            int since = locks;
+            try {
+                // A few bytes, by whatever connection there is.
+                site(connectivity().getActiveNetwork(), false).get("/api/mark", new Halt());
+                unlock(since);
+            } catch (IOException still) {
+                return;
+            }
+        }
+        if (jobs().getPendingJob(LOOK) == null) {
+            jobs().schedule(job(LOOK).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
+        }
+        if (running.isLocked()) return; // it is being seen to
+        Network network = connectivity().getActiveNetwork();
+        if (!free(network)) {
+            if (!state().equals("kept")) {
+                later();
+                show("wifi", done, total);
+            }
+            return;
+        }
+        Keeper.End end = run(network, HERE);
+        if (end == Keeper.End.MORE || end == Keeper.End.OFFLINE || end == Keeper.End.WIFI) later();
+    }
+
+    /** Has the system go on with it, whether or not the app is open. It has to be asked while it is. */
+    private void later() {
+        if (jobs().getPendingJob(DOWNLOAD) != null) return;
+        if (jobs().schedule(job(DOWNLOAD).setUserInitiated(true).build()) == JobScheduler.RESULT_SUCCESS) return;
+        jobs().schedule(job(REST).build()); // the app was closed meanwhile
+    }
+
+    /** It goes on after the phone was restarted, and by Wi-Fi that nobody pays for by the byte alone. */
+    private JobInfo.Builder job(int id) {
+        NetworkRequest wifi = new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build();
+        return new JobInfo.Builder(id, new ComponentName(this, Work.class)).setRequiredNetwork(wifi).setPersisted(true);
+    }
+
+    /** Whether this network is Wi-Fi that nobody pays for by the byte. */
+    boolean free(Network network) {
+        NetworkCapabilities can = network == null ? null : connectivity().getNetworkCapabilities(network);
+        return can != null
+                && can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !can.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                && can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+    }
+
+    /** Fetches by this network, unless that is being done already, which is null. */
+    Keeper.End run(Network network, long most) {
+        if (!running.tryLock()) return null;
+        try {
+            if (level() == 0 || !open()) return Keeper.End.SIGNED_OUT;
+            Halt mine = halt = new Halt();
+            int locksBefore = locks;
+            show("working", done, total);
+            Keeper.End end = keeper().run(level(), most, site(network, true), App::read, mine, this::far);
+            if (end == Keeper.End.SIGNED_OUT && locksBefore == locks) lock();
+            show(
+                    switch (end) {
+                        case KEPT -> "kept";
+                        case FULL -> "full";
+                        case WIFI -> "wifi";
+                        case OFFLINE -> "offline";
+                        // Somebody else goes on with it, and says so.
+                        case MORE, HALTED, SIGNED_OUT -> level() == 0 ? "" : free(connectivity().getActiveNetwork()) ? "working" : "wifi";
+                    },
+                    done,
+                    total);
+            return end;
+        } finally {
+            running.unlock();
+        }
+    }
+
+    /** Ends what is being fetched. It is gone on with where it stopped. */
+    void stop() {
+        halt.now();
+    }
+
+    private Keeper keeper() {
+        kept();
+        return keeper;
+    }
+
+    private Site site(Network network, boolean wifi) {
+        if (agent == null) agent = WebSettings.getDefaultUserAgent(this);
+        return new Site(Built.ORIGIN, agent, this::session, url -> {
+            // By that network and no other, so that nothing goes over mobile data when Wi-Fi is lost.
+            if (network == null || wifi && !free(network)) throw new Site.NoWifi();
+            return network.openConnection(url);
+        });
+    }
+
+    private static List<Keeper.Size> read(byte[] answer) throws IOException {
+        try {
+            JSONObject told = new JSONObject(new String(answer, StandardCharsets.UTF_8));
+            TreeMap<Integer, Long> bytes = new TreeMap<>();
+            JSONObject given = told.getJSONObject("bytes");
+            for (String edge : (Iterable<String>) given::keys) bytes.put(Integer.parseInt(edge), given.getLong(edge));
+            JSONObject full = told.optJSONObject("full");
+            return Keeper.sizes(
+                    strings(told.getJSONArray("photos")),
+                    bytes,
+                    full == null ? null : full.getLong("bytes"),
+                    full == null ? List.of() : strings(full.getJSONArray("without")));
+        } catch (JSONException | NumberFormatException odd) {
+            throw new IOException("/api/pictures", odd);
+        }
+    }
+
+    private static List<String> strings(JSONArray given) throws JSONException {
+        List<String> out = new ArrayList<>(given.length());
+        for (int i = 0; i < given.length(); i++) out.add(given.getString(i));
+        return out;
+    }
+
+    // --- saying how far it is --------------------------------------------------
+
+    /** Has `page` told whenever it changes. */
+    void tell(Consumer<String> page) {
+        this.page = page;
+    }
+
+    synchronized String state() {
+        return state;
+    }
+
+    synchronized String told() {
+        try {
+            return new JSONObject().put("state", state).put("done", done).put("total", total).toString();
+        } catch (JSONException never) {
+            throw new IllegalStateException(never);
+        }
+    }
+
+    private void far(long done, long total) {
+        synchronized (this) {
+            this.done = done;
+            this.total = total;
+            long now = System.currentTimeMillis();
+            if (Math.abs(now - said) < NOTED) return;
+            said = now;
+        }
+        show("working", done, total);
+        if (jobs().getPendingJob(DOWNLOAD) != null) notifications().notify(DOWNLOAD, progress());
+    }
+
+    private void show(String state, long done, long total) {
+        synchronized (this) {
+            this.state = state;
+            this.done = done;
+            this.total = total;
+            notes.edit().putString("state", state).putLong("done", done).putLong("total", total).apply();
+        }
+        page.accept(told());
+    }
+
+    synchronized Notification progress() {
+        String far = total == 0
+                ? "Starting…"
+                : Formatter.formatShortFileSize(this, done) + " of " + Formatter.formatShortFileSize(this, total);
+        return notification("Downloading photos", far)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setProgress(1000, total == 0 ? 0 : (int) (1000 * done / total), total == 0)
+                .build();
+    }
+
+    /** What the owner has to see to, who may not have the app open. */
+    void say(Keeper.End end) {
+        String text = end == Keeper.End.FULL ? "This phone is full. Choose a smaller size to free some space." : "Sign in again to go on.";
+        notifications().notify(TOLD, notification("Photos stopped downloading", text).setAutoCancel(true).build());
+    }
+
+    private Notification.Builder notification(String title, String text) {
+        Intent open = new Intent(this, Shell.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.small)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
+    }
+
+    NotificationManager notifications() {
+        return getSystemService(NotificationManager.class);
+    }
+
+    private JobScheduler jobs() {
+        return getSystemService(JobScheduler.class);
+    }
+
+    private ConnectivityManager connectivity() {
+        return getSystemService(ConnectivityManager.class);
+    }
+}
