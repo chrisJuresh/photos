@@ -17,7 +17,7 @@ import subprocess
 import pytest
 from client_js import ROOT, needs_node
 from test_android import JDK, Gallery, classes  # noqa: F401  a fixture
-from test_hosted import ORIGIN
+from test_hosted import ORIGIN, OTHER
 
 from photolib import accounts, hosted, sealed
 
@@ -562,14 +562,17 @@ def test_the_app_is_updated_when_asked(phone, gallery):
     (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x04PK"))
     phone.do("open")
     assert phone.do("offers")["byItself"] is (phone.way == "app")
-    if phone.way == "browser":
-        return  # it has a link
     said = phone.do("update")
     if phone.way == "app":
         assert (said["got"], said["updating"]) == (None, "failed")  # as the one here always does
-    else:  # which cannot, and has the phone's browser fetch it
-        assert re.fullmatch("http://[^/]+/app", said["got"])
-        assert said["updating"] == ""
+        return
+    # A browser downloads it, and the first app has the phone's do it, for which it is not to look like its own site.
+    where, path = re.fullmatch("(https://[^/]+|)(/app/.+)", said["got"]).groups()
+    assert where == ("" if phone.way == "browser" else OTHER) and said["updating"] == ""
+    assert gallery.ask("GET", path).body == b"PK"  # by whatever it is that is not signed in
+    (gallery.data / "app").unlink()
+    said = phone.do("update")
+    assert (said["got"], said["updating"]) == (None, "failed")
 
 
 def test_an_app_that_can_is_let_update_itself(phone, gallery):

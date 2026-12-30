@@ -13,7 +13,7 @@ import time
 
 import pytest
 from client_js import ROOT, call, needs_node
-from test_hosted import ORIGIN, PASSWORD, Site
+from test_hosted import ORIGIN, OTHER, PASSWORD, Site
 
 from photolib import accounts, answers, browse, db, hosted, publish, sealed, triage_api
 
@@ -119,10 +119,7 @@ def test_the_app_is_for_the_owner(site):
     assert "no-store" in answer.getheader("Cache-Control")
     assert told(site, site.owner, "/api/pictures")["app"] == {"version": 3, "bytes": 12}
     assert told(site, site.owner, "/api/mark")["app"] == 3
-    signed_out = site.ask("GET", "/app")  # which the app before version 5 has the phone's browser open
-    assert (signed_out.status, signed_out.getheader("Location"), signed_out.body) == (303, "/login", b"")
-    plain = site.ask("GET", "/app", cookie=site.owner, X_Forwarded_Proto="http")
-    assert (plain.status, plain.getheader("Location")) == (303, f"{ORIGIN}/app")
+    assert site.ask("GET", "/app").status == 401  # and not the sign-in page, which was once saved as the app
     assert site.ask("GET", "/app", cookie=cookie).status == 403
     assert "app" not in told(site, cookie, "/api/pictures")
     assert "app" not in json.loads(site.ask("GET", "/api/mark", cookie=cookie, X_Who="1").body)
@@ -447,7 +444,7 @@ def test_nobody_else_looks_as_anybody(site):
 def test_there_is_nothing_of_the_owners_where_they_look_as_an_account(site):
     account = add(site, site.ann)
     root = f"/as/{account['id']}"
-    for path in ("/people", "/accounts", "/app", "/api/accounts", f"/api/accounts/count?person={site.bob}", "/api/people",
+    for path in ("/people", "/accounts", "/app", "/api/app", "/api/accounts", f"/api/accounts/count?person={site.bob}", "/api/people",
                  f"/api/people/faces?person={site.ann}", "/f/1", "/api/key", "/api/mark", "/api/pictures", "/api/here",
                  "/login", "/sw.js", f"{root}/", f"{root}/api/photos"):
         assert site.ask("GET", root + path, cookie=site.owner).status == 404, path
@@ -456,6 +453,30 @@ def test_there_is_nothing_of_the_owners_where_they_look_as_an_account(site):
                           Origin=ORIGIN, Content_Type="application/json")
         assert answer.status == 404, path
     assert seen(site, site.owner) == set(site.short)
+
+
+def test_the_app_is_had_by_a_link_for_a_while(site, monkeypatch):
+    assert site.ask("GET", "/api/app", cookie=site.owner).status == 404  # there is none
+    (site.data / "app").write_bytes(sealed.seal(site.key, "app", b"\0\0\0\x03PK and so on"))
+    add(site, site.ann)
+    assert site.ask("GET", "/api/app").status == 401
+    assert site.ask("GET", "/api/app", cookie=enter(site)).status == 403
+    given = told(site, site.owner, "/api/app")
+    assert given["outside"] == OTHER and given["path"] != told(site, site.owner, "/api/app")["path"]
+    answer = site.ask("GET", given["path"])
+    assert (answer.status, answer.body) == (200, b"PK and so on")
+    assert answer.getheader("Content-Disposition") == 'attachment; filename="photos-3.apk"'
+    assert "no-store" in answer.getheader("Cache-Control")
+    plain = site.ask("GET", given["path"], X_Forwarded_Proto="http")
+    assert (plain.status, plain.getheader("Location")) == (303, ORIGIN + given["path"])
+    assert site.ask("GET", given["path"][:-1] + ("A" if given["path"][-1] != "A" else "B")).status == 404
+    for _ in range(20):
+        told(site, site.owner, "/api/app")
+    assert len(site.server.links) == 10 and site.ask("GET", given["path"]).status == 404
+    last = told(site, site.owner, "/api/app")["path"]
+    now = time.monotonic()
+    monkeypatch.setattr(hosted.time, "monotonic", lambda: now + hosted.LINK_SECONDS + 1)
+    assert site.ask("GET", last).status == 404
 
 
 def test_an_account_that_was_changed_or_removed_is_seen_as_it_is_now(site):

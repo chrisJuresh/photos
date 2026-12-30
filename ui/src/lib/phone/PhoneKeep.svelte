@@ -82,9 +82,9 @@
   {#if keeping.latest}
     <p class="quiet">This app is up to date, at version {keeping.latest}.</p>
   {:else if keeping.app && !keeping.closed}
-    <a class="item own" href="/app" download data-item>
-      <span class="name">Get the Android app<small>It brings photos in with the app closed</small></span>
-    </a>
+    <button class="item own" data-item disabled={keeping.updating === "working"} onclick={() => onupdate()}>
+      <span class="name">Get the Android app<small>{keeping.updating === "failed" ? how : "It brings photos in with the app closed"}</small></span>
+    </button>
   {/if}
   <p class="quiet">{keeping.sealed ? "Kept photos are encrypted, and open" : "Kept photos open"} without a connection. Signing out locks them until you sign in again. Choose Nothing to remove them.</p>
 </div>
@@ -102,15 +102,6 @@
 
   .keep .own {
     margin-top: 8px;
-  }
-
-  a.item {
-    display: flex;
-    align-items: center;
-    box-sizing: border-box;
-    font-size: var(--fs-300);
-    color: var(--glass-text);
-    text-decoration: none;
   }
 
   small {

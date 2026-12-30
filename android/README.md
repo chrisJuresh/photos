@@ -73,7 +73,8 @@ wants to ask, a notification leads to its question.
 
 The panel under the phone icon also has "Update this app" while the site has a later one. From version 5 the app fetches
 and installs it there and then, by whatever connection there is. An older one has the phone's browser
-download it, to be installed by hand.
+download it, to be installed by hand, from a link that needs no sign-in for a quarter of an hour (`/api/app` in
+`photolib/hosted.py`).
 
 Found on an emulator with Android 16: it makes no difference that Chrome installed the first one. From then on the app
 counts as its own installer.
