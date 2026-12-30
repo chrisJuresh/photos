@@ -1,6 +1,7 @@
 """Builds the Android app, with a JDK and Google's own tools and nothing else. See `android/README.md`.
 
     python android/build.py                                  photos-<version>.apk, signed with the owner's key and beside it
+    python android/build.py --record                         note which version the source as it is will be
     python android/build.py --try https://10.0.2.2:8443 --trust ca.pem      one to try on an emulator
 
 The first is what a phone takes as an update of the one it has, as long as the key is the same. That is
@@ -10,6 +11,9 @@ made the first time, beside the library's own (`photolib.config.hosted_root`), a
 from __future__ import annotations
 
 import argparse
+import hashlib
+import inspect
+import json
 import re
 import secrets
 import shutil
@@ -26,6 +30,27 @@ VERSION = 3  # one more for each that goes on the phone, which takes none but a 
 ORIGIN = "https://gallery.chrisj.uk"
 MIN_SDK, SDK, BUILD_TOOLS = 34, 36, "36.0.0"
 ALIAS = "photos"
+MADE = HERE / "made.json"  # the version that goes on phones, and what it is made of
+
+
+def parts() -> str:
+    """A digest of all that goes into the app, however its lines end."""
+    of = hashlib.sha256(json.dumps([ORIGIN, MIN_SDK, SDK, BUILD_TOOLS, inspect.getsource(build)]).encode())
+    files = [HERE / "AndroidManifest.xml", *(HERE / "src").rglob("*.*"), *(HERE / "res").rglob("*.*")]
+    for path in sorted(files, key=lambda path: path.relative_to(HERE).as_posix()):
+        of.update(path.relative_to(HERE).as_posix().encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    of.update((ROOT / "photolib/static/icon-maskable.png").read_bytes())
+    return of.hexdigest()
+
+
+def record(folder: Path) -> None:
+    """Phones take nothing but a later version, so once one was signed whatever changes has to be the next."""
+    now = {"version": VERSION, "parts": parts()}
+    if json.loads(MADE.read_text("utf-8")) == now:
+        return
+    if (folder / f"photos-{VERSION}.apk").exists():
+        sys.exit(f"The app has changed since version {VERSION} was made: raise VERSION in android/build.py")
+    MADE.write_text(json.dumps(now, indent=2) + "\n", "utf-8")
 
 
 def run(*command: object) -> None:
@@ -51,7 +76,7 @@ def signing_key(folder: Path) -> tuple[Path, Path]:
     return key, password
 
 
-def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None, work: Path) -> None:
+def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None, version: int, work: Path) -> None:
     tools, platform = TOOLS / "sdk/build-tools" / BUILD_TOOLS, TOOLS / f"sdk/platforms/android-{SDK}/android.jar"
     manifest = (HERE / "AndroidManifest.xml").read_text("utf-8")
     shutil.copytree(HERE / "res", work / "res")
@@ -68,13 +93,13 @@ def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None,
 
     run(tools / "aapt2", "compile", "--dir", work / "res", "-o", work / "res.zip")
     run(tools / "aapt2", "link", "-I", platform, "--manifest", work / "AndroidManifest.xml", "--java", work / "java",
-        "--min-sdk-version", MIN_SDK, "--target-sdk-version", SDK, "--version-code", VERSION,
-        "--version-name", VERSION, "-o", work / "bare.apk", work / "res.zip")
+        "--min-sdk-version", MIN_SDK, "--target-sdk-version", SDK, "--version-code", version,
+        "--version-name", version, "-o", work / "bare.apk", work / "res.zip")
     built = work / "java/uk/chrisj/photos/Built.java"
     built.write_text(
         "package uk.chrisj.photos;\n\nfinal class Built {\n"
         f'    static final String ORIGIN = "{origin}";\n    static final boolean DEBUG = {str(bool(trust)).lower()};\n'
-        f"    static final int VERSION = {VERSION};\n}}\n",
+        f"    static final int VERSION = {version};\n}}\n",
         "utf-8")
     sources = [*(HERE / "src").rglob("*.java"), *(work / "java").rglob("*.java")]
     run(TOOLS / "jdk/bin/javac", "-encoding", "utf-8", "-Xlint:all,-serial", "-Werror", "--release", 17,
@@ -94,26 +119,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key", type=Path, help="the folder of the signing key; default beside the library's")
     parser.add_argument("--try", dest="origin", help="https://name[:port] of a site to try it on")
     parser.add_argument("--trust", type=Path, help="with --try, the certificate that site goes by")
+    parser.add_argument("--version", type=int, default=VERSION, help="with --try, to have one that is later than another")
+    parser.add_argument("--record", action="store_true")
     args = parser.parse_args(argv)
     if bool(args.origin) != bool(args.trust):
         parser.error("--try and --trust go together")
     if args.origin and not re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?", args.origin):
         parser.error("--try is https:// and a name")
+    if args.version != VERSION and not args.trust:
+        parser.error("--version goes with --try")
     if args.trust:
         args.out = args.out or HERE / "build/photos.apk"
-    if not args.key:
-        if args.trust:
-            args.key = args.out.parent / "try-key"  # nobody's phone gets one of these
-        else:
+        args.key = args.key or args.out.parent / "try-key"  # nobody's phone gets one of these
+    else:
+        if not args.key:
             sys.path.insert(0, str(ROOT))
             from photolib import config
 
             args.key = config.hosted_root(config.load().catalog_db).parent / "android"
+        record(args.key)
+        if args.record:
+            return 0
     args.out = args.out or args.key / f"photos-{VERSION}.apk"  # where `photolib.publish` looks for it
     args.out.parent.mkdir(parents=True, exist_ok=True)
     key, password = signing_key(args.key)
     with tempfile.TemporaryDirectory() as work:
-        build(args.out, key, password, args.origin or ORIGIN, args.trust, Path(work))
+        build(args.out, key, password, args.origin or ORIGIN, args.trust, args.version, Path(work))
     print(args.out)
     return 0
 

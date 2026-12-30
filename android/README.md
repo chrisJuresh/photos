@@ -6,6 +6,7 @@ fetches the photographs with the app closed, and keeps them in its own storage a
 
 - `Shell` is the screen. `App` is what goes on without it: whether the phone is signed in, when to fetch, the
   notifications. `Work` is what Android starts, on Wi-Fi only.
+- `Update` puts a later version of the app in the place of this one, and `Updated` is what the new one does first.
 - `Keeper` decides what to fetch and what has left the gallery, `Site` asks the site for it, and `Kept` is the
   files, which answer the page's `/p/` and `/cards/` in the server's place. `Sealed` encrypts each picture in them. These are plain Java, which
   `tests/test_android.py` runs against the real server with made-up photographs.
@@ -39,14 +40,36 @@ python android/build.py
 The first is needed once. It fetches a JDK and Google's Android SDK into `%USERPROFILE%\Android` and asks you to
 accept Google's terms. The second writes `photos-<version>.apk` beside the signing key.
 
-Raise `VERSION` in `build.py` for each one that goes on a phone, try it, and then send the newest to the site:
+## A change to the app is a new version
+
+Phones update themselves from the site, so whoever changes what goes into the app also sends it there. The owner has
+asked for that for good. It is part of releasing, for a session on this computer and not for GitHub, as the signing key
+is only here:
+
+1. Raise `VERSION` in `build.py` and run `python android/build.py --record`, which writes in `made.json` what that version is
+   made of. `tests/test_publish.py` fails while that is not so. Until a version is signed it can take in more: record it again.
+2. Try it (below), and land it.
+3. Once it has landed, from an up-to-date checkout, build, sign and send it:
 
 ```powershell
 python -m photolib.publish app
 ```
 
-It goes there encrypted. The owner, and nobody else, gets it on a phone from the panel under the phone icon, in Chrome. In
-an older app that panel says that there is a newer one. An app cannot fetch it itself.
+It goes there encrypted, and never in place of a later one. A backup sends it too, if it was signed and not sent.
+
+## How a phone updates itself
+
+Version 3 is the first that can. It, or a later one, is installed by hand once: in Chrome, from the panel under the phone
+icon, which only the owner's sign-in shows. Then the panel in the app has "Let this app update itself", which leads to
+Android's "Allow from this source". That is asked once, and without it Android wants a yes to every version.
+
+The app looks a quarter of an hour after it was closed, and every six hours. It fetches the file by free Wi-Fi with the owner's
+sign-in, and only installs it if it is this app, by the same key, and later. It waits while the app is on the screen or
+photographs are being downloaded. Android ends the app for a moment to do it, and `Updated` has a download go on. Where Android
+wants to ask, a notification leads to its question.
+
+Found on an emulator with Android 16: it makes no difference that Chrome installed the first one. From then on the app
+counts as its own installer.
 
 **The signing key is not in the repository.** It is two files, `photos.p12` and `password`, in `android` beside
 the library's key (`E:\photolib\android`). Android takes a later version only if the same key signed it. Without
@@ -64,6 +87,10 @@ python android/build.py --try https://10.0.2.2:8443 --trust ca.pem --out <scratc
 `tools.ps1 -Emulator` adds a phone to run it on. Worth trying after a change: closing the app in the middle,
 Wi-Fi off with mobile data on, a restart, a full phone, signing out without a connection, signing in as
 somebody else, and a session that ended while the app was closed (`adb shell cmd jobscheduler run -f uk.chrisj.photos 2` looks at once).
+
+For an update, build the later one with `--version`, seal it into the made-up site as `send_app` in `photolib/publish.py` does,
+close the app, and run job 5 in the same way. Worth trying: the same in the middle of a download, on mobile data, signed out, with
+the app open, a file signed with another key, and without the permission.
 
 Chrome is on that phone too, for the other two ways. It opens the made-up site if `/data/local/tmp/chrome-command-line`
 holds `chrome --ignore-certificate-errors-spki-list=<the certificate's>` and Chrome is the debug app (`adb shell am

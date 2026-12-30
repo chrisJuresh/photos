@@ -15,6 +15,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.text.format.Formatter;
+import android.util.Log;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import java.io.File;
@@ -42,6 +43,9 @@ public final class App extends Application {
     static final int LOOK = 2;
     static final int TOLD = 3;
     static final int REST = 4;
+    static final int UPDATE = 5; // the last two look for a later version of the app, the second soon after it was closed
+    static final int SOON = 6;
+    static final int LATER = 7; // the notification that there is one
     private static final String CHANNEL = "keeping";
     private static final String SESSION = "__Host-photos=";
     private static final String OWNER = ""; // what the server calls them, and an account by its id
@@ -49,6 +53,7 @@ public final class App extends Application {
     private static final long HERE = 30_000_000; // bytes fetched with no more ado while the app is open
     private static final long PAUSE = 5_000; // ms
     private static final long EVERY = 6 * 60 * 60_000L; // ms between looks for new photographs with the app closed
+    private static final long CLOSED = 15 * 60_000L; // ms after which nobody is likely to be coming straight back
     private static final long NOTED = 1_000; // ms between saying how far it is
 
     private final ExecutorService aside = Executors.newSingleThreadExecutor();
@@ -61,6 +66,7 @@ public final class App extends Application {
     private volatile String agent;
     private volatile String minded; // the session the server said whose it is, by its digest, or ""
     private volatile int locks;
+    private volatile boolean shown; // that the app is on the screen
     private volatile boolean lost; // that the last halt was for want of Wi-Fi
 
     private String state;
@@ -264,8 +270,11 @@ public final class App extends Application {
     private void look() {
         boolean open = open() || mind() == null;
         int level = level();
+        if (open && jobs().getPendingJob(UPDATE) == null) {
+            jobs().schedule(job(UPDATE).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
+        }
         if (level == 0) {
-            jobs().cancelAll();
+            for (int id : new int[] {DOWNLOAD, LOOK, REST}) jobs().cancel(id);
             if (!running.tryLock()) return;
             try {
                 kept().dropAbove(0);
@@ -387,6 +396,76 @@ public final class App extends Application {
         halt.now();
     }
 
+    // --- a later version of the app --------------------------------------------
+
+    /** Whether Android lets the app install one with nobody asked. The owner allows it once. */
+    boolean updates() {
+        return getPackageManager().canRequestPackageInstalls();
+    }
+
+    void shown(boolean shown) {
+        this.shown = shown;
+        if (shown) jobs().cancel(SOON);
+        else if (open()) soon();
+    }
+
+    /** Looks for one once the app has been closed for a while. */
+    void soon() {
+        jobs().schedule(job(SOON).setMinimumLatency(CLOSED).build());
+    }
+
+    /** Fetches one, if the server has it, and installs it, unless the app is in use. The server gives it to nobody but
+     * the owner. */
+    void update(Network network) {
+        if (shown || !open() && mind() != null) return;
+        Update later = new Update(this);
+        try {
+            if (!later.take(site(network, true, this::session).get("/app", new Halt()))) return;
+        } catch (IOException none) {
+            return; // there is none, or no Wi-Fi: it is looked for again
+        }
+        if (!running.tryLock()) return; // a download, after which it is looked for again
+        try {
+            if (shown || !open()) return;
+            if (later.install() != null) notifications().notify(LATER, newer());
+        } catch (IOException refused) {
+            Log.w("photos", refused);
+        } finally {
+            running.unlock();
+        }
+    }
+
+    /** Installs the one that is here, as the owner has asked for it. What it gives is Android's own question. */
+    void install(Consumer<Intent> ask) {
+        new Thread(() -> {
+            Update later = new Update(this);
+            if (!later.here()) return;
+            stop(false);
+            running.lock();
+            try {
+                Intent question = later.install();
+                if (question != null) ask.accept(question);
+            } catch (IOException refused) {
+                Log.w("photos", refused);
+            } finally {
+                running.unlock();
+            }
+            sync();
+        }, "install").start();
+    }
+
+    /** This is the later one. A download that was under way goes on, as does looking for photographs and for the next,
+     * unless nobody is signed in. */
+    void updated() {
+        new Update(this).drop();
+        notifications().cancel(LATER);
+        if (session() == null) return;
+        if (level() > 0 && !state().equals("kept")) jobs().schedule(job(REST).build());
+        for (int id : level() > 0 ? new int[] {LOOK, UPDATE} : new int[] {UPDATE}) {
+            if (jobs().getPendingJob(id) == null) jobs().schedule(job(id).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
+        }
+    }
+
     private Site site(Network network, boolean wifi, Supplier<String> cookie) {
         if (agent == null) agent = WebSettings.getDefaultUserAgent(this);
         return new Site(Built.ORIGIN, agent, cookie, url -> {
@@ -477,6 +556,16 @@ public final class App extends Application {
         notes.edit().putString("told", end.name()).apply();
         String text = end == Keeper.End.FULL ? "This phone is full. Choose a smaller size to free some space." : "Sign in again to go on.";
         notifications().notify(TOLD, notification("Photos stopped downloading", text).setAutoCancel(true).build());
+    }
+
+    /** It leads to `install`, by way of the window, as Android asks nothing of somebody who is not looking. */
+    private Notification newer() {
+        Intent install = new Intent(Shell.INSTALL, null, this, Shell.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return notification("There is a newer version of this app", "Tap to install it.")
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(this, 0, install, PendingIntent.FLAG_IMMUTABLE))
+                .build();
     }
 
     private Notification.Builder notification(String title, String text) {

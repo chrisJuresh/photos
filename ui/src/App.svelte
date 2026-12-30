@@ -1306,6 +1306,7 @@
     {keeping}
     onkeep={(level) => keeper.keep(level)}
     onlookkeep={() => keeper.look()}
+    onallow={() => keeper.allow()}
   />
 {/if}
 
