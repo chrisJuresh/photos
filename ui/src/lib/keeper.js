@@ -20,6 +20,8 @@ import { NoRoom } from "./packs.js";
  * @property {() => boolean} can whether it can keep any
  * @property {() => number} level the largest size to keep, or 0
  * @property {(edge: number) => void} choose
+ * @property {() => number} app which version of the Android app this is: 0 for a browser that could have it, and Infinity
+ *   where it is of no use
  * @property {(show: (change: object) => void) => void} [follow] has it say itself how far it is. Else that is said
  *   here, and by `settle`
  * @property {() => void} [lock] somebody signs out. In a browser `sw.js` sees to it
@@ -43,13 +45,14 @@ export const canKeep = () => "serviceWorker" in navigator && "caches" in window 
 class Halted extends Error {}
 
 /**
- * `onState` is told what to show: `{level, offers, state, done, total}`, `state` being "" |
+ * `onState` is told what to show: `{level, offers, app, state, done, total}`, `app` being the version of the Android
+ * app there is to get if this is not it, `state` being "" |
  * "working" | "wifi" | "offline" | "full" | "kept", and `closed` that it goes on when this is closed.
  * `onSaid` is told what `sw.js` found: `{changed, released, signedOut}`.
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: store.level(), offers: null, state: "", done: 0, total: 0, closed: store.goesOn };
+  const state = { level: store.level(), offers: null, app: 0, state: "", done: 0, total: 0, closed: store.goesOn };
   let halt = new AbortController();
   let running = Promise.resolve();
   let checked = 0;
@@ -92,8 +95,10 @@ export function createKeeper({ onState, onSaid, views }) {
   async function read(signal) {
     const answer = await fetch("/api/pictures", { signal });
     if (!answer.ok) throw new Error(`/api/pictures ${answer.status}`);
-    const sizes = sizesOf(await answer.json());
-    show({ offers: offers(sizes) });
+    const told = await answer.json();
+    const sizes = sizesOf(told);
+    const app = told.app?.version ?? 0;
+    show({ offers: offers(sizes), app: app > store.app() ? app : 0 });
     return sizes;
   }
 

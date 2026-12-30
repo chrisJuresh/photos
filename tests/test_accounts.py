@@ -100,6 +100,23 @@ def test_an_account_sees_the_photographs_of_its_people_and_no_other(site):
     assert site.ask("GET", f"/p/384/{others[0]}", cookie=site.owner).status == 200
 
 
+def test_the_app_is_for_the_owner(site):
+    add(site, site.ann)
+    cookie = enter(site)
+    assert site.ask("GET", "/app", cookie=site.owner).status == 404
+    assert "app" not in told(site, site.owner, "/api/pictures")
+    (site.data / "app").write_bytes(sealed.seal(site.key, "app", b"\0\0\0\x03PK and so on"))
+    answer = site.ask("GET", "/app", cookie=site.owner)
+    assert (answer.status, answer.body) == (200, b"PK and so on")
+    assert answer.getheader("Content-Type") == "application/vnd.android.package-archive"
+    assert answer.getheader("Content-Disposition") == 'attachment; filename="photos-3.apk"'
+    assert "no-store" in answer.getheader("Cache-Control")
+    assert told(site, site.owner, "/api/pictures")["app"] == {"version": 3, "bytes": 12}
+    assert site.ask("GET", "/app").status == 401
+    assert site.ask("GET", "/app", cookie=cookie).status == 403
+    assert "app" not in told(site, cookie, "/api/pictures")
+
+
 def test_it_is_not_told_who_else_is_in_them(site):
     add(site, site.ann)
     cookie = enter(site)

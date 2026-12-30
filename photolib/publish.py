@@ -4,6 +4,7 @@
     python -m photolib.publish --dry-run   say how much that is
     python -m photolib.publish password    choose the password, which signs everybody out
     python -m photolib.publish site        set the server up to run the releases of `main`
+    python -m photolib.publish app         the Android app, for the owner to get on a phone from the site
 
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
 `photolib.webpics`, a small picture of each face in them, a small catalogue, and then each photograph
@@ -28,6 +29,7 @@ import hashlib
 import io
 import itertools
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -44,7 +46,7 @@ from photolib.backup import Progress, _retry, _stamp
 from photolib.backup_target import Item, SshTarget, TargetError, batches, open_target
 from photolib.config import Config, hosted_root, load, substrate_path
 from photolib.fullsize import FULL, SHORT
-from photolib.hosted import CATALOG_FILE, CROP, EDGES, KEY_FILE
+from photolib.hosted import APP_FILE, CATALOG_FILE, CROP, EDGES, KEY_FILE
 from photolib.pipeline.store import place
 
 WORKERS = 6
@@ -439,6 +441,28 @@ def _ask_password(config: Config) -> None:
     print("If the old one was found out, see the end of `python -m photolib.publish --help` as well.")
 
 
+# --- the Android app ---------------------------------------------------------
+
+
+def newest_app(folder: Path) -> tuple[int, Path]:
+    """The latest version that `android/build.py` made to go on a phone, `photos-<version>.apk`."""
+    made = {int(found[1]): path for path in folder.glob("*.apk") if (found := re.fullmatch(r"photos-(\d+)\.apk", path.name))}
+    if not made:
+        raise PublishRefused(f"there is no photos-<version>.apk in {folder}; `python android/build.py` makes one")
+    return max(made.items())
+
+
+def send_app(config: Config, target=None) -> int:
+    """Its version, which goes in front of it."""
+    root = hosted_root(config.catalog_db)
+    key = library_key(root)
+    version, path = newest_app(root.parent / "android")
+    target = target or open_target(config.hosted_target)
+    target.init()
+    target.publish(APP_FILE, sealed.seal(key, APP_FILE, version.to_bytes(4, "big") + path.read_bytes()))
+    return version
+
+
 # --- the site itself ---------------------------------------------------------
 
 # `app` is the server's copy of deploy/hosted. cron's line is replaced, not added again.
@@ -490,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("what", nargs="?", choices=("pictures", "password", "site"), default="pictures")
+    parser.add_argument("what", nargs="?", choices=("pictures", "password", "site", "app"), default="pictures")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     config = load()
@@ -500,6 +524,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.what == "site":
             send_site(config)
+            return 0
+        if args.what == "app":
+            print(f"Version {send_app(config)} of the app is on the site, under the phone icon.")
             return 0
         problems = run(config, dry_run=args.dry_run)
     except (PublishRefused, TargetError, OSError, ValueError, sqlite3.Error) as exc:

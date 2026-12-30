@@ -19,11 +19,12 @@
     POST /api/take-out        take photographs out, or put them back: `photolib.taken_out`
     GET  /people, /api/people, /api/people/faces, /f/<id>      the People page, as at home
     POST /api/people, /api/people/in, /api/people/photos       and its answers: `photolib.answers`
+    GET  /app                 the Android app, to put on a phone: `python -m photolib.publish app` sends it
     GET  /accounts            who else may see some of it, and of whom: `photolib.accounts`
     GET  /api/accounts, /api/accounts/count?person=      the accounts, and how many photographs that would be
     POST /api/accounts        add one, change it or remove it
 
-The last six are the owner's alone, and so is taking out. An account has a password of its own and gets a
+The last seven are the owner's alone, and so is taking out. An account has a password of its own and gets a
 catalogue cut down to the photographs of the people it is for, so none of the rest can show it anything else.
 
 What it can write is which photographs were taken out, who is who and the accounts, and nothing else. The first
@@ -72,6 +73,7 @@ MANY = re.compile(r"/many/(%s)/" % _SIZES + _LIST)
 WEIGHED = 400  # pictures of each size, to say how much all of them are
 KEY_FILE = "key.json"
 CATALOG_FILE = "catalog"
+APP_FILE = "app"  # the Android app, after its version in four bytes
 CROP = "face"  # what `publish` calls the size of a face's picture, which goes by what is in it
 FACES_ROUTE = f"{grid.PEOPLE_ROUTE}/faces"
 COMMIT = os.environ.get("PHOTOLIB_COMMIT", "")  # the release, from deploy/hosted/Dockerfile
@@ -101,7 +103,8 @@ WHO = "X-Who"  # on a request for `/api/mark` by whatever minds whose the photog
 PAGES = ("/", "/people", "/accounts")
 ACCOUNTS = ("/api/accounts", "/api/accounts/count")
 ANSWERS = ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark")
-PRIVATE = (*ACCOUNTS, grid.PEOPLE_ROUTE, FACES_ROUTE)  # for the owner alone, as is a face
+APP = "/app"  # with no .apk, which Cloudflare takes for something to keep
+PRIVATE = (APP, *ACCOUNTS, grid.PEOPLE_ROUTE, FACES_ROUTE)  # for the owner alone, as is a face
 PEOPLE = re.compile(r"[0-9]{1,18}(?:,[0-9]{1,18}){0,%d}" % (accounts.MAX_PEOPLE - 1))
 # For anybody, as the sign-in page is: a phone fetches these without the session.
 PUBLIC = {
@@ -410,6 +413,14 @@ class HostedServer(grid.GridServer):
             library.weights = weights
         return library.weights
 
+    def app(self, key: bytes) -> tuple[int, bytes] | None:
+        """The Android app and its version, if one was published."""
+        try:
+            told = sealed.unseal(key, APP_FILE, (self.data / APP_FILE).read_bytes())
+        except FileNotFoundError:
+            return None
+        return int.from_bytes(told[:4], "big"), told[4:]
+
     def full_sizes(self, key: bytes, photos: list[str]) -> dict[str, int]:
         """How many bytes each is at its own size, of those that are here. Looked up each time:
         `publish` goes on sending them for hours after the catalogue."""
@@ -628,6 +639,9 @@ class HostedHandler(grid.GridHandler):
         if visitor.account and (face or path in PRIVATE):
             self._fail(403, "account")
             return
+        if path == APP:
+            self._app(visitor.key)
+            return
         # The owner's pictures need no catalogue: any there is may be seen.
         if not pictures or visitor.account:
             try:
@@ -671,6 +685,8 @@ class HostedHandler(grid.GridHandler):
             if full := self.server.full_sizes(key, photos):
                 # Apart from `bytes`, where a page from before there were any would trip over it.
                 told["full"] = {"bytes": sum(full.values()), "without": [sha for sha in photos if sha not in full]}
+            if not visitor.account and (app := self.server.app(key)):
+                told["app"] = {"version": app[0], "bytes": len(app[1])}
             self._json(200, told)
             return
         # The same catalogue gives the same answer to the same question.
@@ -713,6 +729,15 @@ class HostedHandler(grid.GridHandler):
             ("Content-Type", "image/avif"),
             # `private` is what keeps it out of every cache but the reader's own.
             ("Cache-Control", "private, max-age=31536000, immutable"),
+        ))
+
+    def _app(self, key: bytes) -> None:
+        if (app := self.server.app(key)) is None:
+            self._fail(404)
+            return
+        self._respond(200, app[1], (
+            ("Content-Type", "application/vnd.android.package-archive"),
+            ("Content-Disposition", f'attachment; filename="photos-{app[0]}.apk"'),
         ))
 
     def _crop(self, key: bytes, face: int) -> None:
