@@ -83,7 +83,7 @@
       <input
         class="mono"
         name="account-password"
-        placeholder={was ? "Leave empty to keep the one they have" : ""}
+        placeholder={was ? "Unchanged" : ""}
         maxlength="1024"
         autocomplete="off"
         autocapitalize="none"
