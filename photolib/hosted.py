@@ -21,7 +21,7 @@
     POST /api/take-out        take photographs out, or put them back: `photolib.taken_out`
     GET  /people, /api/people, /api/people/faces, /f/<id>      the People page, as at home
     POST /api/people, /api/people/in, /api/people/photos       and its answers: `photolib.answers`
-    GET  /app                 the Android app, to put on a phone: `python -m photolib.publish app` sends it
+    GET  /app/latest          the Android app, to put on a phone: `python -m photolib.publish app` sends it
     GET  /api/app             where it is to be had for the next minutes with no sign-in, and that is GET /app/<link>.
                               Some phones hand a download to something that is not signed in
     GET  /accounts            who else may see some of it, and of whom: `photolib.accounts`
@@ -118,7 +118,8 @@ AS = re.compile(r"/as/([0-9a-f]{16})(/.*)")  # the owner looking as an account d
 # may be from before there was this and show the owner everything.
 CODE = ("/bundle.js", "/bundle.css", "/cards.js")
 SHOWN = (*CODE, "/api/photos", "/api/facets", "/api/day")
-APP = "/app"  # with no .apk, which Cloudflare takes for something to keep
+APP = "/app/latest"  # with no .apk, which Cloudflare takes for something to keep. Not `/app`: versions 3 to 5 look there
+# by themselves, and Android then asks about it over whatever is on the screen
 LINKS = "/api/app"
 LINK = re.compile(r"/app/([A-Za-z0-9_-]{22})")
 LINK_SECONDS = 15 * 60
@@ -840,7 +841,7 @@ class HostedHandler(grid.GridHandler):
             self._fail(404)
             return
         other = next((one for one in self.server.origins if one != self._origin()), self._origin().replace("https:", "http:", 1))
-        self._json(200, {"path": f"{APP}/{link}", "outside": other})
+        self._json(200, {"path": f"/app/{link}", "outside": other})
 
     def _send_app(self, app: tuple[int, bytes] | None) -> None:
         if app is None:

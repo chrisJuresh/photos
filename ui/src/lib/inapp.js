@@ -13,10 +13,8 @@ export const inApp = {
   goesOn: true,
   can: () => true,
   app: () => native.version?.() ?? 1, // which the first does not say
-  updates: () => native.updates?.() ?? null,
-  allow: () => native.allow?.(),
   update: () => native.update?.(),
-  byItself: () => Boolean(native.update),
+  byItself: () => (native.version?.() ?? 1) > 5, // version 5 asks for it where it no longer is
   level: () => edgeOf(native.level()),
   choose: (edge) => native.keep(nameOf(edge)),
   lock: () => native.lock(),

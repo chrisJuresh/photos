@@ -35,7 +35,6 @@
     tally,
     toggle,
   } from "./lib/select.js";
-  import Ask from "./add/Ask.svelte";
   import Sheet from "./lib/Sheet.svelte";
   import { photoRect, printRects } from "./lib/sheet.js";
   import { params as stackParams, remember, restore, settle } from "./lib/stack.js";
@@ -637,10 +636,6 @@
   // up before the server has been asked anything, and is read again if it then says otherwise.
 
   let keeping = $state(null);
-  const asks = $derived(Boolean(keeping?.asks));
-  $effect(() => {
-    if (asks) return onBack(() => keeper.notNow());
-  });
   const STARTING = 15_000; // ms in which nobody has got far enough to mind the page loading again
   let outdated = false;
 
@@ -1314,25 +1309,8 @@
     {keeping}
     onkeep={(level) => keeper.keep(level)}
     onlookkeep={() => keeper.look()}
-    onallow={() => keeper.allow()}
     onupdate={() => keeper.update()}
   />
-{/if}
-
-{#if asks}
-  <Ask
-    title="Turn on automatic updates"
-    yes="Continue"
-    no="Not now"
-    onyes={() => keeper.allow()}
-    onno={() => keeper.notNow()}
-    onaway={() => keeper.away()}
-  >
-    <p class="asks">
-      Android needs you to allow this once. On the next screen, turn on “Allow from this source”, then come back. New
-      versions of this app then install themselves.
-    </p>
-  </Ask>
 {/if}
 
 {#if tuning}
@@ -1610,11 +1588,6 @@
 </div>
 
 <style>
-  .asks {
-    margin: 0;
-    line-height: 1.5;
-  }
-
   /* As the sign-in page is: a column in the middle, and nothing else. */
   .stuck {
     position: fixed;
