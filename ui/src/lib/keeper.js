@@ -26,8 +26,8 @@ import { NoRoom } from "./packs.js";
  * @property {() => boolean | null} [updates] whether a later version of the app installs itself: not until the owner has let
  *   it, and null is that this one cannot
  * @property {() => void} [allow] has the owner asked to let it
- * @property {() => void} [update] installs the later version of the app that there is
- * @property {() => boolean} [byItself] whether it does that itself, and not by way of the phone's browser
+ * @property {() => void} [update] installs the later version of the app that there is, if it is one that can
+ * @property {() => boolean} [byItself] whether it can, and does not leave it to the phone's browser
  * @property {(show: (change: object) => void) => void} [follow] has it say itself how far it is. Else that is said
  *   here, and by `settle`
  * @property {() => void} [lock] somebody signs out. In a browser `sw.js` sees to it
@@ -233,9 +233,20 @@ export function createKeeper({ onState, onSaid, views }) {
       store.allow?.();
     },
     notNow: answered,
-    update() {
-      if (state.byItself) show({ updating: "working" });
-      store.update?.();
+    /** Gets the app there is, or a later one. The browser is given a link that needs no sign-in, as it may leave the
+     * download to something that has none. The app opens it outside, where it is of another address than the page. */
+    async update() {
+      show({ updating: "working" });
+      if (store.byItself?.()) return store.update();
+      try {
+        const answer = await fetch("/api/app", { cache: "no-store" });
+        if (!answer.ok) throw new Error(`/api/app ${answer.status}`);
+        const { path, outside } = await answer.json();
+        location.assign(`${store.goesOn ? outside : ""}${path}`);
+        show({ updating: "" });
+      } catch {
+        show({ updating: "failed" });
+      }
     },
     /** It may not have been read, so it is asked again. */
     away: () => show({ asks: false }),
