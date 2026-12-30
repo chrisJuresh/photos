@@ -632,7 +632,8 @@ class HostedHandler(grid.GridHandler):
             self._fail(403, "host")
             return
         if self.headers.get("X-Forwarded-Proto") == "http":
-            self._go(f"{self._origin()}/")  # before a password can be typed into it
+            # Before a password can be typed into it. An older Android app opens `APP` like this: see `inapp.js`.
+            self._go(f"{self._origin()}{APP if path == APP else "/"}")
             return
         if path == "/login.css":
             self._kept(self.server.build, "text/css; charset=utf-8", lambda: self.server.login_css)
@@ -647,7 +648,7 @@ class HostedHandler(grid.GridHandler):
             return
         # Everything below is for somebody who is signed in.
         if visitor is None:
-            self._go("/login") if path in PAGES or (viewed and viewed[2] == "/") else self._fail(401, "session")
+            self._go("/login") if path in (*PAGES, APP) or (viewed and viewed[2] == "/") else self._fail(401, "session")
             return
         agent = self.headers.get("User-Agent") or ""
         self.server.sessions.used(self._token(), visitor.key, lambda: self.server.lock_ids()[visitor.who], device(agent))
@@ -746,7 +747,10 @@ class HostedHandler(grid.GridHandler):
             self._faces(query)
             return
         if path == "/api/mark":
-            self._json(200, {"mark": library.mark, "build": self.server.build_for(visitor), "who": visitor.who})
+            told = {"mark": library.mark, "build": self.server.build_for(visitor), "who": visitor.who}
+            if not visitor.account and (app := self.server.app(key)):
+                told["app"] = app[0]
+            self._json(200, told)
             return
         if path == "/api/key":
             self._json(200, {"who": visitor.who, "key": sealed.phone_key(key, visitor.who).hex()})

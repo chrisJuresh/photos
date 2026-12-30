@@ -26,6 +26,8 @@ import { NoRoom } from "./packs.js";
  * @property {() => boolean | null} [updates] whether a later version of the app installs itself: not until the owner has let
  *   it, and null is that this one cannot
  * @property {() => void} [allow] has the owner asked to let it
+ * @property {() => void} [update] installs the later version of the app that there is
+ * @property {() => boolean} [byItself] whether it does that itself, and not by way of the phone's browser
  * @property {(show: (change: object) => void) => void} [follow] has it say itself how far it is. Else that is said
  *   here, and by `settle`
  * @property {() => void} [lock] somebody signs out. In a browser `sw.js` sees to it
@@ -51,7 +53,8 @@ class Halted extends Error {}
 
 /**
  * `onState` is told what to show: `{level, offers, app, updates, state, done, total}`, `app` being the version of the Android
- * app there is to get if this is not it, `updates` as the store's, `state` being "" |
+ * app there is to get if this is not it, `latest` the version this is if there is none, `updates` as the store's, `updating` being
+ * "working" | "failed" | "" of `update`, `byItself` as the store's, `state` being "" |
  * "working" | "wifi" | "offline" | "full" | "kept", `closed` that it goes on when this is closed, and
  * `sealed` that they are encrypted, which the first two versions of the app do not do, and `asks` that the
  * owner is to be asked to let the app update itself, as Android has it from nobody else.
@@ -59,7 +62,7 @@ class Halted extends Error {}
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: store.level(), offers: null, app: 0, updates: null, asks: false, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
+  const state = { level: store.level(), offers: null, app: 0, latest: 0, updates: null, updating: "", byItself: false, asks: false, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
   let halt = new AbortController();
   let running = Promise.resolve();
   let key = null;
@@ -122,7 +125,25 @@ export function createKeeper({ onState, onSaid, views }) {
     show({ asks: false });
   }
 
-  const showApp = () => made && show({ app: made > store.app() ? made : 0, updates: store.updates?.() ?? null });
+  function showApp() {
+    if (!made) return;
+    const newer = made > store.app();
+    show({
+      app: newer ? made : 0,
+      latest: newer || !store.update ? 0 : store.app(),
+      updates: store.updates?.() ?? null,
+      byItself: store.byItself?.() ?? false,
+    });
+  }
+
+  /** There may be a later version of the app since the sizes were asked for, which are too much to ask for again. */
+  async function askApp() {
+    showApp();
+    const answer = await fetch("/api/mark", { cache: "no-store" });
+    if (!answer.ok) return;
+    made = (await answer.json()).app ?? made;
+    showApp();
+  }
 
   /** Bring what is kept in step with the server. One at a time: a later one replaces it. */
   function sync(mark = null) {
@@ -206,12 +227,16 @@ export function createKeeper({ onState, onSaid, views }) {
       await check();
     },
     /** For the sizes, which are asked for when somebody looks. */
-    look: () => (state.offers ? showApp() : read().catch(() => {})),
+    look: () => (state.offers ? askApp() : read()).catch(() => {}),
     allow() {
       answered();
       store.allow?.();
     },
     notNow: answered,
+    update() {
+      if (state.byItself) show({ updating: "working" });
+      store.update?.();
+    },
     /** It may not have been read, so it is asked again. */
     away: () => show({ asks: false }),
     /** Keep this size and everything smaller, or 0 for nothing. */
