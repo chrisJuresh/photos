@@ -132,7 +132,7 @@ def test_each_photograph_is_scored_once_and_without_weights_none_is(conn, tmp_pa
 
     def taster():
         def score(frames):
-            assert frames.shape[1:] == (taste.SIDE, taste.SIDE, 3)
+            assert frames.shape[1:] == (taste.SQUARE, taste.SQUARE, 3)
             seen.extend(frames[:, 0, 0, 0].tolist())
             return frames[:, 0, 0, 0] / 100
         return score

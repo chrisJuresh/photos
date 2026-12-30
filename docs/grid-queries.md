@@ -15,8 +15,8 @@ screens. Timings are from the real catalog of about 24,500 tiles.
   9-15 ms. Other sorts cannot use it and cost about 250 ms. A test checks the query plan.
 - Best and Worst photos order by `best`, which learned from the owner's Instagram, and place a
   stack by the cover it shows. Other sorts place it by its first member. The Best photos filter
-  cuts the same score at fixed percentiles, measured for that version of the model. `taste` only
-  picks covers: fitted to Instagram it picked them worse, so the two are separate.
+  cuts the same score at fixed percentiles, measured for that version of the model. `taste`
+  and `covers` only pick covers: fitted to Instagram `taste` picked them worse, so they are separate.
 - `mix=moody:40,insta:0` on those two sorts is the Style sliders: a weighted sum of `best` and the
   columns of `style`, written out as the sort key (`mix.py`). Only sliders moved from where they
   start are in it, so no `mix` is Best photos as it is. Any other also takes points off what
