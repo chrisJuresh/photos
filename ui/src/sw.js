@@ -11,10 +11,13 @@
 // it (`Clear-Site-Data`), this included. Where pictures are kept those stay instead, locked: they are encrypted
 // (`lib/sealed.js`), and the key is deleted, as is all the server said. Everything is the server's to answer
 // until it says that somebody is signed in, and then it gives the key again.
+//
+// What the owner looks at as an account does (`lib/viewing.js`) is the server's to answer, and none of it is kept.
 
 import { LISTED, SHELL, STAY, WHO, answersIn, edgeOf, instead, listsIn, nameOf, places, shellIn } from "./lib/kept.js";
 import { dropPlain, dropSize, openSize, sizesKept, sizesPlain } from "./lib/packs.js";
 import { keyOf, unseal } from "./lib/sealed.js";
+import { rootOf } from "./lib/viewing.js";
 
 const PICTURE = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/;
 const CARDS = /^\/cards\/([0-9a-f,]+)$/;
@@ -402,7 +405,7 @@ sw.addEventListener("fetch", (event) => {
   else if (SHELL.includes(pathname) || PAGES.includes(pathname)) event.respondWith(shell(request, pathname));
   // Whatever the page does: one that is kept and does not work would otherwise never be replaced, and one that
   // was told that its session is over may have gone to the password with nothing locked.
-  if (request.mode === "navigate" && [...PAGES, "/login"].includes(pathname)) event.waitUntil(checkAndTell());
+  if (request.mode === "navigate" && ([...PAGES, "/login"].includes(pathname) || rootOf(pathname))) event.waitUntil(checkAndTell());
 });
 
 // `{ask: "check"}` is answered on the port it came with: `{mark, who, changed, released}`, `{signedOut}`

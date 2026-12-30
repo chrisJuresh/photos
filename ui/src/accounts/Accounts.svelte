@@ -111,7 +111,7 @@
         <button class="go" onclick={copy}>{copied ? "Copied" : "Copy both"}</button>
         <button onclick={() => (made = null)}>Done</button>
       </div>
-      <p class="quiet">To try it yourself, use a private window. Signing in as them here removes the photos kept on this device.</p>
+      <p class="quiet">To see what they see, press View beside their name. There is no need to sign in as them, which would remove the photos kept on this device.</p>
     </section>
   {/if}
 
@@ -156,6 +156,7 @@
                 <strong>{account.name}</strong>
                 <span>{namesOf(account.people, data.people) || "Nobody who is still named"} · {photos(account.photos)}</span>
               </div>
+              <button onclick={() => location.assign(`/as/${account.id}/`)}>View</button>
               <button disabled={busy} onclick={() => open(account.id)}>Change</button>
               <button disabled={busy} onclick={() => remove(account)}>Remove</button>
             </div>

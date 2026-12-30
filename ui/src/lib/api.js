@@ -3,6 +3,7 @@
 
 import { STAY } from "./kept.js";
 import { holdBack } from "./pictures.js";
+import { root } from "./viewing.js";
 
 // Only undefined and null are dropped, never the empty string. `ext = ''` is a
 // real predicate covering 641,764 paths in this corpus — the files with no
@@ -33,7 +34,7 @@ function query(params) {
 export const address = (path, params = {}) => path + query(params);
 
 async function get(path, params = {}) {
-  const response = await fetch(address(path, params));
+  const response = await fetch(root + address(path, params));
   if (response.status === 401) location.replace("/login"); // the hosted site's, once its session is over
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -46,7 +47,7 @@ async function get(path, params = {}) {
 }
 
 async function post(path, payload) {
-  const response = await fetch(path, {
+  const response = await fetch(root + path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

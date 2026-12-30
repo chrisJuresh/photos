@@ -7,7 +7,7 @@
 // It is told `{ lists, needs, waiting, first }`: what to fetch, each list in one request and the
 // nearest first, which of them to decode, which a deck is waiting for, and whether they go before
 // the covers. The last one told is all that counts. `{ list, need }` is for a deck that is up already. It answers with
-// `[[hash, picture]]`, and null for a picture that is not to be had.
+// `[[hash, picture]]`, and null for a picture that is not to be had. Its name goes before every address: `lib/viewing.js`.
 
 import { apart } from "./lib/apart.js";
 
@@ -54,7 +54,7 @@ async function decode(s) {
 
 /** @returns {Promise<(Uint8Array | null)[]>} */
 async function load(list, signal, priority) {
-  const got = await fetch("/cards/" + list.join(","), { priority, signal });
+  const got = await fetch(`${self.name}/cards/${list.join(",")}`, { priority, signal });
   if (!got.ok) return [];
   const bytes = new Uint8Array(await got.arrayBuffer());
   return apart(bytes).map((at) => at && bytes.subarray(...at));
