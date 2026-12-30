@@ -113,6 +113,7 @@ def main() -> None:
     import torch
 
     work = Path(sys.argv[1])
+    work.mkdir(parents=True, exist_ok=True)
     seen = look(work)
     ends = np.cumsum([0, *map(len, WHAT.values())])
     wanted = np.stack([seen["what"][:, a:b].sum(1) for a, b in zip(ends, ends[1:])], axis=1)
