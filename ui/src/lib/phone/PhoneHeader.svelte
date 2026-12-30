@@ -428,7 +428,9 @@
     border: 0;
     color: color-mix(in srgb, var(--text-2) 75%, var(--bg));
     background: none;
-    transition: opacity 160ms var(--ease);
+    transition:
+      right 220ms var(--ease),
+      opacity 160ms var(--ease);
   }
 
   .corner.away {
@@ -476,6 +478,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .out,
+    .corner,
+    .corner:is(:hover, :active):not(:disabled),
     .words {
       transition: none;
     }
