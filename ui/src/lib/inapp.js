@@ -13,8 +13,8 @@ export const inApp = {
   goesOn: true,
   can: () => true,
   app: () => native.version?.() ?? 1, // which the first does not say
-  updates: () => native.updates?.() ?? null,
-  allow: () => native.allow?.(),
+  update: () => native.update?.(),
+  byItself: () => (native.version?.() ?? 1) > 5, // version 5 asks for it where it no longer is
   level: () => edgeOf(native.level()),
   choose: (edge) => native.keep(nameOf(edge)),
   lock: () => native.lock(),
@@ -24,7 +24,7 @@ export const inApp = {
     if (!native.version && who && this.level()) native.keep("0");
   },
 
-  /** It says how far it is with `photosapp`, as `{state, done, total}`. */
+  /** It says how far it is with `photosapp`, as `{state, done, total}`, and `{updating}` of `update`. */
   follow(show) {
     window.addEventListener("photosapp", (event) => show(/** @type {CustomEvent} */ (event).detail));
     show(JSON.parse(native.told()));

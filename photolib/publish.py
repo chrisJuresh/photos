@@ -4,7 +4,7 @@
     python -m photolib.publish --dry-run   say how much that is
     python -m photolib.publish password    choose the password, which signs everybody out
     python -m photolib.publish site        set the server up to run the releases of `main`
-    python -m photolib.publish app         the Android app, built if it is not yet, for the owner's phone to update itself
+    python -m photolib.publish app         the Android app, built if it is not yet, for the owner to update to
 
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
 `photolib.webpics`, a small picture of each face in them, a small catalogue, and then each photograph
@@ -459,7 +459,7 @@ def app_file(config: Config) -> tuple[int, Path, bool]:
 
 
 def send_app(config: Config, target=None, *, make: bool = True) -> int | None:
-    """The version that is on the site then, which the phones that have an earlier one install themselves. It is in front of
+    """The version that is on the site then, which the phones that have an earlier one offer to install. It is in front of
     the file. None is that this checkout's was never signed, which `make` has done now."""
     key = library_key(hosted_root(config.catalog_db))
     version, path, signed = app_file(config)
@@ -545,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             send_site(config)
             return 0
         if args.what == "app":
-            print(f"Version {send_app(config)} of the app is on the site. Phones that have an earlier one install it themselves.")
+            print(f"Version {send_app(config)} of the app is on the site. Phones that have an earlier one offer it in their menu.")
             return 0
         problems = run(config, dry_run=args.dry_run)
     except (PublishRefused, TargetError, OSError, ValueError, sqlite3.Error) as exc:

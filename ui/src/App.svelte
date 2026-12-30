@@ -35,12 +35,12 @@
     tally,
     toggle,
   } from "./lib/select.js";
-  import Ask from "./add/Ask.svelte";
   import Sheet from "./lib/Sheet.svelte";
   import { photoRect, printRects } from "./lib/sheet.js";
   import { params as stackParams, remember, restore, settle } from "./lib/stack.js";
   import Table from "./lib/Table.svelte";
   import Toast from "./lib/Toast.svelte";
+  import { viewing } from "./lib/viewing.js";
   import Tree from "./lib/Tree.svelte";
   import Tuner from "./lib/Tuner.svelte";
   import * as fixes from "./lib/fixes.js";
@@ -636,17 +636,13 @@
   // up before the server has been asked anything, and is read again if it then says otherwise.
 
   let keeping = $state(null);
-  const asks = $derived(Boolean(keeping?.asks));
-  $effect(() => {
-    if (asks) return onBack(() => keeper.notNow());
-  });
   const STARTING = 15_000; // ms in which nobody has got far enough to mind the page loading again
   let outdated = false;
 
   // Only a phone gets it, but wherever it is, however wide the window is now, it needs looking after.
   const install = phone.current && matchMedia("(pointer: coarse) and (hover: none)").matches;
   const keeper =
-    hosted && canKeep() && (install || navigator.serviceWorker.controller)
+    hosted && !viewing && canKeep() && (install || navigator.serviceWorker.controller)
       ? createKeeper({ onState: (state) => (keeping = state), onSaid, views: viewsKept })
       : null;
 
@@ -700,6 +696,7 @@
   });
 
   async function signOut() {
+    if (viewing) return location.assign("/accounts");
     const stay = Boolean(keeper?.halt());
     if ((await guard(() => api.signOut(stay))) === null) keeper?.resume();
   }
@@ -1266,7 +1263,7 @@
       <h1>{nothingYet.text}</h1>
       <button class="go" onclick={retryStuck}>Try again</button>
     {/if}
-    <button class="out" onclick={signOut}>Sign out</button>
+    <button class="out" onclick={signOut}>{viewing ? "Stop viewing" : "Sign out"}</button>
   </main>
 {:else if mode === "grid"}
   <Chrome
@@ -1312,24 +1309,8 @@
     {keeping}
     onkeep={(level) => keeper.keep(level)}
     onlookkeep={() => keeper.look()}
-    onallow={() => keeper.allow()}
+    onupdate={() => keeper.update()}
   />
-{/if}
-
-{#if asks}
-  <Ask
-    title="Turn on automatic updates"
-    yes="Continue"
-    no="Not now"
-    onyes={() => keeper.allow()}
-    onno={() => keeper.notNow()}
-    onaway={() => keeper.away()}
-  >
-    <p class="asks">
-      Android needs you to allow this once. On the next screen, turn on “Allow from this source”, then come back. New
-      versions of this app then install themselves.
-    </p>
-  </Ask>
 {/if}
 
 {#if tuning}
@@ -1607,11 +1588,6 @@
 </div>
 
 <style>
-  .asks {
-    margin: 0;
-    line-height: 1.5;
-  }
-
   /* As the sign-in page is: a column in the middle, and nothing else. */
   .stuck {
     position: fixed;

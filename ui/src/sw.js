@@ -11,10 +11,13 @@
 // it (`Clear-Site-Data`), this included. Where pictures are kept those stay instead, locked: they are encrypted
 // (`lib/sealed.js`), and the key is deleted, as is all the server said. Everything is the server's to answer
 // until it says that somebody is signed in, and then it gives the key again.
+//
+// What the owner looks at as an account does (`lib/viewing.js`) is the server's to answer, and none of it is kept.
 
 import { LISTED, SHELL, STAY, WHO, answersIn, edgeOf, instead, listsIn, nameOf, places, shellIn } from "./lib/kept.js";
 import { dropPlain, dropSize, openSize, sizesKept, sizesPlain } from "./lib/packs.js";
 import { keyOf, unseal } from "./lib/sealed.js";
+import { rootOf } from "./lib/viewing.js";
 
 const PICTURE = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/;
 const CARDS = /^\/cards\/([0-9a-f,]+)$/;
@@ -293,7 +296,7 @@ async function look() {
     return {};
   }
   if (!got.ok) return {};
-  const { mark, build, who = "" } = await got.json();
+  const { mark, build, who = "", app } = await got.json();
   if (at !== changes) return look(); // it may be from before
   if (who !== ((await known()).who ?? "")) {
     await handOver(who);
@@ -310,7 +313,7 @@ async function look() {
     await dropExcept("shell-", [shellIn(build)]);
     if (had !== null) news.released = true;
   }
-  return { mark, who };
+  return { mark, who, app };
 }
 
 /** The key of what is kept, once the server has given it to whoever is signed in. */
@@ -402,11 +405,11 @@ sw.addEventListener("fetch", (event) => {
   else if (SHELL.includes(pathname) || PAGES.includes(pathname)) event.respondWith(shell(request, pathname));
   // Whatever the page does: one that is kept and does not work would otherwise never be replaced, and one that
   // was told that its session is over may have gone to the password with nothing locked.
-  if (request.mode === "navigate" && [...PAGES, "/login"].includes(pathname)) event.waitUntil(checkAndTell());
+  if (request.mode === "navigate" && ([...PAGES, "/login"].includes(pathname) || rootOf(pathname))) event.waitUntil(checkAndTell());
 });
 
-// `{ask: "check"}` is answered on the port it came with: `{mark, who, changed, released}`, `{signedOut}`
-// or `{offline}`, and with `key: true` it has the `key` too, by which pictures are to be kept. A page is sent `{news: true}` when it had better ask, and
+// `{ask: "check"}` is answered on the port it came with: `{mark, who, app, changed, released}`, `{signedOut}`
+// or `{offline}`, `app` being the version of the Android app that the server has, and with `key: true` it has the `key` too, by which pictures are to be kept. A page is sent `{news: true}` when it had better ask, and
 // `{changed, released}` when another one has, and `{signedOut}`. `{kept: true}` is that `keeper.js` has
 // begun or dropped a size.
 sw.addEventListener("message", (event) => {

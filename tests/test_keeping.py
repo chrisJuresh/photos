@@ -17,7 +17,7 @@ import subprocess
 import pytest
 from client_js import ROOT, needs_node
 from test_android import JDK, Gallery, classes  # noqa: F401  a fixture
-from test_hosted import ORIGIN
+from test_hosted import ORIGIN, OTHER
 
 from photolib import accounts, hosted, sealed
 
@@ -297,15 +297,28 @@ def test_nothing_on_the_phone_can_be_read_once_signed_out(phone, gallery):
     assert not re.search(rb"(?:\d+|full) of [0-9a-f]{16}", after)
 
 
-def test_the_password_page_locks_them_whatever_led_there(browser, gallery):
+@pytest.mark.parametrize("path", ["/login", "/as/0123456789abcdef/"])
+def test_the_password_page_locks_them_whatever_led_there(browser, gallery, path):
     browser.do("keep", level="384")
     key = sealed.phone_key(gallery.key, "").hex().encode()
     browser.do("navigate", path="/people")
     assert key in browser.written()
     gallery.ask("POST", "/logout", cookie=gallery.last, Origin=ORIGIN)
-    browser.do("navigate", path="/login")
+    browser.do("navigate", path=path)
     after = browser.written()
     assert key not in after and b'"photos":' not in after
+
+
+def test_what_the_owner_looks_at_as_an_account_is_never_answered_from_the_phone(browser, gallery):
+    browser.do("keep", level="384")
+    before = browser.here()
+    root = "/as/0123456789abcdef"  # no such account, so whatever is not a 404 came from here
+    browser.do("navigate", path=f"{root}/")
+    sha = sorted(before[384])[0]
+    assert browser.get(f"/p/384/{sha}") == f"384 of {sha}"
+    for path in (f"/p/384/{sha}", f"/cards/{sha}", "/api/facets", "/api/photos?limit=200"):
+        assert browser.get(root + path) == 404, path
+    assert browser.here() == before
 
 
 def test_a_session_that_ended_elsewhere_locks_them_too(phone, gallery):
@@ -401,6 +414,8 @@ def test_a_phone_that_is_nearly_full_loses_none_of_them(browser, gallery, spare)
     for _ in range(3):
         browser.do("open")
         assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)}
+        if browser.said["state"] == "full":  # or the panel takes what was encrypted for what is here
+            assert (browser.said["done"], browser.said["total"]) == (0, 0)
     if spare >= 4000:  # the index needs twice its own room for a moment, and is most of it with pictures so small
         assert browser.said["inPage"] == ["sealed-160", "sealed-384"]
     assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)} and gallery.many == []
@@ -526,44 +541,67 @@ def test_both_offer_the_same(phone, gallery):
 
 def test_a_newer_app_is_offered_to_whoever_has_none_or_an_older_one(phone, gallery):
     assert phone.do("offers")["app"] == 0
-    has = {"browser": 0, "app-1": 1, "app": 3}[phone.way]
-    for version in (1, 2, 3, 4):
+    has = {"browser": 0, "app-1": 1, "app": 6}[phone.way]
+    for version in (1, 2, 6, 7):
         (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", version.to_bytes(4, "big") + b"PK"))
         phone.do("open")
         assert phone.do("offers")["app"] == (version if version > has else 0)
     assert phone.do("keep", level="384")["state"] == "kept"  # which an app of any version still can
 
 
-def test_an_app_that_can_is_let_update_itself(phone, gallery):
-    assert phone.do("offers")["updates"] is None  # an account, which the server has no app for
-    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x03PK"))
-    phone.do("open")
-    can = phone.way == "app"
-    assert phone.do("offers")["updates"] is (False if can else None)
-    assert phone.do("allow")["updates"] is (True if can else None)
+def test_a_newer_app_is_noticed_by_a_page_that_was_open_already(phone, gallery):
+    assert phone.do("offers")["app"] == 0
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x06PK"))
+    is_it = phone.way == "app"
+    said = phone.do("offers")
+    assert (said["app"], said["latest"]) == ((0, 6) if is_it else (6, 0))
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x07PK"))
+    said = phone.do("offers")
+    assert (said["app"], said["latest"]) == (7, 0)
 
 
-def test_the_owner_is_asked_once_to_let_the_app_update_itself(phone, gallery):
-    can = phone.way == "app"
-    assert phone.said["asks"] is can
-    phone.do("open")
-    assert phone.said["asks"] is can  # it was closed with no answer
-    assert phone.do("away")["asks"] is False
-    phone.do("open")
-    assert phone.said["asks"] is can  # nor is a press beside it one
-    assert phone.do("notNow")["asks"] is False
-    assert phone.do("open")["asks"] is False and phone.do("look")["asks"] is False
+def test_a_newer_app_is_known_before_the_panel_is_opened(phone, gallery):
+    """For the red mark on the icon, which is of the app being old and not of there being one to get."""
+    has = {"browser": 0, "app-1": 1, "app": 6}[phone.way]
+    assert (phone.said["app"], phone.said["have"], phone.said["closed"]) == (0, has, phone.way != "browser")
+    for version in (6, 7):
+        (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", version.to_bytes(4, "big") + b"PK"))
+        for op in ("look", "open"):  # come back to, and opened
+            said = phone.do(op)
+            assert said["app"] == (version if version > has else 0) and said.get("offers") is None
 
 
-def test_an_account_is_not_asked(phone, gallery):
-    phone.do("signOut")
+def test_an_account_hears_nothing_of_the_app(phone, gallery):
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x07PK"))
     phone.do("signIn", cookie=them(gallery))
-    assert phone.do("open")["asks"] is False and not phone.said["signedOut"]
+    phone.do("open")
+    phone.do("offers")
+    assert (phone.said["app"], phone.said["latest"]) == (0, 0)
 
 
-def test_an_app_that_is_let_update_itself_does_not_ask(phone, gallery):
-    phone.do("allow")
-    assert phone.said["asks"] is False and phone.do("open")["asks"] is False
+def test_sizes_that_cannot_be_asked_for_are_said_to_be(phone, gallery):
+    phone.do("net", online=False)
+    assert phone.do("offers")["unasked"] is True
+    phone.do("net", online=True)
+    said = phone.do("offers")
+    assert said["offers"] and said["unasked"] is False
+
+
+def test_the_app_is_updated_when_asked(phone, gallery):
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x07PK"))
+    phone.do("open")
+    assert phone.do("offers")["byItself"] is (phone.way == "app")
+    said = phone.do("update")
+    if phone.way == "app":
+        assert (said["got"], said["updating"]) == (None, "failed")  # as the one here always does
+        return
+    # A browser downloads it, and the first app has the phone's do it, for which it is not to look like its own site.
+    where, path = re.fullmatch("(https://[^/]+|)(/app/.+)", said["got"]).groups()
+    assert where == ("" if phone.way == "browser" else OTHER) and said["updating"] == ""
+    assert gallery.ask("GET", path).body == b"PK"  # by whatever it is that is not signed in
+    (gallery.data / "app").unlink()
+    said = phone.do("update")
+    assert (said["got"], said["updating"]) == (None, "failed")
 
 
 # --- one client ----------------------------------------------------------------
@@ -576,6 +614,14 @@ def test_only_the_app_s_own_modules_know_of_the_app():
         if re.search(r"photosApp\b|from \"[./\w]*/native\.js\"", path.read_text("utf-8"))
     }
     assert knows == {"native.js", "inapp.js", "back.js", "keeper.js"}
+
+
+def test_the_app_is_updated_by_nothing_but_a_press():
+    """Android may put its question about it over whatever is on the screen, so the owner wants none of it by itself."""
+    java = {path.stem: path.read_text("utf-8") for path in (ROOT / "android/src/uk/chrisj/photos").glob("*.java")}
+    assert {name for name, text in java.items() if ".install(" in text} == {"App", "Shell"}
+    assert java["Shell"].count("app.install(") == java["App"].count("later.install(") == 1
+    assert re.search(r"@JavascriptInterface\s+public void update\(\) \{\s+app\.install\(", java["Shell"])
 
 
 def test_the_app_offers_what_the_page_asks_of_it():

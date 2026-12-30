@@ -113,6 +113,22 @@
     font-weight: 600;
   }
 
+  .panel :global(.head) {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 24px 8px;
+  }
+
+  .panel :global(.head h2) {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.018em;
+    line-height: 24px;
+  }
+
   .panel :global(.legend) {
     margin: 0 0 8px;
     padding-left: 12px;

@@ -21,13 +21,17 @@
     POST /api/take-out        take photographs out, or put them back: `photolib.taken_out`
     GET  /people, /api/people, /api/people/faces, /f/<id>      the People page, as at home
     POST /api/people, /api/people/in, /api/people/photos       and its answers: `photolib.answers`
-    GET  /app                 the Android app, to put on a phone: `python -m photolib.publish app` sends it
+    GET  /app/latest          the Android app, to put on a phone: `python -m photolib.publish app` sends it
+    GET  /api/app             where it is to be had for the next minutes with no sign-in, and that is GET /app/<link>.
+                              Some phones hand a download to something that is not signed in
     GET  /accounts            who else may see some of it, and of whom: `photolib.accounts`
     GET  /api/accounts, /api/accounts/count?person=      the accounts, who is signed in on which device, and how
                               many photographs that would be
     POST /api/accounts        add one, change it or remove it, or sign somebody out wherever they are
+    GET  /as/<account>/       the page as that account has it, and under it the lists and the pictures that
+                              page asks for. The session stays the owner's, and nothing can be sent there
 
-The last seven are the owner's alone, and so is taking out. An account has a password of its own and gets a
+The last nine are the owner's alone, and so is taking out. An account has a password of its own and gets a
 catalogue cut down to the photographs of the people it is for, so none of the rest can show it anything else.
 
 What it can write is which photographs were taken out, who is who and the accounts, and nothing else. The first
@@ -47,9 +51,11 @@ import contextlib
 import ctypes
 import gzip
 import hashlib
+import html
 import ipaddress
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import threading
@@ -107,8 +113,17 @@ PAGES = ("/", "/people", "/accounts")
 HERE = "/api/here"
 ACCOUNTS = ("/api/accounts", "/api/accounts/count")
 ANSWERS = ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark", "/api/key")
-APP = "/app"  # with no .apk, which Cloudflare takes for something to keep
-PRIVATE = (APP, *ACCOUNTS, grid.PEOPLE_ROUTE, FACES_ROUTE)  # for the owner alone, as is a face
+AS = re.compile(r"/as/([0-9a-f]{16})(/.*)")  # the owner looking as an account does: see `_as`
+# What is to be had there, but for pictures. The page's own code too, or a phone would run the page it keeps, which
+# may be from before there was this and show the owner everything.
+CODE = ("/bundle.js", "/bundle.css", "/cards.js")
+SHOWN = (*CODE, "/api/photos", "/api/facets", "/api/day")
+APP = "/app/latest"  # with no .apk, which Cloudflare takes for something to keep. Not `/app`: versions 3 to 5 look there
+# by themselves, and Android then asks about it over whatever is on the screen
+LINKS = "/api/app"
+LINK = re.compile(r"/app/([A-Za-z0-9_-]{22})")
+LINK_SECONDS = 15 * 60
+PRIVATE = (APP, LINKS, *ACCOUNTS, grid.PEOPLE_ROUTE, FACES_ROUTE)  # for the owner alone, as is a face
 PEOPLE = re.compile(r"[0-9]{1,18}(?:,[0-9]{1,18}){0,%d}" % (accounts.MAX_PEOPLE - 1))
 # For anybody, as the sign-in page is: a phone fetches these without the session.
 PUBLIC = {
@@ -243,6 +258,7 @@ class HostedServer(grid.GridServer):
         self.libraries: dict[str, Library] = {}  # by account, "" for the owner
         self.changing = threading.Lock()  # the accounts: read, changed and written by one at a time
         self.matcher = names.Matcher(permitted=lambda: False)  # home does that
+        self.links: dict[str, tuple[float, tuple[int, bytes]]] = {}  # the app, which holds nothing private, and until when
 
         static = grid.STATIC_DIR
         page = (static / "index.html").read_bytes()
@@ -271,6 +287,7 @@ class HostedServer(grid.GridServer):
         ThreadingHTTPServer.__init__(self, address, HostedHandler)
         self.allowed_hosts = frozenset(urlsplit(origin).netloc for origin in origins)
         self.allowed_origins = frozenset(origins)
+        self.origins = tuple(origins)
 
     # -- connections ------------------------------------------------------
 
@@ -308,6 +325,12 @@ class HostedServer(grid.GridServer):
             return key and Visitor(key, None)
         found = self.out and accounts.signed_in(self.out, who, lambda lock_id: self.sessions.key(token, lock_id))
         return Visitor(*found) if found else None
+
+    def as_account(self, owner: Visitor, who: str) -> Visitor | None:
+        """This account, for the owner to see what it does."""
+        if owner.account or not self.out:
+            return None
+        return next((Visitor(owner.key, one) for one in accounts.listed(self.out, owner.key) if one.id == who), None)
 
     def lock_ids(self) -> dict[str, str]:
         """What a session of each of those who may sign in is held to now."""
@@ -444,6 +467,19 @@ class HostedServer(grid.GridServer):
         except (FileNotFoundError, InvalidTag, ValueError):  # one sent with another key, say
             return None  # and the photographs go on without it
         return int.from_bytes(told[:4], "big"), told[4:]
+
+    def link(self, key: bytes) -> str | None:
+        """What whoever has it can fetch the app by, for a while. It is kept nowhere but in memory."""
+        if (app := self.app(key)) is None:
+            return None
+        link, now = secrets.token_urlsafe(16), time.monotonic()
+        here = [(one, held) for one, held in tuple(self.links.items()) if held[0] > now]
+        self.links = dict([*here[-9:], (link, (now + LINK_SECONDS, app))])
+        return link
+
+    def linked(self, link: str) -> tuple[int, bytes] | None:
+        until, app = self.links.get(link, (0, None))
+        return app if time.monotonic() < until else None
 
     def full_sizes(self, key: bytes, photos: list[str]) -> dict[str, int]:
         """How many bytes each is at its own size, of those that are here. Looked up each time:
@@ -618,7 +654,7 @@ class HostedHandler(grid.GridHandler):
             self._fail(403, "host")
             return
         if self.headers.get("X-Forwarded-Proto") == "http":
-            self._go(f"{self._origin()}/")  # before a password can be typed into it
+            self._go(f"{self._origin()}{path if LINK.fullmatch(path) else "/"}")  # before a password can be typed into it
             return
         if path == "/login.css":
             self._kept(self.server.build, "text/css; charset=utf-8", lambda: self.server.login_css)
@@ -627,13 +663,16 @@ class HostedHandler(grid.GridHandler):
             body, content_type = self.server.public[path]
             self._kept(_mark(body), content_type, lambda: body)
             return
-        visitor = self.server.visitor(self._token())
+        if asked := LINK.fullmatch(path):
+            self._send_app(self.server.linked(asked[1]))
+            return
+        visitor, viewed = self.server.visitor(self._token()), AS.fullmatch(path)
         if path == "/login":
             self._go("/") if visitor else self._login()
             return
         # Everything below is for somebody who is signed in.
         if visitor is None:
-            self._go("/login") if path in PAGES else self._fail(401, "session")
+            self._go("/login") if path in PAGES or (viewed and viewed[2] == "/") else self._fail(401, "session")
             return
         agent = self.headers.get("User-Agent") or ""
         self.server.sessions.used(self._token(), visitor.key, lambda: self.server.lock_ids()[visitor.who], device(agent))
@@ -641,11 +680,37 @@ class HostedHandler(grid.GridHandler):
             self._respond(204, b"", (("Cache-Control", "no-store"),))
             return
         try:
-            self._signed_in(visitor, path, query)
+            if viewed:
+                self._as(visitor, viewed[1], viewed[2], query)
+            else:
+                self._signed_in(visitor, path, query)
         except InvalidTag:
             self._fail(500, "library")
 
     do_HEAD = do_GET
+
+    def _as(self, visitor: Visitor, who: str, path: str, query: str) -> None:
+        """What the owner is shown as this account. From here on it is the account that asks, so it is
+        given what the account is, by the same code, and nothing of the owner's."""
+        if visitor.account:
+            self._fail(403, "account")
+            return
+        seen = self.server.as_account(visitor, who)
+        if path == "/":
+            if seen is None:  # removed since
+                self._go("/accounts")
+                return
+            name = html.escape(seen.account.name).encode()
+            page = self.server.account_page.replace(b' data-hosted=""', b' data-hosted="" data-as="%s"' % name, 1)
+            for code in CODE:
+                page = page.replace(b'"%s"' % code.encode(), b'"/as/%s%s"' % (who.encode(), code.encode()))
+            self._kept(_mark(page), "text/html; charset=utf-8", lambda: page)
+            return
+        pictures = PICTURE.fullmatch(path) or CARDS.fullmatch(path) or MANY.fullmatch(path)
+        if seen is None or not (pictures or path in SHOWN):
+            self._fail(404)
+            return
+        self._signed_in(seen, path, query)
 
     def _signed_in(self, visitor: Visitor, path: str, query: str) -> None:
         self.library = None  # the last request down this connection can have been somebody else's
@@ -669,7 +734,10 @@ class HostedHandler(grid.GridHandler):
             self._fail(403, "account")
             return
         if path == APP:
-            self._app(visitor.key)
+            self._send_app(self.server.app(visitor.key))
+            return
+        if path == LINKS:
+            self._link(visitor.key)
             return
         # The owner's pictures need no catalogue: any there is may be seen.
         if not pictures or visitor.account:
@@ -706,7 +774,10 @@ class HostedHandler(grid.GridHandler):
             self._faces(query)
             return
         if path == "/api/mark":
-            self._json(200, {"mark": library.mark, "build": self.server.build_for(visitor), "who": visitor.who})
+            told = {"mark": library.mark, "build": self.server.build_for(visitor), "who": visitor.who}
+            if not visitor.account and (app := self.server.app(key)):
+                told["app"] = app[0]
+            self._json(200, told)
             return
         if path == "/api/key":
             self._json(200, {"who": visitor.who, "key": sealed.phone_key(key, visitor.who).hex()})
@@ -763,8 +834,17 @@ class HostedHandler(grid.GridHandler):
             ("Cache-Control", "private, max-age=31536000, immutable"),
         ))
 
-    def _app(self, key: bytes) -> None:
-        if (app := self.server.app(key)) is None:
+    def _link(self, key: bytes) -> None:
+        """`outside` is another address of this site, as the Android app gives the phone's browser none of its own
+        page's. Without one it is the same without TLS, which is sent on."""
+        if (link := self.server.link(key)) is None:
+            self._fail(404)
+            return
+        other = next((one for one in self.server.origins if one != self._origin()), self._origin().replace("https:", "http:", 1))
+        self._json(200, {"path": f"/app/{link}", "outside": other})
+
+    def _send_app(self, app: tuple[int, bytes] | None) -> None:
+        if app is None:
             self._fail(404)
             return
         self._respond(200, app[1], (

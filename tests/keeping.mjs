@@ -163,7 +163,7 @@ function worker() {
     addEventListener: (type, answer) => (heard[type] = answer),
   };
   heard = {};
-  const script = `${module("kept")}\n${module("sealed")}\n${module("packs")}\n${inline(read("sw.js"))}`;
+  const script = `${module("kept")}\n${module("sealed")}\n${module("packs")}\n${module("viewing")}\n${inline(read("sw.js"))}`;
   new Function("self", "fetch", "caches", "navigator", script)(self, outside, caches, { storage });
 }
 
@@ -184,7 +184,6 @@ const app = {
   whose: "",
   minded: "", // the session the server said whose it is
   locked: "", // the first version's: the session that was signed out of
-  allowed: false, // to install a later version of itself
   open: () => Boolean(net.cookie) && (first ? net.cookie !== app.locked : net.cookie === app.minded),
 };
 
@@ -255,7 +254,7 @@ function startApp() {
       if (!first) next(() => app.ask("key "));
     },
     over: () => {},
-    ...(first ? {} : { version: () => 3, updates: () => app.allowed, allow: () => void (app.allowed = true) }),
+    ...(first ? {} : { version: () => 6, update: () => next(() => dispatchEvent(Object.assign(new Event("photosapp"), { detail: { updating: "failed" } }))), }),
   }));
   root.all.set("pictures-160", new Folder()); // kept by the page before it knew of the app
 }
@@ -358,9 +357,13 @@ const doing = {
   look: () => keeper.resume(),
   /** The panel is opened. */
   offers: () => keeper.look(),
-  notNow: () => keeper.notNow(),
-  away: () => keeper.away(),
-  allow: () => (keeper.allow(), keeper.look()), // which the page does too when Android's own is closed
+  /** Where it leads, if it does. */
+  async update() {
+    let to = null;
+    has("location", { origin: SITE, assign: (url) => (to = url) });
+    await keeper.update();
+    return to;
+  },
   net: (change) => void Object.assign(net, change),
   signIn: ({ cookie }) => void (net.cookie = cookie),
   /** As `App.svelte` and `api.js` do. */
@@ -410,7 +413,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (!["get", "net", "old", "written", "held", "empty"].includes(op)) await settled();
   const { offers, level, ...state } = last;
   const inPage = [...root.all.keys()].sort(); // in the browser's own storage
-  const said = { inPage, got: ["get", "written", "held"].includes(op) ? got : undefined, signedOut, ...state };
+  const said = { inPage, got: ["get", "written", "held", "update"].includes(op) ? got : undefined, signedOut, ...state };
   said.level = level === Infinity ? "full" : level;
   said.offers = offers?.map(({ edge, bytes }) => [edge === Infinity ? "full" : edge, bytes]);
   console.log(JSON.stringify(said));

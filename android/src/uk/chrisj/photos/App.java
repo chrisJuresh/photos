@@ -43,9 +43,7 @@ public final class App extends Application {
     static final int LOOK = 2;
     static final int TOLD = 3;
     static final int REST = 4;
-    static final int UPDATE = 5; // the last two look for a later version of the app, the second soon after it was closed
-    static final int SOON = 6;
-    static final int LATER = 7; // the notification that there is one
+    private static final int[] GONE = {5, 6, 7}; // jobs and a notification of the versions that looked for a later one by themselves
     private static final String CHANNEL = "keeping";
     private static final String SESSION = "__Host-photos=";
     private static final String OWNER = ""; // what the server calls them, and an account by its id
@@ -53,7 +51,6 @@ public final class App extends Application {
     private static final long HERE = 30_000_000; // bytes fetched with no more ado while the app is open
     private static final long PAUSE = 5_000; // ms
     private static final long EVERY = 6 * 60 * 60_000L; // ms between looks for new photographs with the app closed
-    private static final long CLOSED = 15 * 60_000L; // ms after which nobody is likely to be coming straight back
     private static final long NOTED = 1_000; // ms between saying how far it is
 
     private final ExecutorService aside = Executors.newSingleThreadExecutor();
@@ -271,9 +268,6 @@ public final class App extends Application {
     private void look() {
         boolean open = open() || mind() == null;
         int level = level();
-        if (open && jobs().getPendingJob(UPDATE) == null) {
-            jobs().schedule(job(UPDATE).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
-        }
         if (level == 0) {
             for (int id : new int[] {DOWNLOAD, LOOK, REST}) jobs().cancel(id);
             if (!running.tryLock()) return;
@@ -399,57 +393,30 @@ public final class App extends Application {
 
     // --- a later version of the app --------------------------------------------
 
-    /** Whether Android lets the app install one with nobody asked. The owner allows it once. */
-    boolean updates() {
-        return getPackageManager().canRequestPackageInstalls();
-    }
-
     void shown(boolean shown) {
         this.shown = shown;
-        if (shown) jobs().cancel(SOON);
-        else if (open()) soon();
     }
 
-    /** Looks for one once the app has been closed for a while. */
-    void soon() {
-        jobs().schedule(job(SOON).setMinimumLatency(CLOSED).build());
+    boolean shown() {
+        return shown;
     }
 
-    /** Fetches one, if the server has it, and installs it, unless the app is in use. The server gives it to nobody but
-     * the owner. */
-    void update(Network network) {
-        if (shown || !open() && mind() != null || !updating.tryLock()) return;
-        try {
-            Update later = new Update(this);
-            if (!later.take(site(network, true, this::session).get("/app", new Halt()))) return;
-            if (!running.tryLock()) {
-                soon(); // photographs are being fetched, or only looked for
-                return;
-            }
-            try {
-                if (later.install(() -> !shown && open()) != null) notifications().notify(LATER, newer());
-            } finally {
-                running.unlock();
-            }
-        } catch (IOException none) {
-            Log.i("photos", "no update: " + none); // or no Wi-Fi, or Android refused it: it is looked for again
-        } finally {
-            updating.unlock();
-        }
-    }
-
-    /** Installs the one that is here, as the owner has asked for it. What it gives is Android's own question. */
+    /** Fetches the later version that the server has and installs it, by whatever connection there is. Only ever as the
+     * owner has asked for it, and while they look: Android may put its own questions over whatever else is on the screen.
+     * What `ask` is given is one of them. */
     void install(Consumer<Intent> ask) {
         new Thread(() -> {
+            String came = "failed"; // unless it is installed, which ends this process
             updating.lock();
             try {
                 Update later = new Update(this);
-                if (!later.here()) return;
+                if (!later.take(site(connectivity().getActiveNetwork(), false, this::session).get("/app/latest", new Halt()))) return;
                 stop(false);
                 running.lock();
                 try {
-                    Intent question = later.install(() -> true);
+                    Intent question = later.install(this::shown);
                     if (question != null) ask.accept(question);
+                    came = "";
                 } finally {
                     running.unlock();
                 }
@@ -457,20 +424,24 @@ public final class App extends Application {
                 Log.w("photos", refused);
             } finally {
                 updating.unlock();
+                page.accept("{\"updating\":\"" + came + "\"}");
             }
             sync();
         }, "install").start();
     }
 
-    /** This is the later one. A download that was under way goes on, as does looking for photographs and for the next,
-     * unless nobody is signed in. */
+    /** This is the later one. A download that was under way goes on, as does looking for photographs, unless nobody is
+     * signed in. */
     void updated() {
         new Update(this).drop();
-        notifications().cancel(LATER);
-        if (session() == null) return;
-        if (level() > 0 && !state().equals("kept")) jobs().schedule(job(REST).build());
-        for (int id : level() > 0 ? new int[] {LOOK, UPDATE} : new int[] {UPDATE}) {
-            if (jobs().getPendingJob(id) == null) jobs().schedule(job(id).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
+        for (int id : GONE) {
+            jobs().cancel(id);
+            notifications().cancel(id);
+        }
+        if (session() == null || level() == 0) return;
+        if (!state().equals("kept")) jobs().schedule(job(REST).build());
+        if (jobs().getPendingJob(LOOK) == null) {
+            jobs().schedule(job(LOOK).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
         }
     }
 
@@ -564,16 +535,6 @@ public final class App extends Application {
         notes.edit().putString("told", end.name()).apply();
         String text = end == Keeper.End.FULL ? "This phone is full. Choose a smaller size to free some space." : "Sign in again to go on.";
         notifications().notify(TOLD, notification("Photos stopped downloading", text).setAutoCancel(true).build());
-    }
-
-    /** It leads to `install`, by way of the window, as Android asks nothing of somebody who is not looking. */
-    private Notification newer() {
-        Intent install = new Intent(Shell.INSTALL, null, this, Shell.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return notification("There is a newer version of this app", "Tap to install it.")
-                .setOnlyAlertOnce(true)
-                .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(this, 0, install, PendingIntent.FLAG_IMMUTABLE))
-                .build();
     }
 
     private Notification.Builder notification(String title, String text) {

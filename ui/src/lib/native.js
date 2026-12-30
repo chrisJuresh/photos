@@ -7,7 +7,7 @@
 // The app passes on the back gesture, while anything is open over the grid, with `photosback`.
 
 /** `Page` in `Shell.java`, or null in a browser.
- * @type {{told: () => string, version?: () => number, updates?: () => boolean, allow?: () => void, level: () => string, keep: (level: string) => void, sync: () => void,
+ * @type {{told: () => string, version?: () => number, update?: () => void, level: () => string, keep: (level: string) => void, sync: () => void,
  *   lock: () => void, over: (count: number) => void} | null} */
 export const native = /** @type {any} */ (globalThis).photosApp ?? null;
 

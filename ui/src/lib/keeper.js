@@ -23,9 +23,8 @@ import { NoRoom } from "./packs.js";
  * @property {(edge: number) => void} choose
  * @property {() => number} app which version of the Android app this is: 0 for a browser that could have it, and Infinity
  *   where it is of no use
- * @property {() => boolean | null} [updates] whether a later version of the app installs itself: not until the owner has let
- *   it, and null is that this one cannot
- * @property {() => void} [allow] has the owner asked to let it
+ * @property {() => void} [update] installs the later version of the app that there is, if it is one that can
+ * @property {() => boolean} [byItself] whether it can, and does not leave it to the phone's browser
  * @property {(show: (change: object) => void) => void} [follow] has it say itself how far it is. Else that is said
  *   here, and by `settle`
  * @property {() => void} [lock] somebody signs out. In a browser `sw.js` sees to it
@@ -40,7 +39,6 @@ import { NoRoom } from "./packs.js";
 const store = native ? inApp : inBrowser;
 
 const VIEWS_KEY = "photos.keep.views";
-const ASKED_KEY = "photos.app.asked"; // that the owner was asked to let the app update itself
 const AGAIN = 30_000; // ms before another try, once the connection has failed
 const STALE = 5 * 60_000; // ms after which coming back to the page asks the server again
 
@@ -50,16 +48,17 @@ export const canKeep = () => "serviceWorker" in navigator && "caches" in window 
 class Halted extends Error {}
 
 /**
- * `onState` is told what to show: `{level, offers, app, updates, state, done, total}`, `app` being the version of the Android
- * app there is to get if this is not it, `updates` as the store's, `state` being "" |
+ * `onState` is told what to show: `{level, offers, app, state, done, total}`, `app` being the version of the Android
+ * app there is to get if this is not it, `have` the version this is, `latest` that too if there is no later one, `updating` being
+ * "working" | "failed" | "" of `update`, `byItself` as the store's, `state` being "" |
  * "working" | "wifi" | "offline" | "full" | "kept", `closed` that it goes on when this is closed, and
- * `sealed` that they are encrypted, which the first two versions of the app do not do, and `asks` that the
- * owner is to be asked to let the app update itself, as Android has it from nobody else.
+ * `sealed` that they are encrypted, which the first two versions of the app do not do. `unasked` is that the sizes
+ * could not be asked for.
  * `onSaid` is told what `sw.js` found: `{changed, released, signedOut}`.
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: store.level(), offers: null, app: 0, updates: null, asks: false, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
+  const state = { level: store.level(), offers: null, unasked: false, app: 0, have: store.app(), latest: 0, updating: "", byItself: false, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
   let halt = new AbortController();
   let running = Promise.resolve();
   let key = null;
@@ -96,8 +95,11 @@ export function createKeeper({ onState, onSaid, views }) {
     onSaid(said);
     if (said.signedOut) return;
     store.signedIn?.(said.who);
+    if (said.app) {
+      made = said.app;
+      showApp(); // before anybody looks, for the mark on the icon
+    }
     if (!said.offline) {
-      if (said.who === "" && store.updates?.() === false && !localStorage.getItem(ASKED_KEY)) show({ asks: true });
       key = said.key ?? null;
       return sync(said.mark);
     }
@@ -111,18 +113,29 @@ export function createKeeper({ onState, onSaid, views }) {
     const told = await answer.json();
     const sizes = sizesOf(told);
     made = told.app?.version ?? 0;
-    show({ offers: offers(sizes) });
+    show({ offers: offers(sizes), unasked: false });
     showApp();
     return sizes;
   }
 
-  /** The owner has said yes or no to `asks`, which is asked once: the panel has it from then on. */
-  function answered() {
-    localStorage.setItem(ASKED_KEY, "1");
-    show({ asks: false });
+  function showApp() {
+    if (!made) return;
+    const newer = made > store.app();
+    show({
+      app: newer ? made : 0,
+      latest: newer || !store.update ? 0 : store.app(),
+      byItself: store.byItself?.() ?? false,
+    });
   }
 
-  const showApp = () => made && show({ app: made > store.app() ? made : 0, updates: store.updates?.() ?? null });
+  /** There may be a later version of the app since the sizes were asked for, which are too much to ask for again. */
+  async function askApp() {
+    showApp();
+    const answer = await fetch("/api/mark", { cache: "no-store" });
+    if (!answer.ok) return;
+    made = (await answer.json()).app ?? made;
+    showApp();
+  }
 
   /** Bring what is kept in step with the server. One at a time: a later one replaces it. */
   function sync(mark = null) {
@@ -137,7 +150,9 @@ export function createKeeper({ onState, onSaid, views }) {
       if (signal.aborted) return;
       const full = error instanceof NoRoom;
       waiting = error instanceof Halted;
-      far({ state: full ? "full" : waiting ? "wifi" : "offline" });
+      const now = full ? "full" : waiting ? "wifi" : "offline";
+      // How far the encrypting was is not how much is here, which nobody knows until it is done.
+      far(state.state === "sealing" ? { state: now, done: 0, total: 0 } : { state: now });
       if (!full && !waiting) timer = setTimeout(() => sync(mark), AGAIN);
     });
     return running;
@@ -183,7 +198,6 @@ export function createKeeper({ onState, onSaid, views }) {
 
   const goOn = () => {
     if (document.hidden) return;
-    showApp(); // it may have been let update itself meanwhile
     if (!navigator.onLine) return;
     if (waiting || state.state === "offline" || state.state === "wifi" || Date.now() - checked > STALE) check();
   };
@@ -206,14 +220,22 @@ export function createKeeper({ onState, onSaid, views }) {
       await check();
     },
     /** For the sizes, which are asked for when somebody looks. */
-    look: () => (state.offers ? showApp() : read().catch(() => {})),
-    allow() {
-      answered();
-      store.allow?.();
+    look: () => (state.offers ? askApp() : read()).catch(() => state.offers || show({ unasked: true })),
+    /** Gets the app there is, or a later one. The browser is given a link that needs no sign-in, as it may leave the
+     * download to something that has none. The app opens it outside, where it is of another address than the page. */
+    async update() {
+      show({ updating: "working" });
+      if (store.byItself?.()) return store.update();
+      try {
+        const answer = await fetch("/api/app", { cache: "no-store" });
+        if (!answer.ok) throw new Error(`/api/app ${answer.status}`);
+        const { path, outside } = await answer.json();
+        location.assign(`${store.goesOn ? outside : ""}${path}`);
+        show({ updating: "" });
+      } catch {
+        show({ updating: "failed" });
+      }
     },
-    notNow: answered,
-    /** It may not have been read, so it is asked again. */
-    away: () => show({ asks: false }),
     /** Keep this size and everything smaller, or 0 for nothing. */
     keep(level) {
       store.choose(level);

@@ -9,7 +9,6 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -35,8 +34,6 @@ import java.util.Map;
 
 /** The gallery's own page in a window. What it asks for is answered from the phone where that is kept. */
 public final class Shell extends Activity {
-    /** To be started with this is to install the later version that is here. */
-    static final String INSTALL = "uk.chrisj.photos.INSTALL";
 
     private App app;
     private WebView web;
@@ -87,20 +84,6 @@ public final class Shell extends Activity {
         });
         app.tell(state -> run("dispatchEvent(new CustomEvent('photosapp',{detail:" + state + "}))"));
         if (saved == null || web.restoreState(saved) == null) web.loadUrl(Built.ORIGIN + "/");
-        if (saved == null) install(getIntent());
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        install(intent);
-    }
-
-    private void install(Intent intent) {
-        if (!INSTALL.equals(intent.getAction())) return;
-        app.install(question -> runOnUiThread(() -> {
-            if (!isDestroyed()) startActivity(question);
-        }));
     }
 
     @Override
@@ -244,17 +227,12 @@ public final class Shell extends Activity {
             app.leaving();
         }
 
-        /** Whether a later version of the app installs itself. */
+        /** Fetches the later version there is and installs it, now. `photosapp` says if that came to nothing. */
         @JavascriptInterface
-        public boolean updates() {
-            return app.updates();
-        }
-
-        /** Android's own page, on which the owner allows that. */
-        @JavascriptInterface
-        public void allow() {
-            runOnUiThread(() -> startActivity(
-                    new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))));
+        public void update() {
+            app.install(question -> runOnUiThread(() -> {
+                if (!isDestroyed() && app.shown()) startActivity(question);
+            }));
         }
 
         /** How many things are open over the grid, which the back gesture closes before it leaves. */
