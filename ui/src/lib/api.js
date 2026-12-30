@@ -119,6 +119,11 @@ export const api = {
   faces: (params) => get("/api/people/faces", params),
   name: (answer) => post("/api/people", answer),
 
+  // The grid's: who is in these photographs, that somebody is in none of them, and never mind.
+  whoIn: (photos) => post("/api/people/photos", { action: "who", photos }),
+  notIn: (person, photos) => post("/api/people/photos", { action: "not", person, photos }),
+  undoNotIn: (undo) => post("/api/people/photos", undo),
+
   // What was triaged out, a page at a time, and which of it Claude may never look at.
   out: (params) => get("/api/out", params),
   hide: (photos, hidden) => post("/api/out", { photos, hidden }),
