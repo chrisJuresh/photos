@@ -288,3 +288,6 @@ start. GitHub has no way into the server, and must not be given one: the reposit
 `compose.yml` and `update.sh` reach the server only by `python -m photolib.publish site`, which the
 owner runs. To undo a release, revert it on `development` and release that. Photographs do not wait
 for a release: a backup sends them.
+
+A change to what goes into the Android app is a new version of it: raise `VERSION` in `android/build.py`,
+and once the release is live run `python -m photolib.publish app`. `android/README.md` has the steps.
