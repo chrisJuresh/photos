@@ -393,6 +393,88 @@ def test_a_suggested_password_is_one_the_server_takes():
         "", "Bob", "Ann and Bob", "Ann, Bob and Eve", ""]
 
 
+# --- the owner looking as an account does ------------------------------------------
+
+
+def test_the_owner_sees_exactly_what_an_account_does_and_stays_signed_in(site):
+    account, bobs = add(site, site.ann, name='Ann "A" <b>'), add(site, site.bob, password=ANOTHER)
+    cookie, root = enter(site), f"/as/{account['id']}"
+    page = site.ask("GET", f"{root}/", cookie=site.owner)
+    assert b'data-hosted="" data-as="Ann &quot;A&quot; &lt;b&gt;"' in page.body and b'data-hosted="out"' not in page.body
+    # Its code comes from there as well, and not from the page that a phone keeps.
+    for code in ("bundle.js", "bundle.css"):
+        assert f'"{root}/{code}"'.encode() in page.body and f'"/{code}"'.encode() not in page.body
+    mine, others = site.short[:2], site.short[2:]
+    same = ["/bundle.js", "/bundle.css", "/cards.js", "/api/photos?limit=1000", "/api/photos?limit=1000&stack=on", "/api/facets", "/api/day?day=2024-01-01",
+            f"/api/photos?person={site.eve}", "/api/photos?limit=1000&kind=image,raw_image,video,out",
+            *(f"/p/{edge}/{sha}" for sha in site.short[:5] for edge in ("160", "384", "full")),
+            f"/cards/{','.join(site.short[:5])}", f"/many/384/{','.join(site.short[:5])}"]
+    for path in same:
+        theirs, shown = site.ask("GET", path, cookie=cookie), site.ask("GET", root + path, cookie=site.owner)
+        assert (shown.status, shown.body) == (theirs.status, theirs.body), path
+        assert shown.getheader("Cache-Control") == theirs.getheader("Cache-Control")
+        assert shown.getheader("Set-Cookie") is None
+    assert {one["s"] for one in told(site, site.owner, f"{root}/api/photos?limit=1000")["photos"]} == set(mine)
+    assert site.ask("GET", f"{root}/p/384/{others[0]}", cookie=site.owner).status == 404
+    assert {one["s"] for one in told(site, site.owner, f"/as/{bobs['id']}/api/photos?limit=1000")["photos"]} == {site.short[3]}
+    # One after another down one connection, and the owner is still the owner.
+    assert seen(site, site.owner) == set(site.short)
+    assert told(site, site.owner, "/api/mark")["who"] == ""
+    assert len(told(site, site.owner, "/api/accounts")["accounts"][1]["devices"]) == 0  # nobody was signed in for it
+
+
+def test_nobody_else_looks_as_anybody(site):
+    account, bobs = add(site, site.ann), add(site, site.bob, password=ANOTHER)
+    cookie = enter(site)
+    for who in (account["id"], bobs["id"], "0" * 16):  # their own, another's and one that is not there: all the same
+        for path in ("/", "/api/photos", "/api/facets", f"/p/384/{site.short[3]}", f"/p/384/{site.short[0]}",
+                     f"/cards/{site.short[3]}", f"/many/384/{site.short[3]}", "/api/accounts", "/x"):
+            answer = site.ask("GET", f"/as/{who}{path}", cookie=cookie)
+            assert (answer.status, answer.body) == (403, b'{"error":"account"}'), path
+            answer = site.ask("GET", f"/as/{who}{path}")
+            assert answer.status == (303 if path == "/" else 401)
+            assert answer.getheader("Location") == ("/login" if path == "/" else None)
+        for path in (f"/as/{who}", f"/as/{who}/../{bobs['id']}/", f"//as/{who}/", f"/as/{who}%2F", f"/AS/{who}/"):
+            assert site.ask("GET", path, cookie=cookie).status in (403, 404), path
+    assert seen(site, cookie) == set(site.short[:2])
+
+
+def test_there_is_nothing_of_the_owners_where_they_look_as_an_account(site):
+    account = add(site, site.ann)
+    root = f"/as/{account['id']}"
+    for path in ("/people", "/accounts", "/app", "/api/accounts", f"/api/accounts/count?person={site.bob}", "/api/people",
+                 f"/api/people/faces?person={site.ann}", "/f/1", "/api/key", "/api/mark", "/api/pictures", "/api/here",
+                 "/login", "/sw.js", f"{root}/", f"{root}/api/photos"):
+        assert site.ask("GET", root + path, cookie=site.owner).status == 404, path
+    for path in (*hosted.OWNERS, "/login", "/logout"):  # so that nothing pressed there is done by the owner
+        answer = site.ask("POST", root + path, cookie=site.owner, body=json.dumps({"photos": site.short[:1], "out": True}).encode(),
+                          Origin=ORIGIN, Content_Type="application/json")
+        assert answer.status == 404, path
+    assert seen(site, site.owner) == set(site.short)
+
+
+def test_an_account_that_was_changed_or_removed_is_seen_as_it_is_now(site):
+    account = add(site, site.ann)
+    root = f"/as/{account['id']}"
+    tag = site.ask("GET", f"{root}/", cookie=site.owner).getheader("ETag")
+    assert site.ask("GET", f"{root}/", cookie=site.owner, If_None_Match=tag).status == 304
+    change(site, action="save", id=account["id"], name="Bob", people=[site.bob], unsure=False)
+    assert b'data-as="Bob"' in site.ask("GET", f"{root}/", cookie=site.owner, If_None_Match=tag).body
+    assert {one["s"] for one in told(site, site.owner, f"{root}/api/photos?limit=1000")["photos"]} == {site.short[3]}
+    change(site, action="remove", id=account["id"])
+    assert site.ask("GET", f"{root}/", cookie=site.owner).getheader("Location") == "/accounts"
+    for path in ("/api/photos", f"/p/384/{site.short[3]}"):
+        assert site.ask("GET", root + path, cookie=site.owner).status == 404
+
+
+@needs_node
+def test_the_page_asks_where_it_is_looked_at():
+    module = "ui/src/lib/viewing.js"
+    assert call(module, "rootOf", "/as/0123456789abcdef/") == "/as/0123456789abcdef"
+    for path in ("/", "/accounts", "/as/", "/as/0123456789abcdef", "/as/0123456789ABCDEF/", "/x/as/0123456789abcdef/"):
+        assert call(module, "rootOf", path) == ""
+
+
 # --- who is who, which the owner says on the site too ----------------------------
 
 

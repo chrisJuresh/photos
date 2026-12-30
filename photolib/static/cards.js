@@ -27,7 +27,7 @@ async function p(e) {
   l.delete(e), S(e, t), d();
 }
 async function z(e, t, n) {
-  const o = await fetch("/cards/" + e.join(","), { priority: n, signal: t });
+  const o = await fetch(`${self.name}/cards/${e.join(",")}`, { priority: n, signal: t });
   if (!o.ok) return [];
   const c = new Uint8Array(await o.arrayBuffer());
   return A(c).map((s) => s && c.subarray(...s));

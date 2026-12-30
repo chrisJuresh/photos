@@ -15,6 +15,7 @@
   import StackPanel from "../StackPanel.svelte";
   import WhoList from "../WhoList.svelte";
   import { current, set } from "../theme.js";
+  import { viewing } from "../viewing.js";
   import Icon from "./Icon.svelte";
   import PhoneKeep from "./PhoneKeep.svelte";
   import PhonePanel from "./PhonePanel.svelte";
@@ -189,7 +190,7 @@
     {day ? dayLabel(day.day, "short") : photos === null ? "Photos" : many(photos, "photo")}
   </h1>
   <p>
-    {[day ? photos !== null && many(photos, "photo") : sortLabel, stacks > 0 && many(stacks, "stack")]
+    {[viewing && `Viewing as ${viewing}`, day ? photos !== null && many(photos, "photo") : sortLabel, stacks > 0 && many(stacks, "stack")]
       .filter(Boolean)
       .join(" · ")}
   </p>
@@ -211,8 +212,8 @@
     </button>
   {/if}
   {#if onsignout && !day}
-    <button class="out" class:open={leaving} aria-label="Sign out" aria-expanded={leaving} onclick={signOut}>
-      <Icon name="out" /><span class="words"><span>Sign out</span></span>
+    <button class="out" class:open={leaving} aria-label={viewing ? "Stop viewing" : "Sign out"} aria-expanded={leaving} onclick={signOut}>
+      <Icon name="out" /><span class="words"><span>{viewing ? "Stop viewing" : "Sign out"}</span></span>
     </button>
   {/if}
   {#if chips.length && !day}
