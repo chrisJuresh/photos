@@ -59,6 +59,7 @@ public final class App extends Application {
     private volatile String agent;
     private volatile String locked; // the session that was signed out of, by its digest
     private volatile int locks;
+    private volatile boolean lost; // that the last halt was for want of Wi-Fi
 
     private String state;
     private long done;
@@ -241,6 +242,7 @@ public final class App extends Application {
         try {
             if (level() == 0 || !open()) return Keeper.End.SIGNED_OUT;
             Halt mine = halt = new Halt();
+            lost = false;
             int locksBefore = locks;
             show("working", done, total);
             Keeper.End end = keeper().run(level(), most, site(network, true), App::read, mine, this::far);
@@ -252,7 +254,7 @@ public final class App extends Application {
                         case WIFI -> "wifi";
                         case OFFLINE -> "offline";
                         // Somebody else goes on with it, and says so.
-                        case MORE, HALTED, SIGNED_OUT -> level() == 0 ? "" : free(connectivity().getActiveNetwork()) ? "working" : "wifi";
+                        case MORE, HALTED, SIGNED_OUT -> level() == 0 ? "" : lost ? "wifi" : "working";
                     },
                     done,
                     total);
@@ -262,8 +264,9 @@ public final class App extends Application {
         }
     }
 
-    /** Ends what is being fetched. It is gone on with where it stopped. */
-    void stop() {
+    /** Ends what is being fetched, for want of Wi-Fi or not. It is gone on with where it stopped. */
+    void stop(boolean lost) {
+        this.lost = lost;
         halt.now();
     }
 

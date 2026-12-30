@@ -23,7 +23,7 @@ public final class Work extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters job) {
-        ((App) getApplication()).stop();
+        ((App) getApplication()).stop(job.getStopReason() == JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY);
         return true;
     }
 }
