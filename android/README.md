@@ -28,7 +28,8 @@ all the rest is the same for both. `Keeper` and `Kept` repeat in Java some of th
 the other fails there. Each keeps its own copy: on one phone neither touches the other's.
 
 The app on a phone is as old as the day it was installed, and the site is newer with each release. So what the app
-asks the server and what the page asks the app (`native.js`) may be added to, and what is there never changes.
+asks the server and what the page asks the app (`native.js`) may be added to, and what is there never changes. The one
+exception is `/app` (see "How a phone updates it").
 
 ## Building
 
