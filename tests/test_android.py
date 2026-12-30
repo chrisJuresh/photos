@@ -200,6 +200,10 @@ class Gallery(Site):
             if photo != self.photos[0]:
                 self.show("full", photo)
 
+    def order(self) -> list[str]:
+        """The photographs as the site lists them."""
+        return json.loads(self.ask("GET", "/api/pictures", cookie=self.cookie()).body)["photos"]
+
     def show(self, edge, photo: str) -> None:
         name = sealed.picture_name(self.key, photo, edge)
         path = self.data / name
