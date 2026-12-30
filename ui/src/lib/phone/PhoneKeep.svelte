@@ -28,6 +28,7 @@
   const said = $derived(
     {
       working: keeping.total ? `${far}. ${goesOn}` : "Starting…",
+      sealing: `Encrypting the photos already here: ${far}. ${goesOn}`,
       wifi: `${keeping.total ? `${far}. ` : ""}Goes on when you are on Wi-Fi.`,
       offline: "No connection. Checks again when there is one.",
       full: `This phone is full${keeping.total ? `, with ${far} here` : ""}. Choose a smaller size to free some space.`,
@@ -68,7 +69,7 @@
       <span class="name">Get the Android app<small>It brings photos in with the app closed</small></span>
     </a>
   {/if}
-  <p class="quiet">Kept photos open without a connection. Signing out locks them until you sign in again. Choose Nothing to remove them.</p>
+  <p class="quiet">{keeping.sealed ? "Kept photos are encrypted, and open" : "Kept photos open"} without a connection. Signing out locks them until you sign in again. Choose Nothing to remove them.</p>
 </div>
 
 <style>

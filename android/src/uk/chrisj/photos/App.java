@@ -78,7 +78,15 @@ public final class App extends Application {
         total = notes.getLong("total", 0);
         root = new File(getNoBackupFilesDir(), "pictures");
         root.mkdirs();
-        reading = new FutureTask<>(() -> new Kept(root));
+        reading = new FutureTask<>(() -> {
+            Kept kept = new Kept(root);
+            synchronized (this) {
+                byte[] key = minded.isEmpty() ? null : Locker.open(notes.getString("key", ""));
+                if (key != null) kept.open(key);
+                else minded = ""; // the server gives it again
+            }
+            return kept;
+        });
         new Thread(reading, "reading").start();
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Keeping photos", NotificationManager.IMPORTANCE_LOW);
         channel.setShowBadge(false);
@@ -113,21 +121,24 @@ public final class App extends Application {
         }
     }
 
-    /** Whether whoever is signed in is who the pictures were kept for. Nothing that is kept is shown before
+    /** Whether whoever is signed in is who the pictures were kept for, and their key is here. Nothing that is kept is shown before
      * the server has said so. */
     boolean open() {
         String session = session();
         return session != null && digest(session).equals(minded);
     }
 
-    /** Shows nothing until the server says that the session holds, and whose it is. */
+    /** Shows nothing until the server says that the session holds, and whose it is, and gives the key again: with
+     * that deleted, whoever has the phone can read none of it. */
     void lock() {
         halt.now();
         synchronized (this) {
             locks++;
             minded = "";
-            notes.edit().putString("minded", minded).commit();
+            notes.edit().putString("minded", minded).remove("key").commit();
+            Locker.forget();
         }
+        if (reading.isDone()) kept().close(); // or it is still to look whether there is a key
     }
 
     /** `lock`, by somebody who signs out: nothing is fetched, nor asked for, until they are back. */
@@ -136,28 +147,66 @@ public final class App extends Application {
         jobs().cancelAll();
     }
 
-    /** Asks the server whose session this is, by whatever connection there is, and opens what is kept to
-     * them. Whether it did. */
-    private boolean mind() {
+    /** `leave`, before the server has heard of it. */
+    void leaving() {
+        leave();
+        notes.edit().putBoolean("drop", true).commit();
+    }
+
+    /** `leave`, by the server's word. What was kept before it was encrypted goes if somebody signed out, as there
+     * is no locking it. If the app is closed first, it does when this is next said. */
+    void left() {
+        leave();
+        if (!notes.getBoolean("drop", false)) return;
+        aside.execute(() -> {
+            running.lock();
+            try {
+                kept().dropPlain();
+            } finally {
+                running.unlock();
+            }
+            notes.edit().remove("drop").commit();
+        });
+    }
+
+    /** Asks the server whose session this is, by whatever connection there is, and for the key, and opens what
+     * is kept to them. Null if it did, or why not. */
+    private Keeper.End mind() {
         int since = locks;
         String session = session();
-        if (session == null) return false;
+        if (session == null) {
+            lock(); // it ran out, and the key may still be here
+            return Keeper.End.SIGNED_OUT;
+        }
+        Kept kept = kept();
+        byte[] key;
         try {
-            byte[] said = site(connectivity().getActiveNetwork(), false, () -> session).get("/api/mark", new Halt());
-            String who = new JSONObject(new String(said, StandardCharsets.UTF_8)).optString("who", OWNER);
+            Site site = site(connectivity().getActiveNetwork(), false, () -> session);
+            String who = asked(site, "/api/mark").optString("who", OWNER);
             if (!who.equals(notes.getString("whose", OWNER))) {
-                if (since != locks || !handOver(who)) return false;
+                if (since != locks || !handOver(who)) return Keeper.End.HALTED;
                 since++; // its own
             }
-        } catch (IOException | JSONException still) {
-            return false;
+            JSONObject given = asked(site, "/api/key");
+            if (!given.getString("who").equals(who)) return Keeper.End.HALTED;
+            key = HexFormat.of().parseHex(given.getString("key"));
+        } catch (Site.SignedOut over) {
+            if (since == locks) lock();
+            return Keeper.End.SIGNED_OUT;
+        } catch (IOException | JSONException | IllegalArgumentException still) {
+            return Keeper.End.OFFLINE;
         }
         synchronized (this) {
-            if (since != locks) return false;
+            if (since != locks) return Keeper.End.HALTED;
+            kept.open(key);
             minded = digest(session);
-            notes.edit().putString("minded", minded).commit();
+            notes.edit().putString("minded", minded).putString("key", Locker.close(key)).commit();
         }
-        return true;
+        return null;
+    }
+
+    private static JSONObject asked(Site site, String path) throws IOException, JSONException {
+        return new JSONObject(new String(site.get(path, new Halt()), StandardCharsets.UTF_8));
     }
 
     /** Somebody else has signed in, who may not be allowed what the last one was: nothing of theirs stays.
@@ -213,7 +262,7 @@ public final class App extends Application {
     }
 
     private void look() {
-        boolean open = open() || mind();
+        boolean open = open() || mind() == null;
         int level = level();
         if (level == 0) {
             jobs().cancelAll();
@@ -230,7 +279,7 @@ public final class App extends Application {
         if (jobs().getPendingJob(LOOK) == null) {
             jobs().schedule(job(LOOK).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
         }
-        if (running.isLocked()) return; // it is being seen to
+        if (running.isLocked() || !sealOver()) return; // it is being seen to
         Network network = connectivity().getActiveNetwork();
         if (!free(network)) {
             if (!state().equals("kept")) {
@@ -241,6 +290,32 @@ public final class App extends Application {
         }
         Keeper.End end = run(network, HERE, false);
         if (end == Keeper.End.MORE || end == Keeper.End.OFFLINE || end == Keeper.End.WIFI) later();
+    }
+
+    /** Encrypts what was kept before it was encrypted, for which it needs no connection. False if it was stopped
+     * or the phone is full. */
+    private boolean sealOver() {
+        if (!kept().plain()) return true;
+        if (!running.tryLock()) return false;
+        try {
+            Halt mine = halt = new Halt();
+            if (!open()) return false;
+            String was = state();
+            long here = done;
+            long all = total;
+            show("sealing", 0, 0);
+            kept().sealOver(mine, (done, total) -> far("sealing", done, total, false));
+            notes.edit().remove("drop").commit(); // by a sign-out that did not get through: there is nothing left to drop
+            show(was, here, all);
+            return true;
+        } catch (Kept.NoRoom full) {
+            show("full", 0, 0);
+            return false;
+        } catch (IOException stopped) {
+            return false;
+        } finally {
+            running.unlock();
+        }
     }
 
     /** Has the system go on with it, whether or not the app is open. It has to be asked while it is. Asked
@@ -277,14 +352,16 @@ public final class App extends Application {
         if (!running.tryLock()) return null;
         try {
             if (level() == 0) return Keeper.End.HALTED;
-            if (!open()) return Keeper.End.SIGNED_OUT;
+            Keeper.End shut = open() ? null : mind();
+            if (shut != null) return shut;
+            if (!sealOver()) return Keeper.End.HALTED;
             Halt mine = halt = new Halt();
             lost = false;
             int locksBefore = locks;
             show("working", done, total);
             Keeper.End end = new Keeper(kept(), root, SPARE, PAUSE)
                     .run(level(), most, site(network, true, this::session), App::read, mine,
-                            (done, total) -> far(done, total, noticed && !mine.halted()));
+                            (done, total) -> far("working", done, total, noticed && !mine.halted()));
             if (end == Keeper.End.SIGNED_OUT && locksBefore == locks) lock();
             if (end == Keeper.End.KEPT) notes.edit().remove("told").apply();
             show(
@@ -361,7 +438,7 @@ public final class App extends Application {
         }
     }
 
-    private void far(long done, long total, boolean noticed) {
+    private void far(String state, long done, long total, boolean noticed) {
         synchronized (this) {
             this.done = done;
             this.total = total;
@@ -369,7 +446,7 @@ public final class App extends Application {
             if (Math.abs(now - said) < NOTED) return;
             said = now;
         }
-        show("working", done, total);
+        show(state, done, total);
         if (noticed) notifications().notify(DOWNLOAD, progress());
     }
 

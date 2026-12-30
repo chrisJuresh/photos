@@ -74,8 +74,10 @@ read or to write.
 - On a phone the hosted site installs as an app. `ui/src/sw.js` answers from what the phone keeps and
   `ui/src/lib/keeper.js` keeps it: the page, the lists, and as many sizes of the pictures as the owner
   chose under the phone icon, packed by `packs.js`. `/api/mark` says when that is out of date, so whatever changes an
-  answer without changing the catalogue or the code has to change the mark. Signing out
-  leaves it there where pictures are kept, locked: `sw.js` shows none of it until somebody signs in again.
+  answer without changing the catalogue or the code has to change the mark. The
+  pictures are encrypted there (`ui/src/lib/sealed.js`, `Sealed.java`) with a key the server gives whoever is signed in. Signing
+  out, or a session that ended, deletes that key and the lists and leaves the pictures, which open again after a sign-in.
+  Nothing else that says anything of the library may be written on a phone without going the same way.
 - `android/` is the hosted site as an Android app, which fetches the pictures with the app closed and keeps them
   itself. A release of the site reaches it without a new app. It, the web app and a phone's browser show one page:
   `ui/src/lib/keeper.js` has a store for each place the pictures are kept, `inbrowser.js` and `inapp.js`, and
