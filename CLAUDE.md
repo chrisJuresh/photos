@@ -236,18 +236,20 @@ git fetch origin development
 git worktree add .claude/worktrees/<name> -b <name> origin/development
 # edit, test, stage paths by name (never `git add -A`), commit, then from the worktree:
 python .claude/scripts/land.py
-# then ExitWorktree, and from the main checkout:
-python .claude/scripts/update_main.py
-git worktree remove --force .claude/worktrees/<name>
+git status --short        # in the worktree: nothing you need, new files included
+# then ExitWorktree with "keep", and from the main checkout:
+git worktree remove .claude/worktrees/<name>
 git branch -D <name>
 ```
 
-Land without waiting to be asked. `land.py` pushes, opens the PR, squash-merges it and deletes
-the remote branch. If a merge command fails, check `gh pr view <n> --json state` before retrying:
+Land without waiting to be asked. `land.py` pushes, opens the PR, squash-merges it, deletes
+the remote branch and updates the main checkout. If `git worktree remove` refuses, look at which
+files it means before using `--force`: that deletes new files git has never seen, for good. If a merge command fails, check `gh pr view <n> --json state` before retrying:
 it has often merged. Never `git stash`; every worktree shares it.
 
 Updating the main checkout is the session's job, never the owner's: do not hand them git commands
-for it. `update_main.py` clears files that differ only in line endings, and pulls. If it stops on a real edit, find out whose it is and leave it. A running site needs a
+for it. `land.py` does it after a merge, and `python .claude/scripts/land.py --update-main` does only that. It clears files that
+differ only in line endings or already hold what is coming, and pulls. If it stops on a real edit, find out whose it is and leave it. A running site needs a
 restart to pick up changed Python.
 
 ### Leave `development` ready to release
