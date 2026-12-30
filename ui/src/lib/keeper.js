@@ -150,7 +150,9 @@ export function createKeeper({ onState, onSaid, views }) {
       if (signal.aborted) return;
       const full = error instanceof NoRoom;
       waiting = error instanceof Halted;
-      far({ state: full ? "full" : waiting ? "wifi" : "offline" });
+      const now = full ? "full" : waiting ? "wifi" : "offline";
+      // How far the encrypting was is not how much is here, which nobody knows until it is done.
+      far(state.state === "sealing" ? { state: now, done: 0, total: 0 } : { state: now });
       if (!full && !waiting) timer = setTimeout(() => sync(mark), AGAIN);
     });
     return running;

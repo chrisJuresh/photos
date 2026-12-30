@@ -32,6 +32,7 @@
   const choices = $derived([NOTHING, ...(keeping.offers ?? EDGES.map((edge) => ({ edge }))).map(sized)]);
   const chosen = $derived(sized({ edge: keeping.level }));
 
+  const onlyWifi = $derived(keeping.closed || Boolean(/** @type {any} */ (navigator).connection?.type)); // an iPhone does not say what it is on
   const part = $derived(keeping.total ? Math.min(1, keeping.done / keeping.total) : 0);
   const far = $derived(keeping.total ? `${bytes(keeping.done)} of ${bytes(keeping.total)}` : "");
   const goesOn = $derived(keeping.closed ? "Goes on with the app closed." : "Leave this open until it is done.");
@@ -39,8 +40,8 @@
     {
       working: far ? ["Downloading", far, goesOn] : ["Starting…", "", goesOn],
       sealing: ["Encrypting", far, `These are the photos already here. ${goesOn}`],
-      wifi: ["Waiting for Wi-Fi", far, "Goes on by itself on Wi-Fi."],
-      offline: ["No connection", far, "Goes on by itself once there is one."],
+      wifi: ["Waiting for Wi-Fi", far, keeping.closed ? "Goes on by itself on Wi-Fi." : "Goes on when this is open on Wi-Fi."],
+      offline: ["No connection", far, keeping.closed ? "Goes on by itself once there is one." : "Goes on when this is open and there is one."],
       full: ["This phone is full", far, "Choose a smaller size, or make room on the phone."],
       kept: ["All here", "", keeping.closed ? "New photos are added on Wi-Fi." : "New photos are added when you open this."],
     }[keeping.state],
@@ -106,7 +107,7 @@
       </button>
     {/each}
   </div>
-  {#if keeping.unasked}<p class="quiet foot" role="status">Choosing a size needs a connection.</p>{/if}
+  {#if keeping.unasked}<p class="quiet foot" role="status">The sizes did not load. That needs a connection.</p>{/if}
 {/snippet}
 
 <div class="keep" data-col bind:this={node}>
@@ -172,7 +173,7 @@
       </button>
     {:else}
       {@render head("Keep photos on this phone")}
-      <p class="says">They open at once, with no connection needed. They download on Wi-Fi only.</p>
+      <p class="says">They open at once, with no connection needed.{#if onlyWifi}{" "}They download on Wi-Fi only.{/if}</p>
       {@render sizes()}
     {/if}
 

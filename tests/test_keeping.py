@@ -414,6 +414,8 @@ def test_a_phone_that_is_nearly_full_loses_none_of_them(browser, gallery, spare)
     for _ in range(3):
         browser.do("open")
         assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)}
+        if browser.said["state"] == "full":  # or the panel takes what was encrypted for what is here
+            assert (browser.said["done"], browser.said["total"]) == (0, 0)
     if spare >= 4000:  # the index needs twice its own room for a moment, and is most of it with pictures so small
         assert browser.said["inPage"] == ["sealed-160", "sealed-384"]
     assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)} and gallery.many == []
