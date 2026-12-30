@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon for the start screen, which would put a plain picture on a white circle. It shows the middle two thirds. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@mipmap/icon" android:inset="22%" />
