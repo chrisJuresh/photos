@@ -182,7 +182,7 @@
   )}
 {/snippet}
 
-<header class="title" bind:this={title}>
+<header class="title" class:three={onpeople && keeping && !day} bind:this={title}>
   <h1 class:loading aria-busy={loading}>
     {day ? dayLabel(day.day, "short") : photos === null ? "Photos" : many(photos, "photo")}
   </h1>
@@ -387,6 +387,13 @@
     letter-spacing: -0.028em;
     line-height: 38px;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Beside three marks. */
+  @media (max-width: 389px) {
+    .three h1 {
+      font-size: 28px;
+    }
   }
 
   .title p {
