@@ -349,6 +349,7 @@ def match(conn: sqlite3.Connection) -> int:
     when = {sha256: stacks.taken(key, source) for sha256, key, source in conn.execute(
         "SELECT p.rep_sha256, p.sort_key, f.taken_src FROM photo AS p JOIN file AS f ON f.sha256 = p.rep_sha256")}
     denied = set(conn.execute("SELECT sha256, spot, person FROM state.face_not"))
+    absent = faces.absent(conn)
     grps = dict(conn.execute("SELECT id, grp FROM face WHERE animal IS NOT NULL"))
     count = 0
     for animal in _kinds(conn):
@@ -364,7 +365,7 @@ def match(conn: sqlite3.Connection) -> int:
         whose = [said.get(name) or named.get(face, (None,))[0] for name, face in zip(names, ids.tolist())]
         times = np.array([when.get(sha256, np.nan) for sha256, _ in names])
         there = np.array([row for row, person in enumerate(whose) if person and times[row] == times[row]], int)
-        present = {(names[row][0], person) for row, person in enumerate(whose) if person}
+        present = {(names[row][0], person) for row, person in enumerate(whose) if person} | absent
         for row in np.argsort(-plain.astype(int), kind="stable").tolist():
             face, name = int(ids[row]), names[row]
             own = grps[face] is not None and len(photos[grps[face]]) >= faces.OFTEN  # another animal, not a few odd views

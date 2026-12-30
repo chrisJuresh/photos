@@ -34,7 +34,8 @@ read or to write.
   `/people` (`names.py`, `ui/src/people/`). The names and answers are in `state.sqlite3`. The owner
   would rather take a wrong face out than miss one, so it leans towards tagging. `pets.py` does the
   same for animals, as rows of the same table. The grid of somebody named starts with the
-  surest and folds the less sure away, a part at a time (`names.TIERS`). The hosted site gets the names, which photographs
+  surest and folds the less sure away, a part at a time (`names.TIERS`). Selected in the grid, photographs
+  can be said not to be of somebody (`names.not_in`), which holds for every face in them. The hosted site gets the names, which photographs
   each is in and which level of sure that is, inside the encrypted catalogue; never a face or where one is.
 - `photolib/best.py` scores every photograph for the Best photos sort and filter. It learned from
   the owner's Instagram through `scripts/train_best.py`: posted means good, not posted means

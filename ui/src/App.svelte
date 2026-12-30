@@ -43,6 +43,7 @@
   import Tuner from "./lib/Tuner.svelte";
   import * as fixes from "./lib/fixes.js";
   import { step } from "./lib/walk.js";
+  import { choices, stillThere } from "./lib/who.js";
   import { rememberZoom, restoreZoom } from "./lib/zoom.js";
 
   // `/tune` is the grid with the material's controls bolted on: the same header
@@ -1022,6 +1023,71 @@
     await reopen(left.find((one) => one.id === cover) ?? left[0]);
   }
 
+  // --- somebody who is not in a photograph -----------------------------------
+  //
+  // The names come from `photolib.faces`, which is sometimes wrong. Whoever is in the selection is
+  // offered by name, to be taken off it here rather than face by face on the People page.
+
+  let named = $state.raw([]);
+  let asking = false;
+  const who = $derived(choices(selected.length ? named : [], filters));
+
+  $effect(() => {
+    void selected;
+    if (!hosted) untrack(askWho);
+  });
+
+  // One question at a time, and then about whatever is selected by then: a drag changes it at
+  // every move. What fails only leaves nobody to offer.
+  async function askWho() {
+    if (asking) return;
+    asking = true;
+    let asked = null;
+    try {
+      while (asked !== selected) {
+        asked = selected;
+        named = asked.length ? (await api.whoIn(asked.flatMap((entry) => entry.shas))).people : [];
+      }
+    } catch {
+      named = [];
+    } finally {
+      asking = false;
+    }
+  }
+
+  async function notInSelected({ id, name }) {
+    const photos = selected.flatMap((entry) => entry.shas);
+    /** @type {{photos: number, undo: object}} */
+    let said;
+    if (!(await change(async () => (said = await api.notIn(id, photos))))) return;
+    deselectAll();
+    notify(`${name} taken off ${count(said.photos)} ${said.photos === 1 ? "photo" : "photos"}`, {
+      undo: () => putBack(id, name, photos, said),
+    });
+    await loadFacets();
+    const anyone = facets?.dimensions.find((one) => one.name === "person")?.options ?? [];
+    const left = stillThere(filters, anyone.map((one) => one.value));
+    if (left) setFilter("person", left);
+  }
+
+  // Those that were only matched are theirs again once they have been matched again, which takes
+  // the server a while.
+  async function putBack(id, name, photos, said) {
+    if (!(await change(() => api.undoNotIn(said.undo)))) return;
+    notify(`${name} put back`);
+    await guard(async () => {
+      let waited = false;
+      for (;;) {
+        const { people, matching } = await api.whoIn(photos);
+        if (!matching || people.find((one) => one.id === id)?.photos >= said.photos) break;
+        waited = true;
+        await new Promise((done) => setTimeout(done, 1000));
+      }
+      if (waited) await front?.refresh();
+    });
+    await loadFacets();
+  }
+
   async function stackSelected() {
     const [first] = selected[0].ids;
     const { photos } = selectedTally;
@@ -1230,6 +1296,8 @@
     onstackthese={!hosted && stacking.on && selected.length > 1 ? stackSelected : null}
     ontakeout={canTakeOut ? takeOutSelected : null}
     {seeingOut}
+    {who}
+    onnot={notInSelected}
     {fixing}
     ondeselect={clearSelection}
     ontriage={() => (mode = "triage")}

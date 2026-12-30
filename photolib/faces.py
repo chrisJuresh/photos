@@ -35,6 +35,7 @@ import numpy as np
 
 from photolib import db, looks, names, people, stacks
 from photolib.config import load, substrate_path
+from photolib.names import absent
 
 VERSION = 1
 # From InsightFace's antelopev2, ByteDance and AdaFace's author. For non-commercial use.
@@ -505,7 +506,7 @@ def matched(
             grouped.setdefault(grps[face], []).append(row)
     answered = {grps.get(int(ids[at[name]])) for name in said if name in at}
     unnamed = {grp: rows for grp, rows in grouped.items() if len(rows) > 1 and grp not in answered}
-    held: set[tuple[str, int]] = set()  # who the owner has already pointed to in a photograph
+    held: set[tuple[str, int]] = set()  # who the owner has already pointed to in a photograph, or said is not in it
     for column, person in enumerate(people):
         known = [at[name] for name, who in said.items() if who == person and name in at]
         held |= {(names[index][0], column) for index in known}
@@ -525,6 +526,7 @@ def matched(
     for sha, place, person in conn.execute("SELECT sha256, spot, person FROM state.face_not"):
         if (sha, place) in at and person in people:
             scores[at[sha, place], people.index(person)] = -1
+    held |= {(sha, people.index(person)) for sha, person in absent(conn) if person in people}
     answers: dict[int, tuple[int, float]] = {}
     likely = np.argwhere(scores >= least)
     for row, column in likely[np.argsort(-scores[likely[:, 0], likely[:, 1]], kind="stable")].tolist():
@@ -599,6 +601,8 @@ def dress(
             whose.append(who)
     if not bodies:
         return {}
+    for sha256, person in absent(conn):  # as if they were there already
+        present.setdefault(sha256, set()).add(("person", person))
     for (sha256, _), person in said.items():
         present.setdefault(sha256, set()).add(("person", person))
     for face, (person, _) in named.items():
