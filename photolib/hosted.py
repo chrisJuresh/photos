@@ -837,6 +837,9 @@ class HostedHandler(grid.GridHandler):
             return
         if (body := self._body(most, "application/json")) is None:
             return
+        if self.server.visitor(self._token()) is None:  # signed out while it was still sending that
+            self._fail(401, "session")
+            return
         try:
             asked = grid.json.loads(body)
         except ValueError:

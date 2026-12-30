@@ -11,6 +11,7 @@ between requests it cannot open anything either.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -308,14 +309,16 @@ class Sessions:
                 who, expires, used = held.get("who", ""), int(held["expires"]), path.stat().st_mtime
                 if expires <= self.now() or who not in lock_ids:
                     continue
-                device = ""  # not used since before there was an `about`, so that it may have ended with a password
-                if "about" in held:
+                # Not used since before there was an `about`, so that it may have ended with a password. Or it has
+                # one that does not open, which is no reason to hide it.
+                about = {"lock": lock_ids[who], "device": ""}
+                with contextlib.suppress(ValueError, KeyError, TypeError, InvalidTag):
                     about = json.loads(unseal(key, f"about session {path.name}", bytes.fromhex(held["about"])))
-                    if about["lock"] != lock_ids[who]:
-                        continue
-                    device = about["device"]
+                if about["lock"] != lock_ids[who]:
+                    continue
+                device = about["device"]
                 found.append(Session(path.name, who, device, expires - SESSION_SECONDS, int(used)))
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidTag):
+            except (OSError, ValueError, OverflowError, KeyError, TypeError, AttributeError):
                 continue
         return sorted(found, key=lambda one: one.used, reverse=True)
 
@@ -345,7 +348,7 @@ class Sessions:
                 self._label(lock_id, expires),
                 bytes.fromhex(held["key"]),
             )
-        except (OSError, ValueError, KeyError, TypeError, InvalidTag):
+        except (OSError, ValueError, OverflowError, KeyError, TypeError, InvalidTag):
             return None
 
     def is_of(self, name: str, token: str) -> bool:
@@ -377,7 +380,7 @@ class Sessions:
             try:
                 held = json.loads(path.read_bytes())
                 found.append((int(held["expires"]), str(held.get("who", "")), path))
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            except (OSError, ValueError, OverflowError, KeyError, TypeError, AttributeError):
                 path.unlink(missing_ok=True)
         found.sort(key=lambda one: one[0], reverse=True)
         seen: dict[str, int] = {}

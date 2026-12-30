@@ -140,11 +140,23 @@ def test_a_session_is_noted_as_used_now_and_then_and_never_after_it_ended(sessio
     assert sessions.listed(key, {"": "lock"}) == [] and sessions.key(token, "lock") is None
 
 
+def test_a_session_file_that_was_tampered_with_is_listed_and_stops_nothing(sessions, tmp_path):
+    key = sealed.new_key()
+    token = sessions.start(key, "lock", device="A phone")
+    [path] = [one for one in sessions.root.iterdir()]
+    held = json.loads(path.read_bytes())
+    for about in ("00", "junk", 5, None, sealed.seal(key, "another", b"{}").hex()):
+        path.write_text(json.dumps({**held, "about": about}))
+        assert [one.device for one in sessions.listed(key, {"": "lock"})] == [""] and sessions.key(token, "lock") == key
+    path.write_text(json.dumps({**held, "expires": float("inf")}))
+    assert sessions.listed(key, {"": "lock"}) == [] and sessions.key(token, "lock") is None
+    assert sessions.key(sessions.start(key, "lock"), "lock") == key
+
+
 def test_only_sessions_that_still_hold_are_listed(sessions):
     key = sealed.new_key()
     sessions.start(key, "lock"), sessions.start(key, "theirs", "them")
     assert {one.who for one in sessions.listed(key, {"": "lock", "them": "theirs"})} == {"", "them"}
     assert [one.who for one in sessions.listed(key, {"": "another", "them": "theirs"})] == ["them"]
-    assert sessions.listed(sealed.new_key(), {"": "lock", "them": "theirs"}) == []
     sessions.clock[0] += sealed.SESSION_SECONDS
     assert sessions.listed(key, {"": "lock", "them": "theirs"}) == []

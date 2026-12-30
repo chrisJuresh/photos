@@ -376,6 +376,13 @@ const doing = {
     app.drop = false;
     app.busy = app.busy.then(() => app.ask("plain"));
   },
+  /** Another page of the site is opened, whatever the one before it did. */
+  async navigate({ path }) {
+    const waited = [];
+    const request = { url: `${SITE}${path}`, method: "GET", mode: "navigate", headers: new Headers() };
+    heard.fetch({ request, clientId: "", respondWith: (one) => waited.push(one), waitUntil: (one) => waited.push(one) });
+    await Promise.allSettled(waited);
+  },
   /** All that is kept at a size is there and holds nothing. */
   async empty({ edge }) {
     const { all } = await root.getDirectoryHandle(`sealed-${edge}`);

@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 import sqlite3
+import time
 
 import pytest
 from client_js import ROOT, call, needs_node
@@ -524,6 +525,23 @@ def test_nobody_but_the_owner_sees_or_ends_a_session(site):
         assert change(site, action="sign-out", session=bad).status == 400
     assert change(site, action="sign-out", id="nobody").status == 400
     assert status(site, site.owner) == status(site, cookie) == 204
+
+
+def test_what_a_signed_out_device_was_still_sending_is_not_done(site):
+    phone = site.cookie()
+    body = json.dumps({"action": "save", "name": "Mine", "people": [site.ann], "unsure": False, "password": THEIRS}).encode()
+    conn = http.client.HTTPConnection("127.0.0.1", site.server.server_address[1], timeout=20)
+    conn.putrequest("POST", "/api/accounts", skip_host=True)
+    for name, value in {"Host": "gallery.test", "Origin": ORIGIN, "Content-Type": "application/json",
+                        "Content-Length": str(len(body)), "Cookie": f"{hosted.COOKIE}={phone}"}.items():
+        conn.putheader(name, value)
+    conn.endheaders(body[:20])
+    time.sleep(.5)
+    assert change(site, action="sign-out").status == 200
+    conn.send(body[20:])
+    assert conn.getresponse().status == 401
+    conn.close()
+    assert told(site, site.owner, "/api/accounts")["accounts"] == []
 
 
 def test_a_session_that_a_new_password_ended_is_not_listed(site):
