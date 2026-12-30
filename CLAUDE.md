@@ -80,7 +80,8 @@ read or to write.
   itself. A release of the site reaches it without a new app. It, the web app and a phone's browser show one page:
   `ui/src/lib/keeper.js` has a store for each place the pictures are kept, `inbrowser.js` and `inapp.js`, and
   `tests/test_keeping.py` tests both alike.
-  `android/README.md` says how to build and try it. Its signing key is in `E:\photolib\android`, and never in git.
+  `android/README.md` says how to build and try it. The owner gets it on a phone from the site, under the phone icon, once
+  `python -m photolib.publish app` has sent it there. Its signing key is in `E:\photolib\android`, and never in git.
 - `migrations/`: numbered SQL, applied to both databases. `tests/`: pytest.
 - `docs/grid-queries.md` and `docs/glass-material.md`: read when touching those areas.
 

@@ -61,6 +61,13 @@
       <p>{said}</p>
     </div>
   {/if}
+  {#if keeping.app && keeping.closed}
+    <p class="quiet">There is a newer version of this app. Open this site in Chrome to get it, and install it over this one.</p>
+  {:else if keeping.app}
+    <a class="item" href="/app" download data-item>
+      <span class="name">Get the Android app<small>It brings photos in with the app closed</small></span>
+    </a>
+  {/if}
   <p class="quiet">Kept photos open without a connection. Signing out locks them until you sign in again. Choose Nothing to remove them.</p>
 </div>
 
@@ -73,6 +80,16 @@
 
   .keep .item {
     min-height: 58px;
+  }
+
+  a.item {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    margin-top: 8px;
+    font-size: var(--fs-300);
+    color: var(--glass-text);
+    text-decoration: none;
   }
 
   small {

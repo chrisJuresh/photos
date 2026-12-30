@@ -250,6 +250,26 @@ def test_the_server_is_sent_how_to_run_the_site_as_linux_reads_it():
     assert not any(b"\r" in path.read_bytes() for path in files.values())
 
 
+def test_the_newest_app_goes_sealed_and_nothing_else_does(library, tmp_path):
+    config, _ = library
+    target = LocalTarget(tmp_path / "data")
+    key = publish.library_key(hosted_root(config.catalog_db), make=True)
+    folder = tmp_path / "android"
+    folder.mkdir()
+    (folder / "photos.p12").write_bytes(b"the signing key")
+    (folder / "photos.apk").write_bytes(b"which version is this")
+    with pytest.raises(publish.PublishRefused):
+        publish.send_app(config, target)
+    for version in (2, 9, 10):
+        (folder / f"photos-{version}.apk").write_bytes(b"PK version %d" % version)
+    assert publish.send_app(config, target) == 10
+    assert set(target.list()) == {"app"}
+    assert sealed.unseal(key, "app", target.read("app")) == b"\0\0\0\x0aPK version 10"
+    assert b"PK" not in target.read("app")
+    publish.run(config, target)
+    assert "app" in target.list()  # which a backup leaves alone
+
+
 def test_only_its_own_pictures_can_be_deleted(tmp_path):
     target = LocalTarget(tmp_path)
     for rel in ("vault/ab/cd", "p/ab/../../x", "data/state-1.sqlite3", "p/ab/short", "key.json"):

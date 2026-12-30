@@ -51,6 +51,7 @@ export const inBrowser = {
   goesOn: false,
   can: () => "createWritable" in (window.FileSystemFileHandle?.prototype ?? {}),
   level,
+  app: () => (/Android/.test(navigator.userAgent) ? 0 : Infinity),
 
   choose(edge) {
     localStorage.setItem(KEY, String(edge));
