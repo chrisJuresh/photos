@@ -297,6 +297,17 @@ def test_nothing_on_the_phone_can_be_read_once_signed_out(phone, gallery):
     assert not re.search(rb"(?:\d+|full) of [0-9a-f]{16}", after)
 
 
+def test_the_password_page_locks_them_whatever_led_there(browser, gallery):
+    browser.do("keep", level="384")
+    key = sealed.phone_key(gallery.key, "").hex().encode()
+    browser.do("navigate", path="/people")
+    assert key in browser.written()
+    gallery.ask("POST", "/logout", cookie=gallery.last, Origin=ORIGIN)
+    browser.do("navigate", path="/login")
+    after = browser.written()
+    assert key not in after and b'"photos":' not in after
+
+
 def test_a_session_that_ended_elsewhere_locks_them_too(phone, gallery):
     if phone.way == "app-1":
         pytest.skip("it does not encrypt them")

@@ -265,7 +265,7 @@ u.addEventListener("fetch", (t) => {
   const { request: a } = t, { origin: e, pathname: n, search: i } = new URL(a.url);
   if (e !== u.location.origin || (a.method === "POST" && dt.includes(n) && t.respondWith(Ut(a)), a.method === "POST" && a.headers.has(Z) && t.respondWith(gt(a, t.clientId)), a.method !== "GET")) return;
   const s = ft.exec(n), o = ut.exec(n);
-  s ? t.respondWith(xt(a, G(s[1]), s[2])) : o ? t.respondWith(Nt(a, o[1].split(","))) : wt.includes(n) ? t.respondWith(At(t, n + i)) : (O.includes(n) || A.includes(n)) && t.respondWith(Et(a, n)), a.mode === "navigate" && A.includes(n) && t.waitUntil(Y());
+  s ? t.respondWith(xt(a, G(s[1]), s[2])) : o ? t.respondWith(Nt(a, o[1].split(","))) : wt.includes(n) ? t.respondWith(At(t, n + i)) : (O.includes(n) || A.includes(n)) && t.respondWith(Et(a, n)), a.mode === "navigate" && [...A, "/login"].includes(n) && t.waitUntil(Y());
 });
 u.addEventListener("message", (t) => {
   if (t.data.kept && (b = null), t.data.ask !== "check") return;

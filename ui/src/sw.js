@@ -400,8 +400,9 @@ sw.addEventListener("fetch", (event) => {
   else if (list) event.respondWith(cards(request, list[1].split(",")));
   else if (ANSWERS.includes(pathname)) event.respondWith(answer(event, pathname + search));
   else if (SHELL.includes(pathname) || PAGES.includes(pathname)) event.respondWith(shell(request, pathname));
-  // Whatever the page does: one that is kept and does not work would otherwise never be replaced.
-  if (request.mode === "navigate" && PAGES.includes(pathname)) event.waitUntil(checkAndTell());
+  // Whatever the page does: one that is kept and does not work would otherwise never be replaced, and one that
+  // was told that its session is over may have gone to the password with nothing locked.
+  if (request.mode === "navigate" && [...PAGES, "/login"].includes(pathname)) event.waitUntil(checkAndTell());
 });
 
 // `{ask: "check"}` is answered on the port it came with: `{mark, who, changed, released}`, `{signedOut}`
