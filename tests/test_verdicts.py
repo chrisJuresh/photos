@@ -34,7 +34,7 @@ def nothing_private(monkeypatch):
     monkeypatch.setattr(taste, "screens", lambda: lambda vectors: np.zeros(len(vectors)))
 
 
-def verdict(shown, best, sure=2, judge="sonnet"):
+def verdict(shown, best, sure=2, judge="claude-opus-5-6"):
     return verdicts.Verdict(tuple(shown), frozenset(best), sure, "why", judge, None, "2026-12-26")
 
 

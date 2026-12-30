@@ -638,7 +638,7 @@ def count_sql(query: Query) -> tuple[str, list]:
 def standing(score: float) -> int:
     """How good a claim a photograph has to the top of its stack, by the score `photolib.stacks`
     gave it and leaving out who prefers it: how many of the people it shows, and whether it was
-    made from another. Those are steps of 50, and what the agents and `taste` say is never 25
+    made from another. Those are steps of 50, and what Opus and the models say is never 25
     either way, which `tests/test_stacks.py` holds them to."""
     return int((score + 25) // 50)
 

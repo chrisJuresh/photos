@@ -135,36 +135,36 @@ def read(labels: Path) -> list[Verdict]:
         ]
 
 
-def standing(judge: str) -> int:
-    """Whose word counts where two compared the same photographs: Opus's, then any other agent's.
-    The owner's sheets are old, and they asked for their picks to count for less than anybody's.
-    A cover they choose in the website is `state.stack_cover`, and beats all of this."""
-    return 0 if judge == OWNER else 2 if "opus" in judge else 1
+def outranks(judge: str) -> bool:
+    """Whether its word counts for more than the models'. Only Opus's does: on stacks no model had
+    seen, Opus agrees with itself more often than the models do with it, and they do so more often
+    than Sonnet or the owner's old sheets, which they learned from. Those are kept, to train on.
+    A cover the owner chooses in the website is `state.stack_cover`, and beats all of this."""
+    return "opus" in judge
 
 
 def beaten(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> dict[str, list[frozenset[str]]]:
-    """`{photograph: [the ones it lost to, ...]}`, by each tile's present file. Of each pair only
-    one judge is heard: of the highest `standing`, and then the last to look."""
+    """`{photograph: [the ones it lost to, ...]}`, by each tile's present file, from the judges that
+    `outrank` the models. Of each pair only the last to look is heard."""
     tile = dict(conn.execute(
         "SELECT m.sha256, p.rep_sha256 FROM photo_member AS m JOIN photo AS p ON p.id = m.photo_id"))
 
     def tile_of(sha256: str) -> str:
         return tile.get(sha256, sha256)
 
-    verdicts = list(verdicts)
-    heard: dict[frozenset[str], tuple[int, str]] = {}
+    verdicts = [verdict for verdict in verdicts if outranks(verdict.judge)]
+    heard: dict[frozenset[str], str] = {}
     for verdict in verdicts:
         for one in combinations({tile_of(s) for s in verdict.shown}, 2):
             pair = frozenset(one)
-            heard[pair] = max(heard.get(pair, (0, "")), (standing(verdict.judge), verdict.at))
+            heard[pair] = max(heard.get(pair, ""), verdict.at)
     lost: dict[str, list[frozenset[str]]] = {}
     for verdict in verdicts:
         if not verdict.sure:
             continue
         best = {tile_of(s) for s in verdict.best}
         for sha256 in sorted({tile_of(s) for s in verdict.shown} - best):  # in one order, as it can decide a top
-            to = frozenset(
-                one for one in best if heard[frozenset((one, sha256))] == (standing(verdict.judge), verdict.at))
+            to = frozenset(one for one in best if heard[frozenset((one, sha256))] == verdict.at)
             if to:
                 lost.setdefault(sha256, []).append(to)
     return lost

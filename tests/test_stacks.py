@@ -262,7 +262,7 @@ def test_taste_decides_before_sharpness_and_an_unscored_photograph_goes_last():
 # -- what somebody said of them -------------------------------------------
 
 
-def said(shown, best, sure=2, judge="sonnet", at="2026-12-26") -> verdicts.Verdict:
+def said(shown, best, sure=2, judge="claude-opus-5-6", at="2026-12-26") -> verdicts.Verdict:
     return verdicts.Verdict(tuple(shown), frozenset(best), sure, "", judge, None, at)
 
 
@@ -277,22 +277,14 @@ def ranked(photos, *given, level="day") -> dict[str, list[str]]:
     return {first: rest for first, *rest in found.values()}
 
 
-def test_an_agent_beats_taste_and_opus_beats_sonnet_and_the_owners_old_picks_beat_nobody():
+def test_only_opus_beats_the_models():
     photos = [photo(f"p{i}", i, scene(1), taste=t) for i, t in enumerate([1.0, 0.5, 0.0])]
     assert ranked(photos) == {"p0": ["p1", "p2"]}
-    sonnet = said(["p0", "p1", "p2"], ["p1"], 3)
-    assert ranked(photos, sonnet) == {"p1": ["p0", "p2"]}
-    owner = said(["p0", "p1", "p2"], ["p2"], 3, "owner")
-    opus = said(["p1", "p2"], ["p2"], 1, "claude-opus-5-6")
-    for given in ([sonnet, owner], [owner, sonnet]):
-        assert set(ranked(photos, *given)) == {"p1"}
-    for given in ([sonnet, owner, opus], [opus, sonnet, owner]):
-        assert set(ranked(photos, *given)) == {"p2"}
-    # Opus saw no difference between two, and nothing Sonnet said of those two is left.
-    level = said(["p0", "p1"], ["p0", "p1"], 0, "claude-opus-5-6")
-    assert set(ranked(photos, sonnet, level)) == {"p0"}
-    # Where nobody else has looked the owner's still counts.
-    assert set(ranked(photos, owner)) == {"p2"}
+    others = [said(["p0", "p1", "p2"], ["p1"], 3, "claude-sonnet-5-6"), said(["p0", "p1", "p2"], ["p1"], 3, "owner")]
+    assert ranked(photos, *others) == {"p0": ["p1", "p2"]}
+    opus = said(["p0", "p1", "p2"], ["p2"], 1)
+    for given in ([*others, opus], [opus, *others]):
+        assert ranked(photos, *given) == {"p2": ["p0", "p1"]}
 
 
 def test_what_beat_the_favourite_is_on_top_and_not_a_third_nobody_compared():
@@ -300,7 +292,7 @@ def test_what_beat_the_favourite_is_on_top_and_not_a_third_nobody_compared():
     assert ranked(photos, said(["p0", "p1"], ["p1"], 1)) == {"p1": ["p0", "p2"]}
 
 
-def test_the_last_word_of_one_judge_is_the_one_that_counts():
+def test_the_last_word_is_the_one_that_counts():
     photos = [photo(f"p{i}", i, scene(1), taste=t) for i, t in enumerate([1.0, 0.0])]
     first, again = said(["p0", "p1"], ["p1"], 3), said(["p0", "p1"], ["p0"], 1, at="2026-12-28")
     assert set(ranked(photos, first)) == {"p1"}
@@ -317,8 +309,7 @@ def test_three_that_beat_each_other_in_a_ring_do_not_rise_for_ever():
 
 def test_no_difference_changes_nothing():
     photos = [photo("p0", 0, scene(1), taste=1.0), photo("p1", 1, scene(1), taste=0.0)]
-    for judge in ("sonnet", "owner"):
-        assert ranked(photos, said(["p0", "p1"], ["p0", "p1"], 0, judge)) == {"p0": ["p1"]}
+    assert ranked(photos, said(["p0", "p1"], ["p0", "p1"], 0)) == {"p0": ["p1"]}
 
 
 def test_verdicts_outlive_a_regroup_that_splits_one_stack_and_adds_to_another():
