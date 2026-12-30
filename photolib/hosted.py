@@ -15,6 +15,7 @@
                               the same of the `full` ones, once any is here
     GET  /api/mark            which catalogue and which release this is, so that a phone knows
                               whether what it keeps still holds
+    GET  /api/key             what a phone encrypts what it keeps with, and forgets on signing out
     GET  /manifest.webmanifest, /icon-*.png      what a phone installs it by; anybody may see them
     POST /api/take-out        take photographs out, or put them back: `photolib.taken_out`
     GET  /people, /api/people, /api/people/faces, /f/<id>      the People page, as at home
@@ -100,7 +101,7 @@ ASSETS = {
 WHO = "X-Who"  # on a request for `/api/mark` by whatever minds whose the photographs it keeps are
 PAGES = ("/", "/people", "/accounts")
 ACCOUNTS = ("/api/accounts", "/api/accounts/count")
-ANSWERS = ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark")
+ANSWERS = ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark", "/api/key")
 PRIVATE = (*ACCOUNTS, grid.PEOPLE_ROUTE, FACES_ROUTE)  # for the owner alone, as is a face
 PEOPLE = re.compile(r"[0-9]{1,18}(?:,[0-9]{1,18}){0,%d}" % (accounts.MAX_PEOPLE - 1))
 # For anybody, as the sign-in page is: a phone fetches these without the session.
@@ -664,6 +665,9 @@ class HostedHandler(grid.GridHandler):
             return
         if path == "/api/mark":
             self._json(200, {"mark": library.mark, "build": self.server.build_for(visitor), "who": visitor.who})
+            return
+        if path == "/api/key":
+            self._json(200, {"who": visitor.who, "key": sealed.phone_key(key, visitor.who).hex()})
             return
         if path == "/api/pictures":  # which changes without the catalogue, so it has no tag
             photos = self.server.photographs(library)

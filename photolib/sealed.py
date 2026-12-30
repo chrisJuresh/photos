@@ -67,6 +67,12 @@ def unseal(key: bytes, label: str, sealed: bytes) -> bytes:
     )
 
 
+def phone_key(key: bytes, who: str) -> bytes:
+    """What a phone encrypts the photographs it keeps with: its own for each account, and always the same,
+    so that signing in again opens what is there. It says nothing of `key`."""
+    return _derive(key, f"phone {who}")
+
+
 def picture_name(key: bytes, sha: str, edge: int | str) -> str:
     """What a picture is called on the server. Without the key it cannot be matched to a photograph."""
     name = hmac.new(_derive(key, "names"), f"{edge}/{sha}".encode(), hashlib.sha256).hexdigest()

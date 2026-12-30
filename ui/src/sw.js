@@ -8,11 +8,13 @@
 //   pictures          from the phone if they are kept, else from the server.
 //
 // It answers nothing but what a signed-in page was given. Signing out has the browser drop all of
-// it (`Clear-Site-Data`), this included. Where pictures are kept it all stays instead, locked:
-// everything is the server's to answer until it says that somebody is signed in.
+// it (`Clear-Site-Data`), this included. Where pictures are kept those stay instead, locked: they are encrypted
+// (`lib/sealed.js`), and the key is deleted, as is all the server said. Everything is the server's to answer
+// until it says that somebody is signed in, and then it gives the key again.
 
-import { LISTED, SHELL, STAY, WHO, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
-import { dropSize, openSize, sizesKept } from "./lib/packs.js";
+import { LISTED, SHELL, STAY, WHO, answersIn, edgeOf, instead, listsIn, nameOf, places, shellIn } from "./lib/kept.js";
+import { dropPlain, dropSize, openSize, sizesKept, sizesPlain } from "./lib/packs.js";
+import { keyOf, unseal } from "./lib/sealed.js";
 
 const PICTURE = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/;
 const CARDS = /^\/cards\/([0-9a-f,]+)$/;
@@ -24,10 +26,12 @@ const NOTES = "notes"; // the cache that remembers `known` between one start of 
 
 const sw = /** @type {any} */ (self);
 
-/** @type {Promise<{mark: string | null, before: string | null, build: string | null, locked: boolean, who?: string}> | null} */
+/** @type {Promise<{mark: string | null, before: string | null, build: string | null, key: string | null, locked: boolean, who?: string}> | null} */
 let reading = null;
 /** @type {Promise<Map<number, any>> | null} the sizes that are kept, each read when it is first of use */
 let opening = null;
+/** @type {{hex: string, key: Promise<CryptoKey>} | null} the last key there was */
+let using = null;
 /** @type {Promise<any> | null} the check that is going on */
 let checking = null;
 let changes = 0; // photographs taken out and sign-outs, before which the server said something else
@@ -38,7 +42,7 @@ const known = () =>
   (reading ??= (async () => {
     const kept = await (await caches.open(NOTES)).match("/known");
     // With no notes it is locked, until the server says otherwise.
-    return { mark: null, before: null, build: null, locked: !kept, ...(kept ? await kept.json() : {}) };
+    return { mark: null, before: null, build: null, key: null, locked: !kept, ...(kept ? await kept.json() : {}) };
   })());
 
 async function note(change) {
@@ -57,9 +61,26 @@ const sizes = () =>
     () => new Map(),
   ));
 
+/** As they are encrypted, and then as they were before that. */
 async function read(edge) {
-  const { folder, packs } = await openSize(edge);
-  return { folder, at: places(packs), files: new Map() };
+  const found = [];
+  for (const plain of [false, true]) {
+    try {
+      const { folder, packs } = await openSize(edge, { plain });
+      found.push({ plain, folder, at: places(packs), files: new Map() });
+    } catch {
+      // None of those.
+    }
+  }
+  return found;
+}
+
+/** The key of what is kept, or null. */
+async function keyHere() {
+  const { key: hex, locked } = await known();
+  if (locked || !hex) return (using = null);
+  if (using?.hex !== hex) using = { hex, key: keyOf(hex) };
+  return using.key;
 }
 
 /** A picture from the phone, or null. Only the part of its pack that it is gets read. */
@@ -67,15 +88,19 @@ async function kept(edge, s) {
   const all = await sizes();
   if (!all.has(edge) || (await known()).locked) return null;
   if (!all.get(edge)) all.set(edge, read(edge));
-  try {
-    const { folder, at, files } = await all.get(edge);
-    if (!at[s]) return null;
+  for (const { plain, folder, at, files } of await all.get(edge)) {
+    if (!at[s]) continue;
     const [name, from, to] = at[s];
-    if (!files.has(name)) files.set(name, folder.getFileHandle(name).then((file) => file.getFile()));
-    return (await files.get(name)).slice(from, to, "image/avif");
-  } catch {
-    return null; // dropped a moment ago
+    try {
+      if (!files.has(name)) files.set(name, folder.getFileHandle(name).then((file) => file.getFile()));
+      const body = await (await files.get(name)).slice(from, to).arrayBuffer();
+      const key = plain ? null : await keyHere();
+      if (plain || key) return new Blob([plain ? body : await unseal(key, nameOf(edge), s, body)], { type: "image/avif" });
+    } catch {
+      // Dropped a moment ago, or damaged.
+    }
   }
+  return null;
 }
 
 async function tell(message, but = "") {
@@ -92,10 +117,17 @@ async function dropExcept(prefix, names) {
 
 // --- signing out -------------------------------------------------------------
 
+/** Nothing that is kept can be read any more, by whoever has the phone: the key goes, and what the server said. */
+async function shut() {
+  await note({ locked: true, key: null, mark: null, before: null });
+  using = null;
+  for (const prefix of ["answers-", "lists-"]) await dropExcept(prefix, []);
+}
+
 /** Nobody is signed in: nothing is shown from here, and every page goes to the password. */
 async function lock(but = "") {
   changes++;
-  if (!(await known()).locked) await note({ locked: true });
+  if (!(await known()).locked) await shut();
   await tell({ signedOut: true }, but);
 }
 
@@ -105,9 +137,13 @@ async function leave(request, but) {
   changes++;
   leaving++;
   try {
-    await note({ locked: true });
+    await shut();
     const got = await fetch(request);
-    if (got.ok) await lock(but);
+    if (got.ok) {
+      await lock(but);
+      for (const edge of await sizesPlain()) await dropPlain(edge); // there is no locking those
+      opening = null;
+    }
     return got;
   } finally {
     changes++; // a check that asked meanwhile has to ask again
@@ -119,8 +155,9 @@ async function leave(request, but) {
  * It is still locked, so none of it has been shown. */
 async function handOver(who) {
   changes++;
-  await note({ locked: true, mark: null, before: null, build: null });
-  for (const prefix of ["shell-", "answers-", "lists-"]) await dropExcept(prefix, []);
+  await shut();
+  await note({ build: null });
+  await dropExcept("shell-", []);
   for (const edge of await sizesKept()) await dropSize(edge); // or it stays locked, and is tried again
   opening = null;
   await note({ who });
@@ -183,20 +220,26 @@ async function said(mark, path) {
   return null;
 }
 
-async function keepAnswer(mark, path, answer, listed) {
-  if (listed) return (await caches.open(listsIn(mark))).put(path, answer);
-  const cache = await caches.open(answersIn(mark));
+/** `at` is what `changes` was when it was asked for. */
+async function keepAnswer(mark, path, answer, listed, at) {
+  if ((await known()).locked) await check(); // somebody has just signed in
+  if ((await known()).locked || at !== changes) return;
+  const cacheName = listed ? listsIn(mark) : answersIn(mark);
+  const cache = await caches.open(cacheName);
   await cache.put(path, answer);
+  if ((await known()).locked) return void (await caches.delete(cacheName)); // signed out meanwhile
+  if (listed) return;
   const all = await cache.keys();
   for (const old of all.slice(0, Math.max(0, all.length - MOST_ANSWERS))) await cache.delete(old);
 }
 
 async function answer(event, path) {
+  const at = changes;
   const { mark, before, locked } = await known();
   const listed = event.request.headers.has(LISTED);
   const here = !locked && mark && (await said(mark, path));
   if (here) {
-    if (listed) event.waitUntil(keepAnswer(mark, path, here.clone(), true));
+    if (listed) event.waitUntil(keepAnswer(mark, path, here.clone(), true, at));
     return here;
   }
   let got;
@@ -211,7 +254,7 @@ async function answer(event, path) {
   // the server's now is for `check` to say: answers do not arrive in the order they were given.
   const theirs = got.headers.get("X-Mark");
   if (got.ok && theirs) {
-    event.waitUntil(keepAnswer(theirs, path, got.clone(), listed));
+    event.waitUntil(keepAnswer(theirs, path, got.clone(), listed, at));
     if (theirs !== mark) event.waitUntil(checkAndTell());
   }
   return got;
@@ -253,6 +296,19 @@ async function look() {
     if (had !== null) news.released = true;
   }
   return { mark, who };
+}
+
+/** The key of what is kept, once the server has given it to whoever is signed in. */
+async function fetchKey() {
+  const { key, locked, who = "" } = await known();
+  if (key || locked) return keyHere();
+  const at = changes;
+  const got = await fetch("/api/key", { cache: "no-store" });
+  if (!got.ok) throw new Error(`/api/key ${got.status}`);
+  const given = await got.json();
+  if (at !== changes || given.who !== who) throw new Error("somebody else has signed in");
+  await note({ key: given.key });
+  return keyHere();
 }
 
 /** A check that no page asked for. Whichever is open hears of it, or is told when it asks. */
@@ -334,15 +390,19 @@ sw.addEventListener("fetch", (event) => {
 });
 
 // `{ask: "check"}` is answered on the port it came with: `{mark, who, changed, released}`, `{signedOut}`
-// or `{offline}`. A page is sent `{news: true}` when it had better ask, and
+// or `{offline}`, and with `key: true` it has the `key` too, by which pictures are to be kept. A page is sent `{news: true}` when it had better ask, and
 // `{changed, released}` when another one has, and `{signedOut}`. `{kept: true}` is that `keeper.js` has
 // begun or dropped a size.
 sw.addEventListener("message", (event) => {
   if (event.data.kept) opening = null;
   if (event.data.ask !== "check") return;
   const [port] = event.ports;
+  const asked = async () => {
+    const found = await check();
+    return event.data.key && found.mark ? { ...found, key: await fetchKey() } : found;
+  };
   event.waitUntil(
-    check().then(
+    asked().then(
       (found) => {
         port.postMessage({ ...found, ...news });
         const told = news;

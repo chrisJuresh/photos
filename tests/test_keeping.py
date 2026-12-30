@@ -17,6 +17,7 @@ import subprocess
 import pytest
 from client_js import ROOT, needs_node
 from test_android import JDK, Gallery, classes  # noqa: F401  a fixture
+from test_hosted import ORIGIN
 
 from photolib import accounts, hosted, sealed
 
@@ -29,6 +30,7 @@ NO_JDK = "no JDK; android/tools.ps1 fetches one"
 class Phone:
     def __init__(self, way: str, gallery: Gallery, *app: object) -> None:
         self.way, self.gallery = way, gallery
+        self.folder = app[2] if app else None
         gallery.last = gallery.cookie()
         origin = f"http://127.0.0.1:{gallery.server.server_address[1]}"
         self.node = subprocess.Popen(
@@ -58,6 +60,11 @@ class Phone:
                 out[edge] = has
         self.do("net", online=True)
         return out
+
+    def written(self) -> bytes:
+        """All that is on the phone, but for the page itself, for whoever takes it apart."""
+        files = [path.read_bytes() for path in self.folder.rglob("*") if path.is_file()] if self.folder else []
+        return b"\n".join([self.do("written")["got"].encode("latin-1"), *files])
 
     def close(self) -> None:
         self.node.stdin.close()
@@ -217,7 +224,7 @@ def test_opened_again_it_has_what_it_had(phone, gallery):
 def test_each_keeps_them_in_a_place_of_its_own(phone):
     """The page may have kept some in the app before it knew of it, and nothing would drop those later."""
     phone.do("keep", level="384")
-    assert phone.said["inPage"] == (["pictures-160", "pictures-384"] if phone.way == "browser" else [])
+    assert phone.said["inPage"] == (["sealed-160", "sealed-384"] if phone.way == "browser" else [])
 
 
 def test_one_that_is_not_to_be_had_is_left_out_and_asked_for_again(phone, gallery):
@@ -272,6 +279,62 @@ def test_signing_out_locks_and_deletes_nothing(phone, gallery):
     phone.do("signIn", cookie=gallery.cookie())
     assert not phone.do("look")["signedOut"]
     assert phone.here() == kept and gallery.many == []
+
+
+def test_nothing_on_the_phone_can_be_read_once_signed_out(phone, gallery):
+    if phone.way == "app-1":
+        pytest.skip("it does not encrypt them")
+    phone.do("keep", level="full")
+    keys = [sealed.phone_key(gallery.key, "").hex().encode(), sealed.phone_key(gallery.key, "")]
+    before = phone.written()
+    assert not re.search(rb"(?:\d+|full) of [0-9a-f]{16}", before)  # a picture, while signed in too
+    assert b'"photos":' in before
+    phone.do("signOut")
+    after = phone.written()
+    assert len(after) > 1000  # they are there
+    assert b'"photos":' not in after and b"cursor" not in after
+    assert not any(key in after for key in keys)
+    assert not re.search(rb"(?:\d+|full) of [0-9a-f]{16}", after)
+
+
+def test_a_session_that_ended_elsewhere_locks_them_too(phone, gallery):
+    if phone.way == "app-1":
+        pytest.skip("it does not encrypt them")
+    phone.do("keep", level="384")
+    kept = phone.here()
+    gallery.ask("POST", "/logout", cookie=gallery.last, Origin=ORIGIN)
+    assert phone.do("look")["signedOut"]
+    after = phone.written()
+    assert sealed.phone_key(gallery.key, "").hex().encode() not in after and b'"photos":' not in after
+    gallery.many.clear()
+    phone.do("signIn", cookie=gallery.cookie())
+    phone.do("look")
+    assert phone.here() == kept and gallery.many == []
+
+
+@pytest.mark.parametrize("wifi", [True, False])
+def test_what_was_kept_before_is_encrypted_and_not_fetched_again(phone, gallery, wifi):
+    if phone.way == "app-1":
+        pytest.skip("it does not encrypt them")
+    phone.do("keep", level="160")
+    phone.do("net", wifi=False)
+    phone.do("keep", level="384")
+    phone.do("old", edge=384, pictures={photo: f"384 of {photo}" for photo in gallery.photos})
+    gallery.many.clear()
+    phone.do("net", wifi=wifi)
+    phone.do("open")
+    assert phone.here() == {edge: set(gallery.photos) for edge in (160, 384)} and gallery.many == []
+    assert b"384 of " not in phone.written()
+    assert phone.said["inPage"] == (["sealed-160", "sealed-384"] if phone.way == "browser" else [])
+
+
+def test_what_was_not_yet_encrypted_goes_when_somebody_signs_out(phone, gallery):
+    if phone.way == "app-1":
+        pytest.skip("it does not encrypt them")
+    phone.do("keep", level="160")
+    phone.do("old", edge=384, pictures={photo: f"384 of {photo}" for photo in gallery.photos})
+    phone.do("signOut")
+    assert b"384 of " not in phone.written()
 
 
 def test_signing_out_with_no_connection_does_nothing(phone, gallery):

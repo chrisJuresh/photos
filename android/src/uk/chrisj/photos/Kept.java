@@ -19,16 +19,19 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.crypto.SecretKey;
 
 /**
- * The photographs on this phone, as files only this app can read. Those of one request to the server are
+ * The photographs on this phone, encrypted by `Sealed`, as files only this app can read. Those of one request to the server are
  * one file, a pack, as in `ui/src/lib/packs.js`: one by one they would be a hundred thousand.
  *
  * Each size has a folder, with an index of a line to a pack: its name, then `id:bytes` for each picture in
  * it, in order. A line is added once its pack is whole on the disk. One whose pack is not there counts
- * for nothing.
+ * for nothing. The folder is `sealed-<size>`: in one with the size alone is what the app kept before it
+ * encrypted any, until `sealOver` has seen to it.
  */
 final class Kept {
     /** A photograph at its own size, which goes above every size in pixels. */
@@ -55,14 +58,17 @@ final class Kept {
         }
     }
 
-    private static final Pattern FOLDER = Pattern.compile("(\\d{1,5}|full)");
+    private static final Pattern FOLDER = Pattern.compile("(sealed-)?(\\d{1,5}|full)");
     private static final Pattern PICTURE = Pattern.compile("/p/(\\d{1,5}|full)/([0-9a-f]{16})");
     private static final Pattern CARDS = Pattern.compile("/cards/([0-9a-f]{16}(?:,[0-9a-f]{16}){0,63})");
     private static final int CARD = 160;
     private static final String INDEX = "index";
+    private static final String SEALED = "sealed-";
 
     private final File root;
     private final TreeMap<Integer, Size> sizes = new TreeMap<>();
+    private final TreeMap<Integer, Size> plain = new TreeMap<>(); // from before they were encrypted
+    private volatile SecretKey key; // or null, while they are locked
     private final AtomicInteger made = new AtomicInteger();
 
     /** Reads what is there, which takes a moment. */
@@ -70,8 +76,17 @@ final class Kept {
         this.root = root;
         String[] names = root.list();
         for (String name : names == null ? new String[0] : names) {
-            if (FOLDER.matcher(name).matches()) sizes.put(edgeOf(name), read(new File(root, name)));
+            Matcher size = FOLDER.matcher(name);
+            if (size.matches()) (size.group(1) == null ? plain : sizes).put(edgeOf(size.group(2)), read(new File(root, name)));
         }
+    }
+
+    void open(byte[] key) {
+        this.key = Sealed.key(key);
+    }
+
+    void close() {
+        key = null;
     }
 
     static String nameOf(int edge) {
@@ -86,10 +101,19 @@ final class Kept {
 
     /** A picture, or null where it is not here. */
     byte[] picture(int edge, String id) {
+        SecretKey with = key;
         Size size;
+        Size old;
         synchronized (this) {
             size = sizes.get(edge);
+            old = plain.get(edge);
         }
+        byte[] sealed = with == null ? null : body(size, id);
+        byte[] picture = sealed == null ? null : Sealed.open(with, nameOf(edge), id, sealed);
+        return picture == null ? body(old, id) : picture;
+    }
+
+    private static byte[] body(Size size, String id) {
         Place place = size == null ? null : size.at.get(id);
         if (place == null) return null;
         try (RandomAccessFile pack = new RandomAccessFile(new File(size.folder, place.pack), "r")) {
@@ -139,16 +163,81 @@ final class Kept {
     void dropAbove(int level) {
         List<Size> gone = new ArrayList<>();
         synchronized (this) {
-            var above = sizes.tailMap(level, false);
-            gone.addAll(above.values());
-            above.clear();
+            for (var all : List.of(sizes, plain)) {
+                var above = all.tailMap(level, false);
+                gone.addAll(above.values());
+                above.clear();
+            }
         }
-        for (Size size : gone) {
-            // Without its index first, so that one cut short leaves nothing that is thought to be here.
-            new File(size.folder, INDEX).delete();
-            for (File file : files(size.folder)) file.delete();
-            size.folder.delete();
+        gone.forEach(Kept::drop);
+    }
+
+    /** Keep nothing that is not encrypted. */
+    void dropPlain() {
+        List<Size> gone;
+        synchronized (this) {
+            gone = new ArrayList<>(plain.values());
+            plain.clear();
         }
+        gone.forEach(Kept::drop);
+    }
+
+    private static void drop(Size size) {
+        // Without its index first, so that one cut short leaves nothing that is thought to be here.
+        new File(size.folder, INDEX).delete();
+        for (File file : files(size.folder)) file.delete();
+        size.folder.delete();
+    }
+
+    /** Whether some may not be encrypted. */
+    synchronized boolean plain() {
+        return !plain.isEmpty();
+    }
+
+    /** Encrypts those, where they are. It goes on from where it stopped. `far` is told how many bytes it has
+     * done, and of how many. */
+    void sealOver(Halt halt, BiConsumer<Long, Long> far) throws IOException {
+        TreeMap<Integer, Size> old;
+        synchronized (this) {
+            old = new TreeMap<>(plain);
+        }
+        long total = 0;
+        for (Size size : old.values()) for (Place place : size.at.values()) total += place.bytes;
+        long done = 0;
+        for (var one : old.entrySet()) {
+            Size from = one.getValue();
+            Size to = size(one.getKey());
+            for (var pack : List.copyOf(from.packs.entrySet())) {
+                if (halt.halted()) throw new Halt.Halted();
+                List<String> ids = new ArrayList<>();
+                List<byte[]> bodies = new ArrayList<>();
+                for (String id : pack.getValue().ids) {
+                    byte[] body = to.at.containsKey(id) ? null : body(from, id);
+                    if (body == null) continue;
+                    ids.add(id);
+                    bodies.add(body);
+                }
+                if (!ids.isEmpty()) put(one.getKey(), ids, bodies);
+                for (int bytes : pack.getValue().bytes) done += bytes;
+                pack.getValue().ids.forEach(from.at::remove);
+                new File(from.folder, pack.getKey()).delete();
+                from.packs.remove(pack.getKey());
+                far.accept(done, total);
+            }
+            synchronized (this) {
+                plain.remove(one.getKey());
+            }
+            drop(from);
+        }
+    }
+
+    private Size size(int edge) {
+        Size size;
+        synchronized (this) {
+            size = sizes.computeIfAbsent(edge, one -> new Size(new File(root, SEALED + nameOf(one))));
+        }
+        size.folder.mkdirs();
+        return size;
     }
 
     /** Whether nothing is here, by the disk and not by what was read of it. */
@@ -158,12 +247,16 @@ final class Kept {
     }
 
     /** Drop what has left the gallery, and say what is missing, in the gallery's order. */
-    List<String> owed(int edge, List<String> gallery) throws NoRoom {
-        Size size;
-        synchronized (this) {
-            size = sizes.computeIfAbsent(edge, one -> new Size(new File(root, nameOf(one))));
+    List<String> owed(int edge, List<String> gallery) throws IOException {
+        SecretKey with = key;
+        if (with == null) throw new Halt.Halted();
+        Size size = size(edge);
+        boolean strays = false;
+        if (!opens(size, with, nameOf(edge))) { // another library's: it is all fetched again
+            size.packs.clear();
+            size.at.clear();
+            strays = true;
         }
-        size.folder.mkdirs();
         Set<String> wanted = new HashSet<>(gallery);
         List<String> spoilt = new ArrayList<>();
         size.packs.forEach((name, pack) -> {
@@ -191,7 +284,7 @@ final class Kept {
             size.packs.remove(name);
         }
         // Dropped just now, or half written by an app that was stopped.
-        boolean strays = !spoilt.isEmpty();
+        strays |= !spoilt.isEmpty();
         for (File file : files(size.folder)) {
             if (!file.getName().equals(INDEX) && !size.packs.containsKey(file.getName())) strays |= file.delete();
         }
@@ -201,8 +294,26 @@ final class Kept {
         return missing;
     }
 
-    /** Keep these. Several may at once. */
-    void put(int edge, List<String> ids, List<byte[]> bodies) throws NoRoom {
+    /** Whether this key is the one these were encrypted with. One that is only damaged does not tell. */
+    private static boolean opens(Size size, SecretKey with, String edge) {
+        List<Pack> packs = List.copyOf(size.packs.values());
+        boolean other = false;
+        for (Pack pack : packs.size() > 1 ? List.of(packs.get(0), packs.get(packs.size() - 1)) : packs) {
+            String id = pack.ids.get(0);
+            byte[] sealed = body(size, id);
+            if (sealed == null) continue;
+            if (Sealed.open(with, edge, id, sealed) != null) return true;
+            other = true;
+        }
+        return !other;
+    }
+
+    /** Keep these, encrypted. Several may at once. */
+    void put(int edge, List<String> ids, List<byte[]> pictures) throws IOException {
+        SecretKey with = key;
+        if (with == null) throw new Halt.Halted();
+        List<byte[]> bodies = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i++) bodies.add(Sealed.seal(with, nameOf(edge), ids.get(i), pictures.get(i)));
         Size size;
         synchronized (this) {
             size = sizes.get(edge);

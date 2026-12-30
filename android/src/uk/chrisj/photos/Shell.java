@@ -222,6 +222,7 @@ public final class Shell extends Activity {
         @JavascriptInterface
         public void lock() {
             app.leave();
+            app.dropPlain();
         }
 
         /** How many things are open over the grid, which the back gesture closes before it leaves. */

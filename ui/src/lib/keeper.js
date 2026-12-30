@@ -17,6 +17,7 @@ import { NoRoom } from "./packs.js";
 /** Where the pictures are kept.
  * @typedef {object} Store
  * @property {boolean} goesOn whether it goes on when the page is closed
+ * @property {boolean} [needsKey] whether it is for the page to encrypt them, with the key `sw.js` has. The app has its own
  * @property {() => boolean} can whether it can keep any
  * @property {() => number} level the largest size to keep, or 0
  * @property {(edge: number) => void} choose
@@ -25,7 +26,7 @@ import { NoRoom } from "./packs.js";
  * @property {() => void} [lock] somebody signs out. In a browser `sw.js` sees to it
  * @property {(who: string) => void} [signedIn] whose session it is, "" being the owner's. In a browser `sw.js` sees
  *   to that too
- * @property {(with_: {signal: AbortSignal, read: (signal?: AbortSignal) => Promise<any[]>,
+ * @property {(with_: {signal: AbortSignal, key: CryptoKey | null, read: (signal?: AbortSignal) => Promise<any[]>,
  *   show: (change: object) => void, again: () => void, wifi: () => void}) => Promise<((first: () => Promise<void>) => Promise<void>) | null>} settle
  *   drops what is not to be kept any more, and gives what does `first` and fetches the rest, if that is for the page to do.
  *   `wifi` throws where there is only mobile data */
@@ -52,6 +53,7 @@ export function createKeeper({ onState, onSaid, views }) {
   const state = { level: store.level(), offers: null, state: "", done: 0, total: 0, closed: store.goesOn };
   let halt = new AbortController();
   let running = Promise.resolve();
+  let key = null;
   let checked = 0;
   let timer = 0;
   let waiting = false;
@@ -73,7 +75,7 @@ export function createKeeper({ onState, onSaid, views }) {
     return new Promise((done) => {
       const { port1, port2 } = new MessageChannel();
       port1.onmessage = ({ data }) => done(data);
-      worker().postMessage({ ask: "check" }, [port2]);
+      worker().postMessage({ ask: "check", key: Boolean(store.needsKey && store.level()) }, [port2]);
     });
   }
 
@@ -84,7 +86,10 @@ export function createKeeper({ onState, onSaid, views }) {
     onSaid(said);
     if (said.signedOut) return;
     store.signedIn?.(said.who);
-    if (!said.offline) return sync(said.mark);
+    if (!said.offline) {
+      key = said.key ?? null;
+      return sync(said.mark);
+    }
     checked = 0; // nothing was learnt
     if (store.level() && state.state !== "kept") far({ state: "offline" });
   }
@@ -120,7 +125,7 @@ export function createKeeper({ onState, onSaid, views }) {
     if (signal.aborted) return;
     const level = store.level();
     show({ level });
-    const bring = await store.settle({ signal, read, show: far, again: () => sync(), wifi });
+    const bring = await store.settle({ signal, key, read, show: far, again: () => sync(), wifi });
     if (!level || signal.aborted) return;
     if (metered()) {
       if (bring) throw new Halted();
@@ -168,6 +173,7 @@ export function createKeeper({ onState, onSaid, views }) {
       document.addEventListener("visibilitychange", goOn);
       window.addEventListener("online", goOn);
       /** @type {any} */ (navigator).connection?.addEventListener?.("change", goOn);
+      navigator.serviceWorker.addEventListener("controllerchange", () => checked && check()); // a later one, with the key
       if (install) await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
       await navigator.serviceWorker.ready;
       if (!worker()) {
@@ -191,6 +197,7 @@ export function createKeeper({ onState, onSaid, views }) {
      * they do if `sw.js` is there to lock them. */
     halt() {
       halt.abort();
+      key = null;
       if (navigator.onLine) store.lock?.(); // without a connection nobody is signed out
       return store.level() > 0 && Boolean(worker());
     },

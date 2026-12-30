@@ -9,7 +9,7 @@
 // and answers for them, and what is Android's own in `App.java` is played here. A line of JSON is asked and one is answered.
 
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createInterface } from "node:readline";
 
@@ -145,7 +145,7 @@ function worker() {
     addEventListener: (type, answer) => (heard[type] = answer),
   };
   heard = {};
-  const script = `${module("kept")}\n${module("packs")}\n${inline(read("sw.js"))}`;
+  const script = `${module("kept")}\n${module("sealed")}\n${module("packs")}\n${inline(read("sw.js"))}`;
   new Function("self", "fetch", "caches", "navigator", script)(self, outside, caches, { storage });
 }
 
@@ -197,12 +197,16 @@ function startApp() {
       app.whose = who;
       show("", 0, 0);
     }
+    const given = await (await server(asRequest("/api/key"))).json();
+    if (given.who !== who) return;
+    await app.ask(`key ${given.key}`);
     app.minded = cookie;
   };
   const look = async () => {
     if (!app.open()) await mind();
     if (app.level === "0") return show("", 0, 0);
     if (!app.open()) return;
+    if (!first) await app.ask("seal");
     show("working");
     const requests = net.online && net.wifi ? Math.min(net.many + 1, 1e6) : 0; // one is for what there is
     const cookie = net.cookie && `__Host-photos=${net.cookie}`;
@@ -223,7 +227,10 @@ function startApp() {
       next(() => app.ask(`drop ${level}`)).then(() => next(look));
     },
     sync: () => next(look),
-    lock: () => void Object.assign(app, { locked: net.cookie, minded: "" }),
+    lock: () => {
+      Object.assign(app, { locked: net.cookie, minded: "" });
+      if (!first) next(() => app.ask("key ")).then(() => next(() => app.ask("plain")));
+    },
     over: () => {},
     ...(first ? {} : { version: () => 2 }),
   }));
@@ -265,6 +272,7 @@ has("navigator", {
 });
 
 if (way !== "browser") startApp();
+if (way === "app") app.ask("key ");
 const { canKeep, createKeeper } = await import(new URL("lib/keeper.js", LIB));
 const { STAY, edgeOf } = await import(new URL("lib/kept.js", LIB));
 if (!canKeep()) throw new Error("nothing can be kept");
@@ -289,12 +297,38 @@ async function settled() {
     if (Date.now() - since > 60_000) throw new Error(`still ${JSON.stringify(last)}`);
     await nap(15);
     await app.busy;
-    still = last.state === "working" ? 0 : still + 1;
+    still = ["working", "sealing"].includes(last.state) ? 0 : still + 1;
   }
+}
+
+/** All there is in the browser's own storage, but for the page itself. */
+async function written() {
+  const parts = [...settings.values()];
+  for (const folder of root.all.values()) for (const file of folder.all.values()) parts.push(Buffer.from(await file.arrayBuffer()));
+  for (const [name, { all }] of stores) {
+    if (name.startsWith("shell-")) continue;
+    for (const answer of all.values()) parts.push(Buffer.from(await answer.clone().arrayBuffer()));
+  }
+  return parts.map((one) => one.toString("latin1")).join("\n");
 }
 
 const doing = {
   open,
+  written,
+  /** Kept by a page, or an app, from before any were encrypted. */
+  async old({ edge, pictures }) {
+    const packs = Object.entries(pictures).map(([id, text], i) => ({ name: `p-${i}`, ids: [id], sizes: [text.length], text }));
+    if (way !== "browser") {
+      const at = `${folder}/${edge}`;
+      mkdirSync(at);
+      for (const { name, text } of packs) writeFileSync(`${at}/${name}`, text);
+      writeFileSync(`${at}/index`, packs.map(({ name, ids, sizes }) => `${name} ${ids[0]}:${sizes[0]}\n`).join(""));
+      return void (await app.ask("reopen"));
+    }
+    const size = await root.getDirectoryHandle(`pictures-${edge}`, { create: true });
+    for (const { name, text } of packs) size.all.set(name, new Blob([text]));
+    size.all.set("index.json", new Blob([JSON.stringify(packs.map(({ text, ...pack }) => pack))]));
+  },
   keep: ({ level }) => keeper.keep(edgeOf(level)),
   /** The page is come back to. */
   look: () => keeper.resume(),
@@ -321,10 +355,10 @@ const doing = {
 for await (const line of createInterface({ input: process.stdin })) {
   const { op, ...how } = JSON.parse(line);
   const got = await doing[op](how);
-  if (op !== "get" && op !== "net") await settled();
+  if (!["get", "net", "old", "written"].includes(op)) await settled();
   const { offers, level, ...state } = last;
   const inPage = [...root.all.keys()].sort(); // in the browser's own storage
-  const said = { inPage, got: op === "get" ? got : undefined, signedOut, ...state };
+  const said = { inPage, got: op === "get" || op === "written" ? got : undefined, signedOut, ...state };
   said.level = level === Infinity ? "full" : level;
   said.offers = offers?.map(({ edge, bytes }) => [edge === Infinity ? "full" : edge, bytes]);
   console.log(JSON.stringify(said));
