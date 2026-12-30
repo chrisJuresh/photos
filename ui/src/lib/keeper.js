@@ -49,15 +49,16 @@ class Halted extends Error {}
 
 /**
  * `onState` is told what to show: `{level, offers, app, state, done, total}`, `app` being the version of the Android
- * app there is to get if this is not it, `latest` the version this is if there is none, `updating` being
+ * app there is to get if this is not it, `have` the version this is, `latest` that too if there is no later one, `updating` being
  * "working" | "failed" | "" of `update`, `byItself` as the store's, `state` being "" |
  * "working" | "wifi" | "offline" | "full" | "kept", `closed` that it goes on when this is closed, and
- * `sealed` that they are encrypted, which the first two versions of the app do not do.
+ * `sealed` that they are encrypted, which the first two versions of the app do not do. `unasked` is that the sizes
+ * could not be asked for.
  * `onSaid` is told what `sw.js` found: `{changed, released, signedOut}`.
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: store.level(), offers: null, app: 0, latest: 0, updating: "", byItself: false, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
+  const state = { level: store.level(), offers: null, unasked: false, app: 0, have: store.app(), latest: 0, updating: "", byItself: false, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
   let halt = new AbortController();
   let running = Promise.resolve();
   let key = null;
@@ -94,6 +95,10 @@ export function createKeeper({ onState, onSaid, views }) {
     onSaid(said);
     if (said.signedOut) return;
     store.signedIn?.(said.who);
+    if (said.app) {
+      made = said.app;
+      showApp(); // before anybody looks, for the mark on the icon
+    }
     if (!said.offline) {
       key = said.key ?? null;
       return sync(said.mark);
@@ -108,7 +113,7 @@ export function createKeeper({ onState, onSaid, views }) {
     const told = await answer.json();
     const sizes = sizesOf(told);
     made = told.app?.version ?? 0;
-    show({ offers: offers(sizes) });
+    show({ offers: offers(sizes), unasked: false });
     showApp();
     return sizes;
   }
@@ -213,7 +218,7 @@ export function createKeeper({ onState, onSaid, views }) {
       await check();
     },
     /** For the sizes, which are asked for when somebody looks. */
-    look: () => (state.offers ? askApp() : read()).catch(() => {}),
+    look: () => (state.offers ? askApp() : read()).catch(() => state.offers || show({ unasked: true })),
     /** Gets the app there is, or a later one. The browser is given a link that needs no sign-in, as it may leave the
      * download to something that has none. The app opens it outside, where it is of another address than the page. */
     async update() {

@@ -558,6 +558,33 @@ def test_a_newer_app_is_noticed_by_a_page_that_was_open_already(phone, gallery):
     assert (said["app"], said["latest"]) == (7, 0)
 
 
+def test_a_newer_app_is_known_before_the_panel_is_opened(phone, gallery):
+    """For the red mark on the icon, which is of the app being old and not of there being one to get."""
+    has = {"browser": 0, "app-1": 1, "app": 6}[phone.way]
+    assert (phone.said["app"], phone.said["have"], phone.said["closed"]) == (0, has, phone.way != "browser")
+    for version in (6, 7):
+        (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", version.to_bytes(4, "big") + b"PK"))
+        for op in ("look", "open"):  # come back to, and opened
+            said = phone.do(op)
+            assert said["app"] == (version if version > has else 0) and said.get("offers") is None
+
+
+def test_an_account_hears_nothing_of_the_app(phone, gallery):
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x07PK"))
+    phone.do("signIn", cookie=them(gallery))
+    phone.do("open")
+    phone.do("offers")
+    assert (phone.said["app"], phone.said["latest"]) == (0, 0)
+
+
+def test_sizes_that_cannot_be_asked_for_are_said_to_be(phone, gallery):
+    phone.do("net", online=False)
+    assert phone.do("offers")["unasked"] is True
+    phone.do("net", online=True)
+    said = phone.do("offers")
+    assert said["offers"] and said["unasked"] is False
+
+
 def test_the_app_is_updated_when_asked(phone, gallery):
     (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x07PK"))
     phone.do("open")

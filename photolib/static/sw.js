@@ -49,7 +49,7 @@ const ut = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/, wt = /^\/cards\/([0-9a-f,]+)$/, 
   /** @type {any} */
   self
 );
-let yt = null, b = null, k = null, D = null, f = 0, L = 0, d = { changed: !1, released: !1 };
+let yt = null, b = null, k = null, D = null, f = 0, L = 0, h = { changed: !1, released: !1 };
 const r = () => yt ??= (async () => {
   const t = await (await caches.open(E)).match("/known");
   return { mark: null, before: null, build: null, key: null, locked: !t, ...t ? await t.json() : {} };
@@ -87,10 +87,10 @@ async function x(t, a) {
   e.get(t) || e.set(t, kt(t));
   for (const { plain: n, folder: i, at: s, files: o } of await e.get(t)) {
     if (!s[a]) continue;
-    const [c, l, p] = s[a];
+    const [c, l, d] = s[a];
     try {
       o.has(c) || o.set(c, i.getFileHandle(c).then((Q) => Q.getFile()));
-      const g = await (await o.get(c)).slice(l, p).arrayBuffer(), y = n ? null : await U();
+      const g = await (await o.get(c)).slice(l, d).arrayBuffer(), y = n ? null : await U();
       if (n || y) return new Blob([n ? g : await ot(y, X(t), a, g)], { type: "image/avif" });
     } catch {
     }
@@ -101,7 +101,7 @@ async function F(t, a = "") {
   for (const e of await u.clients.matchAll({ type: "window" }))
     e.id !== a && e.postMessage(t);
 }
-async function h(t, a) {
+async function p(t, a) {
   for (const e of await caches.keys())
     e.startsWith(t) && !a.includes(e) && await caches.delete(e);
 }
@@ -109,7 +109,7 @@ async function I() {
   await w({ locked: !0, key: null, mark: null, before: null }), k = null, await J();
 }
 async function J() {
-  for (const t of ["answers-", "lists-"]) await h(t, []);
+  for (const t of ["answers-", "lists-"]) await p(t, []);
 }
 async function j(t = "") {
   f++, (await r()).locked ? await J() : await I(), (await r()).drop && await gt(), await F({ signedOut: !0 }, t);
@@ -132,7 +132,7 @@ async function mt(t, a) {
   }
 }
 async function Et(t) {
-  f++, await I(), await w({ build: null }), await h("shell-", []);
+  f++, await I(), await w({ build: null }), await p("shell-", []);
   for (const a of await K()) await ft(a);
   b = null, await w({ who: t });
 }
@@ -161,7 +161,7 @@ async function At(t) {
   const i = n ? null : a ?? e;
   await w({ mark: t, before: i });
   const s = [t, i].filter(Boolean);
-  await h("answers-", s.map(N)), await h("lists-", s.map(W));
+  await p("answers-", s.map(N)), await p("lists-", s.map(W));
 }
 async function C(t, a) {
   for (const e of [W(t), N(t)]) {
@@ -190,8 +190,8 @@ async function Lt(t, a) {
     if (y) return y;
     throw g;
   }
-  const p = l.headers.get("X-Mark");
-  return l.ok && p && (t.waitUntil(H(p, a, l.clone(), o, e)), p !== n && t.waitUntil(_())), l;
+  const d = l.headers.get("X-Mark");
+  return l.ok && d && (t.waitUntil(H(d, a, l.clone(), o, e)), d !== n && t.waitUntil(_())), l;
 }
 const P = () => D ??= T().finally(() => D = null);
 async function T() {
@@ -199,16 +199,16 @@ async function T() {
   if (a.status === 401)
     return await j(), { signedOut: !0 };
   if (a.status === 404) {
-    for (const l of ["shell-", "answers-", "lists-"]) await h(l, []);
+    for (const d of ["shell-", "answers-", "lists-"]) await p(d, []);
     return await caches.delete(E), await u.registration.unregister(), {};
   }
   if (!a.ok) return {};
-  const { mark: e, build: n, who: i = "" } = await a.json();
+  const { mark: e, build: n, who: i = "", app: s } = await a.json();
   if (t !== f) return T();
   if (i !== ((await r()).who ?? ""))
     return await Et(i), T();
-  const { mark: s, build: o, locked: c } = await r();
-  return c && L ? {} : (c && await w({ locked: !1, drop: !1 }), !c && s !== null && s !== e && (d.changed = !0), await At(e), n !== o && await Ot(n) && (await w({ build: n }), await h("shell-", [m(n)]), o !== null && (d.released = !0)), { mark: e, who: i });
+  const { mark: o, build: c, locked: l } = await r();
+  return l && L ? {} : (l && await w({ locked: !1, drop: !1 }), !l && o !== null && o !== e && (h.changed = !0), await At(e), n !== c && await Ot(n) && (await w({ build: n }), await p("shell-", [m(n)]), c !== null && (h.released = !0)), { mark: e, who: i, app: s });
 }
 async function Ut() {
   const { key: t, locked: a, who: e = "" } = await r();
@@ -225,7 +225,7 @@ async function _() {
   } catch {
     return;
   }
-  (d.changed || d.released) && (await u.clients.matchAll({ type: "window" })).length && await F({ news: !0 });
+  (h.changed || h.released) && (await u.clients.matchAll({ type: "window" })).length && await F({ news: !0 });
 }
 async function xt(t) {
   const a = await Y(t);
@@ -279,9 +279,9 @@ u.addEventListener("message", (t) => {
   t.waitUntil(
     e().then(
       (n) => {
-        a.postMessage({ ...n, ...d });
-        const i = d;
-        if (d = { changed: !1, released: !1 }, i.changed || i.released) return F(i, t.source?.id);
+        a.postMessage({ ...n, ...h });
+        const i = h;
+        if (h = { changed: !1, released: !1 }, i.changed || i.released) return F(i, t.source?.id);
       },
       () => a.postMessage({ offline: !0 })
     )
