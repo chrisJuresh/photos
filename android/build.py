@@ -26,10 +26,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 TOOLS = Path.home() / "Android"  # where tools.ps1 puts them
-VERSION = 3  # one more for each that goes on the phone, which takes none but a later one
+VERSION = 4  # one more for each that goes on the phone, which takes none but a later one
 ORIGIN = "https://gallery.chrisj.uk"
 MIN_SDK, SDK, BUILD_TOOLS = 34, 36, "36.0.0"
 ALIAS = "photos"
+ICON = ROOT / "photolib/static/icon-512.png"
 MADE = HERE / "made.json"  # the version that goes on phones, and what it is made of
 
 
@@ -39,7 +40,7 @@ def parts() -> str:
     files = [HERE / "AndroidManifest.xml", *(HERE / "src").rglob("*.*"), *(HERE / "res").rglob("*.*")]
     for path in sorted(files, key=lambda path: path.relative_to(HERE).as_posix()):
         of.update(path.relative_to(HERE).as_posix().encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
-    of.update((ROOT / "photolib/static/icon-maskable.png").read_bytes())
+    of.update(ICON.read_bytes())
     return of.hexdigest()
 
 
@@ -80,7 +81,10 @@ def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None,
     tools, platform = TOOLS / "sdk/build-tools" / BUILD_TOOLS, TOOLS / f"sdk/platforms/android-{SDK}/android.jar"
     manifest = (HERE / "AndroidManifest.xml").read_text("utf-8")
     shutil.copytree(HERE / "res", work / "res")
-    shutil.copy(ROOT / "photolib/static/icon-maskable.png", work / "res/drawable/icon.png")
+    # A plain picture, and not an adaptive icon: a launcher fills what one of those leaves empty, with black on the
+    # owner's phone, and shows the picture smaller to have room for its own shape.
+    (work / "res/mipmap-xxxhdpi").mkdir()
+    shutil.copy(ICON, work / "res/mipmap-xxxhdpi/icon.png")
     if trust:  # a certificate of one's own, which only this build believes
         (work / "res/raw").mkdir()
         shutil.copy(trust, work / "res/raw/trust.pem")
