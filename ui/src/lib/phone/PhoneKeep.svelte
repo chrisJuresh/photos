@@ -24,13 +24,14 @@
   ]);
   const part = $derived(keeping.total ? Math.min(1, keeping.done / keeping.total) : 0);
   const far = $derived(`${bytes(keeping.done)} of ${bytes(keeping.total)}`);
+  const goesOn = $derived(keeping.closed ? "This goes on with the app closed." : "Leave this open until it is done.");
   const said = $derived(
     {
-      working: keeping.total ? `${far}. Leave this open until it is done.` : "Starting…",
-      wifi: `${far}. Goes on when you are on Wi-Fi.`,
+      working: keeping.total ? `${far}. ${goesOn}` : "Starting…",
+      wifi: `${keeping.total ? `${far}. ` : ""}Goes on when you are on Wi-Fi.`,
       offline: "No connection. Checks again when there is one.",
       full: `This phone is full${keeping.total ? `, with ${far} here` : ""}. Choose a smaller size to free some space.`,
-      kept: "All here. New photos are added when you open the app.",
+      kept: keeping.closed ? "All here. New photos are added on Wi-Fi." : "All here. New photos are added when you open the app.",
     }[keeping.state] ?? "",
   );
 </script>
