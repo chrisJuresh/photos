@@ -17,6 +17,8 @@ import { openSize, sizesKept } from "./lib/packs.js";
 const PICTURE = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/;
 const CARDS = /^\/cards\/([0-9a-f,]+)$/;
 const ANSWERS = ["/api/photos", "/api/facets", "/api/day"];
+const CHANGES = ["/api/take-out", "/api/people", "/api/people/photos"];
+const PAGES = ["/", "/people"]; // one page, which looks at its address
 const MOST_ANSWERS = 200; // every setting of a Style slider is another one
 const NOTES = "notes"; // the cache that remembers `known` between one start of this and the next
 
@@ -122,7 +124,8 @@ async function ask(request) {
 
 // --- the page ----------------------------------------------------------------
 
-async function shell(request, path) {
+async function shell(request, pathname) {
+  const path = PAGES.includes(pathname) ? "/" : pathname;
   const { build, locked } = await known();
   // The rest of it says nothing of the library, and a page that has begun needs it to find the password.
   const kept = build && !(locked && path === "/") && (await caches.match(path, { cacheName: shellIn(build), ignoreVary: true }));
@@ -246,7 +249,7 @@ async function checkAndTell() {
   if ((news.changed || news.released) && (await sw.clients.matchAll({ type: "window" })).length) await tell({ news: true });
 }
 
-/** Take photographs out. Everything the server said before that is out of date once it has. */
+/** Take photographs out, or say who is who. Everything the server said before that is out of date once it has. */
 async function change(request) {
   const got = await ask(request);
   if (got.ok) {
@@ -301,7 +304,7 @@ sw.addEventListener("fetch", (event) => {
   const { request } = event;
   const { origin, pathname, search } = new URL(request.url);
   if (origin !== sw.location.origin) return;
-  if (request.method === "POST" && pathname === "/api/take-out") event.respondWith(change(request));
+  if (request.method === "POST" && CHANGES.includes(pathname)) event.respondWith(change(request));
   if (request.method === "POST" && request.headers.has(STAY)) event.respondWith(leave(request, event.clientId));
   if (request.method !== "GET") return;
   const asked = PICTURE.exec(pathname);
@@ -309,9 +312,9 @@ sw.addEventListener("fetch", (event) => {
   if (asked) event.respondWith(picture(request, edgeOf(asked[1]), asked[2]));
   else if (list) event.respondWith(cards(request, list[1].split(",")));
   else if (ANSWERS.includes(pathname)) event.respondWith(answer(event, pathname + search));
-  else if (SHELL.includes(pathname)) event.respondWith(shell(request, pathname));
+  else if (SHELL.includes(pathname) || PAGES.includes(pathname)) event.respondWith(shell(request, pathname));
   // Whatever the page does: one that is kept and does not work would otherwise never be replaced.
-  if (request.mode === "navigate" && pathname === "/") event.waitUntil(checkAndTell());
+  if (request.mode === "navigate" && PAGES.includes(pathname)) event.waitUntil(checkAndTell());
 });
 
 // `{ask: "check"}` is answered on the port it came with: `{mark, changed, released}`, `{signedOut}`

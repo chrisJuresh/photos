@@ -53,6 +53,7 @@
     onnot = () => {},
     fixing = false,
     onsignout = null, // only on the hosted site
+    onpeople = null, // the same
     keeping = null, // what is kept on this phone, where it can be: see `keeper.js`
     onkeep = () => {},
     onlookkeep = () => {},
@@ -189,6 +190,11 @@
       .filter(Boolean)
       .join(" · ")}
   </p>
+  {#if onpeople && !day}
+    <button class="corner" class:away={leaving} class:beside={keeping} aria-label="People" onclick={() => onpeople()}>
+      <Icon name="person" />
+    </button>
+  {/if}
   {#if keeping && !day}
     <button
       class="corner"
@@ -421,6 +427,11 @@
     color: color-mix(in srgb, var(--text-2) 75%, var(--bg));
     background: none;
     transition: opacity 160ms var(--ease);
+  }
+
+  .corner.beside,
+  .corner.beside:is(:hover, :active):not(:disabled) {
+    right: 70px;
   }
 
   .corner.away {

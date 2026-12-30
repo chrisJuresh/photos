@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import TopBar from "../add/TopBar.svelte";
   import { api, count } from "../lib/api.js";
+  import { hosted } from "../lib/pictures.js";
   import Group from "./Group.svelte";
   import { PAGE, split } from "./people.js";
   import Person from "./Person.svelte";
@@ -86,6 +87,8 @@
 
   {#if data === null}
     {#if !failed}<p>Loading…</p>{/if}
+  {:else if !data.ready && hosted}
+    <p>The faces are not here yet. The next backup of the library brings them.</p>
   {:else if !data.ready}
     <p>No faces have been looked for yet. Close the library, then run</p>
     <p><code>python -m photolib.faces</code></p>
@@ -132,6 +135,9 @@
           {count(parts.likely.length)} {parts.likely.length === 1 ? "person" : "people"} you seem to know. Two groups can be the same person: give both the same name.
         {:else}
           Everybody you seem to know has a name.
+        {/if}
+        {#if hosted}
+          More photos of whoever you name here are found at home, after the next Apply to grid and backup there.
         {/if}
       </p>
       {#each offered.slice(0, shown) as group (group.grp)}

@@ -7,7 +7,7 @@ short names the site has for them, and when. It is encrypted with the library ke
 else there. `photolib.hosted` shows none of them unless asked for what was taken out, and they can
 be put back.
 
-Apply to grid starts with this. Each is then triaged out by hand like any other, its RAW with it,
+Apply to grid starts with this, and asks for the answers of `photolib.answers` with it. Each is then triaged out by hand like any other, its RAW with it,
 so the grid drops it and the next `photolib.publish` takes its pictures off the server. Until then
 it can still be put back there, and the Apply after that brings it back here. The triage is
 snapshotted before anything is changed, so `photolib.restore_state` can undo all of it.
@@ -15,6 +15,7 @@ snapshotted before anything is changed, so `photolib.restore_state` can undo all
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import sqlite3
@@ -48,26 +49,40 @@ GONE = "gone"  # no longer in the site's catalogue: triaged out here, or its RAW
 Marks = dict[str, tuple[str, str]]
 
 
+def unsealed(key: bytes, label: str, blob: bytes):
+    return json.loads(sealed.unseal(key, label, blob))
+
+
+def held(path: Path, key: bytes, label: str) -> bytes | None:
+    """The file, or None. One made with a library key that has been replaced says nothing."""
+    try:
+        blob = path.read_bytes()
+        sealed.unseal(key, label, blob)
+    except (FileNotFoundError, InvalidTag):
+        return None
+    return blob
+
+
+def keep(path: Path, key: bytes, label: str, said) -> None:
+    part = path.with_name(f"{path.name}.part")
+    with part.open("wb") as handle:
+        handle.write(sealed.seal(key, label, json.dumps(said).encode()))
+        handle.flush()
+        os.fsync(handle.fileno())
+    part.replace(path)
+
+
 def opened(key: bytes, blob: bytes) -> Marks:
     """Short name -> what and when. Raises InvalidTag for a file made with another library key."""
-    return {short: (what, when) for short, (what, when) in json.loads(sealed.unseal(key, LABEL, blob)).items()}
+    return {short: (what, when) for short, (what, when) in unsealed(key, LABEL, blob).items()}
 
 
 def read(root: Path, key: bytes) -> Marks:
-    """One made with a library key that has been replaced says nothing."""
-    try:
-        return opened(key, (root / MARKS).read_bytes())
-    except (FileNotFoundError, InvalidTag):
-        return {}
+    return opened(key, blob) if (blob := held(root / MARKS, key, LABEL)) else {}
 
 
 def write(root: Path, key: bytes, marks: Marks) -> None:
-    part = root / f"{MARKS}.part"
-    with part.open("wb") as handle:
-        handle.write(sealed.seal(key, LABEL, json.dumps(marks).encode()))
-        handle.flush()
-        os.fsync(handle.fileno())
-    part.replace(root / MARKS)
+    keep(root / MARKS, key, LABEL, marks)
 
 
 # --- here ------------------------------------------------------------------------
@@ -85,17 +100,16 @@ CREATE TABLE IF NOT EXISTS {TABLE} (
 ) WITHOUT ROWID
 """
 
-# Nothing at all for a site where none was ever taken out.
-_FETCH = '[ ! -f "$1/out/marks" ] || cat -- "$1/out/marks"'
+# Nothing at all for a site where none was ever said.
+_FETCH = '[ ! -f "$1/out/{0}" ] || cat -- "$1/out/{0}"'
 
 
-def fetch(config, key: bytes) -> Marks | None:
-    """What the server says is taken out, or None if nothing ever was."""
+def fetch(config, name: str) -> bytes:
+    """One of the server's files, still encrypted. Empty if it has none."""
     from photolib.backup_target import SshTarget
 
     host, _, root = config.hosted_target.partition(":")
-    blob = SshTarget(host, root.removesuffix("/data"))._run(_FETCH)
-    return opened(key, blob) if blob else None
+    return SshTarget(host, root.removesuffix("/data"))._run(_FETCH.format(name))
 
 
 def bring(
@@ -163,7 +177,7 @@ def carry(old: Path, new: Path) -> None:
 
 
 def main() -> int:
-    from photolib import db, triage_api
+    from photolib import answers, db, triage_api
     from photolib.backup_target import TargetError
     from photolib.config import hosted_root, load
     from photolib.pipeline import backup_state
@@ -175,15 +189,18 @@ def main() -> int:
         print("There is no website to ask.")
         return 0
     try:
-        marks = fetch(config, library_key(root))
+        key = library_key(root)
+        marks = opened(key, blob) if (blob := fetch(config, MARKS)) else {}
+        said = answers.opened(key, blob) if (blob := fetch(config, answers.FILE)) else []
     except (TargetError, InvalidTag, OSError, ValueError) as exc:
         # The rest of Apply to grid does not need it, and the next one asks again.
-        print(f"The website could not be asked what was taken out there: {exc or type(exc).__name__}")
+        print(f"The website could not be asked what was said there: {exc or type(exc).__name__}")
         return 0
-    if marks is None:
-        print("Nothing was taken out on the website.")
+    if not marks and not said:
+        print("Nothing was taken out on the website, and nobody named.")
         return 0
 
+    @functools.cache  # one is enough for both
     def snapshot() -> None:
         # Named a second early: Apply to grid takes its own right after, and names go by the second.
         at = datetime.now(UTC) - timedelta(seconds=1)
@@ -194,7 +211,8 @@ def main() -> int:
         closing(db.connect(config.catalog_db, config.state_db, read_only=True)) as catalog,
     ):
         out, back = bring(state, catalog, marks, snapshot)
-    print(f"From the website: {out:,} taken out, {back:,} put back.")
+        print(f"From the website: {out:,} taken out, {back:,} put back.")
+        print(f"New answers about people from there: {answers.bring(state, catalog, said, snapshot):,}.")
     return 0
 
 
