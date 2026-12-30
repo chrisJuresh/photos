@@ -15,6 +15,13 @@ export const inApp = {
   app: () => native.version?.() ?? 1, // which the first does not say
   updates: () => native.updates?.() ?? null,
   allow: () => native.allow?.(),
+  /** One without `update` gives the phone's browser any address that is not the site's own, as it is without the "s". The
+   * server sends that on to the one with it. An address of Chrome's own never reaches the app. */
+  update() {
+    if (!native.update) location.assign(`${location.origin.replace("https:", "http:")}/app`);
+    else native.update?.();
+  },
+  byItself: () => Boolean(native.update),
   level: () => edgeOf(native.level()),
   choose: (edge) => native.keep(nameOf(edge)),
   lock: () => native.lock(),
@@ -24,7 +31,7 @@ export const inApp = {
     if (!native.version && who && this.level()) native.keep("0");
   },
 
-  /** It says how far it is with `photosapp`, as `{state, done, total}`. */
+  /** It says how far it is with `photosapp`, as `{state, done, total}`, and `{updating}` of `update`. */
   follow(show) {
     window.addEventListener("photosapp", (event) => show(/** @type {CustomEvent} */ (event).detail));
     show(JSON.parse(native.told()));
