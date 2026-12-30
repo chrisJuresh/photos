@@ -547,6 +547,31 @@ def test_a_newer_app_is_offered_to_whoever_has_none_or_an_older_one(phone, galle
     assert phone.do("keep", level="384")["state"] == "kept"  # which an app of any version still can
 
 
+def test_a_newer_app_is_noticed_by_a_page_that_was_open_already(phone, gallery):
+    assert phone.do("offers")["app"] == 0
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x03PK"))
+    is_it = phone.way == "app"
+    said = phone.do("offers")
+    assert (said["app"], said["latest"]) == ((0, 3) if is_it else (3, 0))
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x04PK"))
+    said = phone.do("offers")
+    assert (said["app"], said["latest"]) == (4, 0)
+
+
+def test_the_app_is_updated_when_asked(phone, gallery):
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x04PK"))
+    phone.do("open")
+    assert phone.do("offers")["byItself"] is (phone.way == "app")
+    if phone.way == "browser":
+        return  # it has a link
+    said = phone.do("update")
+    if phone.way == "app":
+        assert (said["got"], said["updating"]) == (None, "failed")  # as the one here always does
+    else:  # which cannot, and has the phone's browser fetch it
+        assert re.fullmatch("http://[^/]+/app", said["got"])
+        assert said["updating"] == ""
+
+
 def test_an_app_that_can_is_let_update_itself(phone, gallery):
     assert phone.do("offers")["updates"] is None  # an account, which the server has no app for
     (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x03PK"))

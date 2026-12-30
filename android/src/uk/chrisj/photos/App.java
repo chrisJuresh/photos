@@ -438,18 +438,22 @@ public final class App extends Application {
         }
     }
 
-    /** Installs the one that is here, as the owner has asked for it. What it gives is Android's own question. */
-    void install(Consumer<Intent> ask) {
+    /** Installs one, as the owner has asked for it: the one that is here, or with `fetch` the server's, by whatever
+     * connection there is. What `ask` is given is Android's own question. */
+    void install(boolean fetch, Consumer<Intent> ask) {
         new Thread(() -> {
+            String came = "failed"; // unless it is installed, which ends this process
             updating.lock();
             try {
                 Update later = new Update(this);
+                if (fetch) later.take(site(connectivity().getActiveNetwork(), false, this::session).get("/app", new Halt()));
                 if (!later.here()) return;
                 stop(false);
                 running.lock();
                 try {
                     Intent question = later.install(() -> true);
                     if (question != null) ask.accept(question);
+                    came = "";
                 } finally {
                     running.unlock();
                 }
@@ -457,6 +461,7 @@ public final class App extends Application {
                 Log.w("photos", refused);
             } finally {
                 updating.unlock();
+                if (fetch) page.accept("{\"updating\":\"" + came + "\"}");
             }
             sync();
         }, "install").start();

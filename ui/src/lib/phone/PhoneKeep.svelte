@@ -4,7 +4,7 @@
   import { bytes } from "../api.js";
   import { FULL } from "../kept.js";
 
-  let { keeping, onkeep, onlook, onallow } = $props();
+  let { keeping, onkeep, onlook, onallow, onupdate } = $props();
 
   onMount(() => onlook());
 
@@ -35,6 +35,13 @@
       kept: keeping.closed ? "All here. New photos are added on Wi-Fi." : "All here. New photos are added when you open the app.",
     }[keeping.state] ?? "",
   );
+  const how = $derived(
+    keeping.updating === "failed"
+      ? "That did not work. Try again"
+      : keeping.byItself
+        ? `Installs version ${keeping.app}, then open it again`
+        : `Downloads version ${keeping.app} in your browser`,
+  );
 </script>
 
 <div class="keep" data-col>
@@ -62,15 +69,19 @@
       <p>{said}</p>
     </div>
   {/if}
+  {#if keeping.app && keeping.closed}
+    <button class="item own" data-item disabled={keeping.updating === "working"} onclick={() => onupdate()}>
+      <span class="name">{keeping.updating === "working" ? "Updating…" : "Update this app"}<small>{how}</small></span>
+    </button>
+  {/if}
   {#if keeping.updates === false}
     <button class="item own" data-item onclick={() => onallow()}>
       <span class="name">Let this app update itself<small>Android asks you to allow it, once</small></span>
     </button>
-  {:else if keeping.app && keeping.updates}
-    <p class="quiet">A newer version of this app installs itself a while after you close it.</p>
-  {:else if keeping.app && keeping.closed}
-    <p class="quiet">There is a newer version of this app. Open this site in Chrome to get it, and install it over this one.</p>
-  {:else if keeping.app}
+  {/if}
+  {#if keeping.latest}
+    <p class="quiet">This app is up to date, at version {keeping.latest}.</p>
+  {:else if keeping.app && !keeping.closed}
     <a class="item own" href="/app" download data-item>
       <span class="name">Get the Android app<small>It brings photos in with the app closed</small></span>
     </a>

@@ -87,18 +87,21 @@ public final class Shell extends Activity {
         });
         app.tell(state -> run("dispatchEvent(new CustomEvent('photosapp',{detail:" + state + "}))"));
         if (saved == null || web.restoreState(saved) == null) web.loadUrl(Built.ORIGIN + "/");
-        if (saved == null) install(getIntent());
+        if (saved == null) asked(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        install(intent);
+        asked(intent);
     }
 
-    private void install(Intent intent) {
-        if (!INSTALL.equals(intent.getAction())) return;
-        app.install(question -> runOnUiThread(() -> {
+    private void asked(Intent intent) {
+        if (INSTALL.equals(intent.getAction())) install(false);
+    }
+
+    private void install(boolean fetch) {
+        app.install(fetch, question -> runOnUiThread(() -> {
             if (!isDestroyed()) startActivity(question);
         }));
     }
@@ -248,6 +251,12 @@ public final class Shell extends Activity {
         @JavascriptInterface
         public boolean updates() {
             return app.updates();
+        }
+
+        /** Fetches the later version there is and installs it, now. `photosapp` says if that came to nothing. */
+        @JavascriptInterface
+        public void update() {
+            install(true);
         }
 
         /** Android's own page, on which the owner allows that. */

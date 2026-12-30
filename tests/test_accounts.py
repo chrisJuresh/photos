@@ -118,9 +118,14 @@ def test_the_app_is_for_the_owner(site):
     assert answer.getheader("Content-Disposition") == 'attachment; filename="photos-3.apk"'
     assert "no-store" in answer.getheader("Cache-Control")
     assert told(site, site.owner, "/api/pictures")["app"] == {"version": 3, "bytes": 12}
-    assert site.ask("GET", "/app").status == 401
+    assert told(site, site.owner, "/api/mark")["app"] == 3
+    signed_out = site.ask("GET", "/app")  # which the app before version 5 has the phone's browser open
+    assert (signed_out.status, signed_out.getheader("Location"), signed_out.body) == (303, "/login", b"")
+    plain = site.ask("GET", "/app", cookie=site.owner, X_Forwarded_Proto="http")
+    assert (plain.status, plain.getheader("Location")) == (303, f"{ORIGIN}/app")
     assert site.ask("GET", "/app", cookie=cookie).status == 403
     assert "app" not in told(site, cookie, "/api/pictures")
+    assert "app" not in json.loads(site.ask("GET", "/api/mark", cookie=cookie, X_Who="1").body)
 
 
 def test_it_is_not_told_who_else_is_in_them(site):
