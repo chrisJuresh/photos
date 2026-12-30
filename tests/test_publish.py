@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import io
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -250,24 +252,78 @@ def test_the_server_is_sent_how_to_run_the_site_as_linux_reads_it():
     assert not any(b"\r" in path.read_bytes() for path in files.values())
 
 
-def test_the_newest_app_goes_sealed_and_nothing_else_does(library, tmp_path):
+def android_build():
+    spec = importlib.util.spec_from_file_location("android_build", publish.ANDROID / "build.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_what_goes_into_the_app_is_a_version_of_its_own():
+    """Phones only take a later one. `android/README.md` says what to do about this."""
+    build = android_build()
+    assert json.loads(build.MADE.read_text("utf-8")) == {"version": build.VERSION, "parts": build.parts()}
+
+
+def test_a_version_that_was_signed_is_never_made_of_anything_else(tmp_path, monkeypatch):
+    build = android_build()
+    monkeypatch.setattr(build, "MADE", tmp_path / "made.json")
+    build.MADE.write_text(json.dumps({"version": build.VERSION, "parts": "something else"}), "utf-8")
+    (tmp_path / f"photos-{build.VERSION}.apk").write_bytes(b"PK")
+    with pytest.raises(SystemExit):
+        build.record(tmp_path)
+    monkeypatch.setattr(build, "VERSION", build.VERSION + 1)
+    build.record(tmp_path)
+    (tmp_path / f"photos-{build.VERSION}.apk").write_bytes(b"PK")  # by a branch that had the same number
+    (tmp_path / f"photos-{build.VERSION}.parts").write_text("something else", "utf-8")
+    with pytest.raises(SystemExit):
+        build.record(tmp_path)
+    (tmp_path / f"photos-{build.VERSION}.parts").write_text(build.parts(), "utf-8")
+    build.record(tmp_path)
+    assert json.loads(build.MADE.read_text("utf-8")) == {"version": build.VERSION, "parts": build.parts()}
+
+
+def test_the_app_goes_sealed_and_never_in_place_of_a_later_one(library, tmp_path, monkeypatch, capsys):
     config, _ = library
+    monkeypatch.setattr(publish, "ANDROID", tmp_path / "source")
+    publish.ANDROID.mkdir()
+    of = lambda version: (publish.ANDROID / "made.json").write_text(json.dumps({"version": version, "parts": f"of {version}"}), "utf-8")  # noqa: E731
     target = LocalTarget(tmp_path / "data")
     key = publish.library_key(hosted_root(config.catalog_db), make=True)
     folder = tmp_path / "android"
     folder.mkdir()
     (folder / "photos.p12").write_bytes(b"the signing key")
     (folder / "photos.apk").write_bytes(b"which version is this")
-    with pytest.raises(publish.PublishRefused):
+    of(10)
+    with pytest.raises(publish.PublishRefused):  # there is no `build.py` there to make it
         publish.send_app(config, target)
     for version in (2, 9, 10):
         (folder / f"photos-{version}.apk").write_bytes(b"PK version %d" % version)
+        (folder / f"photos-{version}.parts").write_text("of another branch", "utf-8")
+    with pytest.raises(publish.PublishRefused):
+        publish.send_app(config, target)
+    for version in (2, 9, 10):
+        (folder / f"photos-{version}.parts").write_text(f"of {version}", "utf-8")
+    of(9)
+    assert publish.send_app(config, target) == 9
+    of(10)
+    assert publish.send_app(config, target) == 10
+    of(2)
     assert publish.send_app(config, target) == 10
     assert set(target.list()) == {"app"}
     assert sealed.unseal(key, "app", target.read("app")) == b"\0\0\0\x0aPK version 10"
     assert b"PK" not in target.read("app")
     publish.run(config, target)
-    assert "app" in target.list()  # which a backup leaves alone
+    assert sealed.unseal(key, "app", target.read("app"))[:4] == b"\0\0\0\x0a"  # nor does a backup
+    capsys.readouterr()
+    of(11)
+    publish.run(config, target)
+    assert "Version 11 of the app is not made yet" in capsys.readouterr().out
+    (folder / "photos-11.apk").write_bytes(b"PK version 11")
+    (folder / "photos-11.parts").write_text("of 11", "utf-8")
+    target.publish("app", b"what was cut short, or sealed with another key")
+    publish.run(config, target)
+    assert sealed.unseal(key, "app", target.read("app")) == b"\0\0\0\x0bPK version 11"
 
 
 def test_only_its_own_pictures_can_be_deleted(tmp_path):

@@ -9,6 +9,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -34,6 +35,9 @@ import java.util.Map;
 
 /** The gallery's own page in a window. What it asks for is answered from the phone where that is kept. */
 public final class Shell extends Activity {
+    /** To be started with this is to install the later version that is here. */
+    static final String INSTALL = "uk.chrisj.photos.INSTALL";
+
     private App app;
     private WebView web;
     private View lost;
@@ -83,6 +87,20 @@ public final class Shell extends Activity {
         });
         app.tell(state -> run("dispatchEvent(new CustomEvent('photosapp',{detail:" + state + "}))"));
         if (saved == null || web.restoreState(saved) == null) web.loadUrl(Built.ORIGIN + "/");
+        if (saved == null) install(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        install(intent);
+    }
+
+    private void install(Intent intent) {
+        if (!INSTALL.equals(intent.getAction())) return;
+        app.install(question -> runOnUiThread(() -> {
+            if (!isDestroyed()) startActivity(question);
+        }));
     }
 
     @Override
@@ -94,6 +112,7 @@ public final class Shell extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        app.shown(true);
         web.onResume();
         app.notifications().cancel(App.TOLD);
         // The session ended meanwhile, which a page that was left open would not find out for minutes.
@@ -105,6 +124,7 @@ public final class Shell extends Activity {
     protected void onStop() {
         web.onPause();
         CookieManager.getInstance().flush(); // or an app that is ended may forget who signed in
+        app.shown(false);
         super.onStop();
     }
 
@@ -222,6 +242,19 @@ public final class Shell extends Activity {
         @JavascriptInterface
         public void lock() {
             app.leaving();
+        }
+
+        /** Whether a later version of the app installs itself. */
+        @JavascriptInterface
+        public boolean updates() {
+            return app.updates();
+        }
+
+        /** Android's own page, on which the owner allows that. */
+        @JavascriptInterface
+        public void allow() {
+            runOnUiThread(() -> startActivity(
+                    new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))));
         }
 
         /** How many things are open over the grid, which the back gesture closes before it leaves. */

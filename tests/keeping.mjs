@@ -184,6 +184,7 @@ const app = {
   whose: "",
   minded: "", // the session the server said whose it is
   locked: "", // the first version's: the session that was signed out of
+  allowed: false, // to install a later version of itself
   open: () => Boolean(net.cookie) && (first ? net.cookie !== app.locked : net.cookie === app.minded),
 };
 
@@ -254,7 +255,7 @@ function startApp() {
       if (!first) next(() => app.ask("key "));
     },
     over: () => {},
-    ...(first ? {} : { version: () => 2 }),
+    ...(first ? {} : { version: () => 3, updates: () => app.allowed, allow: () => void (app.allowed = true) }),
   }));
   root.all.set("pictures-160", new Folder()); // kept by the page before it knew of the app
 }
@@ -357,6 +358,7 @@ const doing = {
   look: () => keeper.resume(),
   /** The panel is opened. */
   offers: () => keeper.look(),
+  allow: () => (keeper.allow(), keeper.look()), // which the page does too when Android's own is closed
   net: (change) => void Object.assign(net, change),
   signIn: ({ cookie }) => void (net.cookie = cookie),
   /** As `App.svelte` and `api.js` do. */

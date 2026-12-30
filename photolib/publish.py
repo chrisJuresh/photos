@@ -4,7 +4,7 @@
     python -m photolib.publish --dry-run   say how much that is
     python -m photolib.publish password    choose the password, which signs everybody out
     python -m photolib.publish site        set the server up to run the releases of `main`
-    python -m photolib.publish app         the Android app, for the owner to get on a phone from the site
+    python -m photolib.publish app         the Android app, built if it is not yet, for the owner's phone to update itself
 
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
 `photolib.webpics`, a small picture of each face in them, a small catalogue, and then each photograph
@@ -28,8 +28,8 @@ import ctypes
 import hashlib
 import io
 import itertools
+import json
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -40,6 +40,8 @@ import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
 
 from photolib import answers, db, fullsize, mix, names, sealed, webpics
 from photolib.backup import Progress, _retry, _stamp
@@ -60,6 +62,7 @@ BELOW_NORMAL = 0x00004000
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEPLOY = REPO_ROOT / "deploy" / "hosted"
+ANDROID = REPO_ROOT / "android"
 
 
 class PublishRefused(RuntimeError):
@@ -379,6 +382,8 @@ def run(config: Config, target=None, *, dry_run: bool = False, sleep=time.sleep)
         f"{target}: {len(shas):,} photographs, {sent:,} pictures sent, {len(gone):,} taken off.",
         flush=True,
     )
+    if _retry(lambda: send_app(config, target, make=False), sleep) is None:
+        print(f"Version {app_file(config)[0]} of the app is not made yet: `python -m photolib.publish app`.", flush=True)
     if KEY_FILE not in remote:
         print("No password yet: `python -m photolib.publish password` sets one.", flush=True)
 
@@ -444,21 +449,35 @@ def _ask_password(config: Config) -> None:
 # --- the Android app ---------------------------------------------------------
 
 
-def newest_app(folder: Path) -> tuple[int, Path]:
-    """The latest version that `android/build.py` made to go on a phone, `photos-<version>.apk`."""
-    made = {int(found[1]): path for path in folder.glob("*.apk") if (found := re.fullmatch(r"photos-(\d+)\.apk", path.name))}
-    if not made:
-        raise PublishRefused(f"there is no photos-<version>.apk in {folder}; `python android/build.py` makes one")
-    return max(made.items())
+def app_file(config: Config) -> tuple[int, Path, bool]:
+    """The version of the app that this checkout has the source of, where it is once it was signed, and whether it was,
+    of that source: another branch may have had a version by the same number."""
+    made = json.loads((ANDROID / "made.json").read_text("utf-8"))
+    path = hosted_root(config.catalog_db).parent / "android" / f"photos-{made['version']}.apk"
+    of = path.with_suffix(".parts")
+    return made["version"], path, path.exists() and of.exists() and of.read_text("utf-8") == made["parts"]
 
 
-def send_app(config: Config, target=None) -> int:
-    """Its version, which goes in front of it."""
-    root = hosted_root(config.catalog_db)
-    key = library_key(root)
-    version, path = newest_app(root.parent / "android")
+def send_app(config: Config, target=None, *, make: bool = True) -> int | None:
+    """The version that is on the site then, which the phones that have an earlier one install themselves. It is in front of
+    the file. None is that this checkout's was never signed, which `make` has done now."""
+    key = library_key(hosted_root(config.catalog_db))
+    version, path, signed = app_file(config)
+    if not signed:
+        if not make:
+            return None
+        if subprocess.run([sys.executable, ANDROID / "build.py"], check=False).returncode or not app_file(config)[2]:
+            raise PublishRefused("the app was not built")
     target = target or open_target(config.hosted_target)
     target.init()
+    there = 0
+    if APP_FILE in target.list():
+        try:
+            there = int.from_bytes(sealed.unseal(key, APP_FILE, target.read(APP_FILE))[:4], "big")
+        except (InvalidTag, ValueError):
+            pass  # no phone can have it either
+    if there >= version:  # an older checkout than the one that sent it
+        return there
     target.publish(APP_FILE, sealed.seal(key, APP_FILE, version.to_bytes(4, "big") + path.read_bytes()))
     return version
 
@@ -526,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             send_site(config)
             return 0
         if args.what == "app":
-            print(f"Version {send_app(config)} of the app is on the site, under the phone icon.")
+            print(f"Version {send_app(config)} of the app is on the site. Phones that have an earlier one install it themselves.")
             return 0
         problems = run(config, dry_run=args.dry_run)
     except (PublishRefused, TargetError, OSError, ValueError, sqlite3.Error) as exc:
