@@ -441,7 +441,7 @@
 
   .corner.beside,
   .corner.beside:is(:hover, :active):not(:disabled) {
-    right: 70px;
+    right: calc(var(--clear) + 67px);
   }
 
   .corner.away {
