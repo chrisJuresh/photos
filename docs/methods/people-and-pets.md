@@ -345,7 +345,7 @@ giant names the right animal first 82% of the time and the small one 72%.
 
 ## Not recorded
 
-- How long the bodies of step 3 took, and any of the downloads.
+- How long the bodies of step 2 took, and any of the downloads.
 - What the pets layer scores when it is taught on crops from 0.05.
 - The time SigLIP2-giant alone took over the crops of the comparison.
 - How `CLEAR`, `FACE`, `PET`, `MOSTLY` and the ends of the pet scales were narrowed down, beyond that

@@ -58,7 +58,7 @@ vault, and refuses to run without it.
 |---|---|---|---|
 | `looks` | `fingerprint`, `look` | Each photograph as one vector, its colours, its layout | Not recorded |
 | `people`, `faces` | `people`, `face` | Who is in it. See [people and pets](people-and-pets.md) | See there |
-| `taste` | `taste` | For the one on top. See [README.md](README.md) | See there |
+| `taste` | `taste` | For the one on top. See [covers](covers.md) | See there |
 | `details` | `detail` | Each photograph in parts, 32 numbers for each | Not recorded |
 | `matches` | `match_look`, `match_pair` | A larger vector, and how much of one is found in the other | 10 minutes for 23,551 photographs. About 380,000 pairs: 352,579 took 88 s in a trial; the first real run was slower, and its time was not recorded |
 | `edits` | `edit` | What was made from what | Not recorded |
@@ -172,9 +172,10 @@ From the third round the sheets were judged blind: nobody was told what the scor
 
 **Private photographs.** An agent sees what is on a sheet. Leave out anything that looks like a screen or a paper, and
 whatever the owner does not want seen (`photolib/hidden.py`). The script does both. The model that knows a screen is a
-small one made for `taste`, and it cannot be downloaded. Without it the script draws nothing unless you say
-`--unscreened`. Before that the owner has to go through the photographs and hide what no agent may see. Do not do it
-for them: looking is what this is there to prevent.
+small one made for `taste`, and it cannot be downloaded:
+[make it first](covers.md#keeping-screens-and-papers-off-the-sheets), which takes no judging. Without it the script draws nothing unless you say
+`--unscreened`. Before that the owner has to go through the photographs and
+[take out](README.md#keep-private-photographs-away-from-agents) what no agent may see. Do not do it for them: looking is what this is there to prevent.
 
 **The rounds:**
 
