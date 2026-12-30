@@ -42,7 +42,7 @@ AT_ONCE = 16  # stacks between two commits
 ROOM = 9 << 30  # of the card's memory, free
 
 
-def _levels(device: str, kind):
+def _levels(device: str):
     """Both halves of a byte as two of the sixteen numbers four bits stand for."""
     import torch
 
@@ -50,7 +50,7 @@ def _levels(device: str, kind):
         -1.0, -0.6961928, -0.5250731, -0.3949175, -0.2844414, -0.1847734, -0.0910500, 0.0,
         0.0795803, 0.1609302, 0.2461123, 0.3379152, 0.4407098, 0.5626170, 0.7229568, 1.0], device=device)
     byte = torch.arange(256, device=device)
-    return torch.stack((sixteen[byte >> 4], sixteen[byte & 15]), 1).to(kind)
+    return torch.stack((sixteen[byte >> 4], sixteen[byte & 15]), 1)
 
 
 class Chooser(judge.Judge):
@@ -66,7 +66,7 @@ class Chooser(judge.Judge):
             taste.model_file().with_name(MODEL_FILE), map_location=device, weights_only=True, mmap=True)
         self.kind = self.w["letters"].dtype
         self.w["visual.patch_embed.weight"] = self.w["visual.patch_embed.weight"].to(self.kind)
-        self.levels = _levels(device, self.kind)
+        self.levels = _levels(device)
 
     def _linear(self, value, name: str):
         """With what was taught added beside it: `a` and `b` are a small change to the matrix."""
@@ -74,8 +74,8 @@ class Chooser(judge.Judge):
 
         functional = torch.nn.functional
         if f"{name}.four" in self.w:
-            blocks = self.levels[self.w[f"{name}.four"].int()].view(-1, 64) * self.w[f"{name}.most"][:, None].to(self.kind)
-            weight = blocks.view(*self.w[f"{name}.shape"].tolist())
+            blocks = self.levels[self.w[f"{name}.four"].int()].view(-1, 64) * self.w[f"{name}.most"][:, None]
+            weight = blocks.view(*self.w[f"{name}.shape"].tolist()).to(self.kind)
         else:
             weight = self.w[f"{name}.weight"]
         out = functional.linear(value, weight, self.w.get(f"{name}.bias"))
