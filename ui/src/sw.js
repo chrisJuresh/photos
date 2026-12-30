@@ -248,7 +248,7 @@ async function look() {
     await dropExcept("shell-", [shellIn(build)]);
     if (had !== null) news.released = true;
   }
-  return { mark };
+  return { mark, who };
 }
 
 /** A check that no page asked for. Whichever is open hears of it, or is told when it asks. */
@@ -329,7 +329,7 @@ sw.addEventListener("fetch", (event) => {
   if (request.mode === "navigate" && pathname === "/") event.waitUntil(checkAndTell());
 });
 
-// `{ask: "check"}` is answered on the port it came with: `{mark, changed, released}`, `{signedOut}`
+// `{ask: "check"}` is answered on the port it came with: `{mark, who, changed, released}`, `{signedOut}`
 // or `{offline}`. A page is sent `{news: true}` when it had better ask, and
 // `{changed, released}` when another one has, and `{signedOut}`. `{kept: true}` is that `keeper.js` has
 // begun or dropped a size.

@@ -4,10 +4,12 @@
 // What is asked for is a size in pixels, or `FULL`: every photograph at that size and at every smaller one,
 // or 0 for none. It is brought in only while the page is open and never over mobile data, and it
 // goes on from where it stopped. Afterwards each start fetches what is new and drops what has left
-// the gallery.
+// the gallery. In the Android app the photographs are the app's to keep, open or not, and only the lists
+// of them are fetched here: see `native.js`.
 
 import { apart } from "./apart.js";
-import { LISTED, atOnce, batches, nameOf, offers, owed, sizesOf } from "./kept.js";
+import { LISTED, atOnce, batches, edgeOf, nameOf, offers, owed, sizesOf } from "./kept.js";
+import { native } from "./native.js";
 import { NoRoom, dropSize, openSize, packsIn, remove, sizesKept, writeIndex, writePack } from "./packs.js";
 
 const KEY = "photos.keep";
@@ -18,22 +20,24 @@ const STALE = 5 * 60_000; // ms after which coming back to the page asks the ser
 const NOTED = 3000; // ms between writing down what has come; what comes in between is fetched again
 const LONG = 30e6; // bytes worth keeping the screen on for
 
-const wanted = () => Math.max(0, Number(localStorage.getItem(KEY)) || 0);
+const wanted = () => (native ? edgeOf(native.level()) : Math.max(0, Number(localStorage.getItem(KEY)) || 0));
 
 /** Whether this browser can keep anything: not on http, nor in some private windows. */
 export const canKeep = () => 
-  "serviceWorker" in navigator && "caches" in window && "createWritable" in (window.FileSystemFileHandle?.prototype ?? {});
+  "serviceWorker" in navigator &&
+  "caches" in window &&
+  (native !== null || "createWritable" in (window.FileSystemFileHandle?.prototype ?? {}));
 
 class Halted extends Error {}
 
 /**
  * `onState` is told what to show: `{level, offers, state, done, total}`, `state` being "" |
- * "working" | "wifi" | "offline" | "full" | "kept".
+ * "working" | "wifi" | "offline" | "full" | "kept", and `closed` that it goes on when this is closed.
  * `onSaid` is told what `sw.js` found: `{changed, released, signedOut}`.
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: wanted(), offers: null, state: "", done: 0, total: 0 };
+  const state = { level: wanted(), offers: null, state: "", done: 0, total: 0, closed: native !== null };
   let halt = new AbortController();
   let running = Promise.resolve();
   let checked = 0;
@@ -63,9 +67,11 @@ export function createKeeper({ onState, onSaid, views }) {
     const said = await ask();
     onSaid(said);
     if (said.signedOut) return;
+    // The first version of the app shows what it kept for the owner to whoever is signed in.
+    if (native && !native.version && said.who && wanted()) native.keep("0");
     if (!said.offline) return sync(said.mark);
     checked = 0; // nothing was learnt
-    if (wanted() && state.state !== "kept") show({ state: "offline" });
+    if (!native && wanted() && state.state !== "kept") show({ state: "offline" });
   }
 
   async function read(signal) {
@@ -84,14 +90,22 @@ export function createKeeper({ onState, onSaid, views }) {
     const { signal } = halt;
     waiting = false;
     // The app and a tab can both be open, and would throw out each other's packs.
-    const alone = () => navigator.locks.request("keep", { signal }, () => run(signal, mark));
+    const alone = () => navigator.locks.request("keep", { signal }, () => (native ? runNative : run)(signal, mark));
     running = running.then(alone).catch((error) => {
       if (signal.aborted) return;
+      if (native) return void (error instanceof Halted ? (waiting = true) : (timer = setTimeout(() => sync(mark), AGAIN)));
       const full = error instanceof NoRoom;
       show({ state: full ? "full" : error instanceof Halted ? "wifi" : "offline" });
       if (!full && !(error instanceof Halted)) timer = setTimeout(() => sync(mark), AGAIN);
     });
     return running;
+  }
+
+  async function runNative(signal, mark) {
+    if (signal.aborted) return;
+    native.sync();
+    for (const edge of await sizesKept()) await dropSize(edge); // from before the page knew of the app
+    if (wanted()) await listAll(signal, mark);
   }
 
   async function run(signal, mark) {
@@ -224,7 +238,8 @@ export function createKeeper({ onState, onSaid, views }) {
   return {
     /** `install` is whether to have `sw.js` here, where it may not be yet. */
     async start(install) {
-      show({});
+      if (native) window.addEventListener("photosapp", (event) => show(/** @type {CustomEvent} */ (event).detail));
+      show(native ? JSON.parse(native.told()) : {});
       navigator.serviceWorker.addEventListener("message", ({ data }) => (data.news ? check() : onSaid(data)));
       document.addEventListener("visibilitychange", goOn);
       window.addEventListener("online", goOn);
@@ -240,10 +255,11 @@ export function createKeeper({ onState, onSaid, views }) {
     look: () => (state.offers ? null : read().catch(() => {})),
     /** Keep this size and everything smaller, or 0 for nothing. */
     keep(level) {
-      localStorage.setItem(KEY, String(level));
+      if (native) native.keep(nameOf(level));
+      else localStorage.setItem(KEY, String(level));
       localStorage.removeItem(VIEWS_KEY);
-      if (level) navigator.storage?.persist?.(); // or a phone short of room may clear it
-      show({ level, state: level ? "working" : "" });
+      if (level && !native) navigator.storage?.persist?.(); // or a phone short of room may clear it
+      show({ level, ...(!native && { state: level ? "working" : "" }) });
       return worker() && level ? check() : sync();
     },
     /** After a sign-out that did not go through. */
@@ -252,6 +268,7 @@ export function createKeeper({ onState, onSaid, views }) {
      * they do if `sw.js` is there to lock them. */
     halt() {
       halt.abort();
+      if (navigator.onLine) native?.lock(); // without a connection nobody is signed out
       return wanted() > 0 && Boolean(worker());
     },
   };

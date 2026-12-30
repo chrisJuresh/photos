@@ -167,7 +167,7 @@ async function b() {
   if (s !== ((await l()).who ?? ""))
     return await at(s), b();
   const { mark: i, build: c, locked: o } = await l();
-  return o && m ? {} : (o && await f({ locked: !1 }), !o && i !== null && i !== a && (w.changed = !0), await ct(a), n !== c && await it(n) && (await f({ build: n }), await h("shell-", [p(n)]), c !== null && (w.released = !0)), { mark: a });
+  return o && m ? {} : (o && await f({ locked: !1 }), !o && i !== null && i !== a && (w.changed = !0), await ct(a), n !== c && await it(n) && (await f({ build: n }), await h("shell-", [p(n)]), c !== null && (w.released = !0)), { mark: a, who: s });
 }
 async function P() {
   try {
