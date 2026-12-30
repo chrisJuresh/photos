@@ -121,7 +121,7 @@ async function kt() {
 async function gt(t, a) {
   f++, L++;
   try {
-    await I(), (await z()).length && await w({ drop: !0 });
+    await I(), (await z()).length && await w({ locked: !0, drop: !0 });
     const e = await fetch(t);
     return e.ok && await j(a), e;
   } finally {

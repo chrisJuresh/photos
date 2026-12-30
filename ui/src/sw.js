@@ -156,7 +156,7 @@ async function leave(request, but) {
   leaving++;
   try {
     await shut();
-    if ((await sizesPlain()).length) await note({ drop: true });
+    if ((await sizesPlain()).length) await note({ locked: true, drop: true }); // `locked`, as a full phone is not to stop it
     const got = await fetch(request);
     if (got.ok) await lock(but);
     return got;

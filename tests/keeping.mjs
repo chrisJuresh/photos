@@ -111,7 +111,10 @@ class Store {
     this.all = new Map();
   }
   key = (what) => new URL(what.url ?? what, SITE).href;
-  put = async (what, answer) => void this.all.set(this.key(what), answer);
+  put = async (what, answer) => {
+    if (net.unsaid && this.key(what).endsWith("/known")) throw new Error("the phone is full");
+    this.all.set(this.key(what), answer);
+  };
   match = async (what) => this.all.get(this.key(what))?.clone();
   keys = async () => [...this.all.keys()].map((url) => new Request(url));
   delete = async (what) => this.all.delete(this.key(what));
@@ -125,6 +128,10 @@ const caches = {
   delete: async (name) => stores.delete(name),
   match: async (what, { cacheName }) => stores.get(cacheName)?.match(what),
 };
+
+const clock = performance.now.bind(performance);
+let ahead = 0;
+performance.now = () => clock() + (ahead += net.slow ?? 0); // `slow`: so many ms go by each time it is looked at
 
 const root = new Folder();
 const storage = { getDirectory: async () => root };
@@ -212,13 +219,15 @@ function startApp() {
     if (given.who !== who) return;
     await app.ask(`key ${given.key}`);
     app.minded = cookie;
-    app.drop = false;
   };
   const look = async () => {
     if (!app.open()) await mind();
     if (app.level === "0") return show("", 0, 0);
     if (!app.open()) return;
-    if (!first) await app.ask("seal");
+    if (!first) {
+      await app.ask("seal");
+      app.drop = false;
+    }
     show("working");
     const requests = net.online && net.wifi ? Math.min(net.many + 1, 1e6) : 0; // one is for what there is
     const cookie = net.cookie && `__Host-photos=${net.cookie}`;

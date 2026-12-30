@@ -395,6 +395,25 @@ def test_a_phone_that_is_nearly_full_loses_none_of_them(browser, gallery, spare)
     assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)} and gallery.many == []
 
 
+@pytest.mark.parametrize("spare", [400, 1200, 2500, 3200, 4000, 8000])
+def test_a_phone_that_is_slow_and_nearly_full_gives_up_in_the_end(browser, gallery, spare):
+    browser.do("keep", level="160")
+    browser.do("net", wifi=False)
+    browser.do("keep", level="384")
+    browser.do("old", edge=384, pictures={photo: f"384 of {photo}" for photo in gallery.photos})
+    browser.do("net", room=browser.do("held")["got"] + spare, slow=4000)
+    assert browser.do("open")["state"] != "sealing"
+    assert browser.here() == {edge: set(gallery.photos) for edge in (160, 384)}
+
+
+def test_a_full_phone_signs_out(browser, gallery):
+    browser.do("keep", level="160")
+    browser.do("old", edge=384, pictures={photo: f"384 of {photo}" for photo in gallery.photos})
+    browser.do("net", unsaid=True)
+    browser.do("signOut")
+    assert gallery.ask("GET", "/api/mark", cookie=gallery.last).status == 401
+
+
 def test_a_phone_with_no_room_at_all_loses_nothing_and_fills_no_further(browser, gallery):
     browser.do("keep", level="160")
     browser.do("net", wifi=False)

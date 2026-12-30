@@ -76,12 +76,11 @@ async function sealOver(key, signal, show) {
       let noted = performance.now();
       /** Removes those, once the index says that they are in the other place. How many it was. */
       const noteNow = async () => {
-        for (;;) {
+        for (let gaveUp = false; ; gaveUp = true) {
           const gone = over.splice(0);
           try {
             await write(size);
             await remove(folder, gone.map(({ pack }) => pack.name));
-            return gone.length;
           } catch (error) {
             const last = gone.pop();
             if (!(error instanceof NoRoom) || !last) throw error;
@@ -92,7 +91,10 @@ async function sealOver(key, signal, show) {
             if (!last.sealed) continue;
             size.packs.splice(size.packs.indexOf(last.sealed), 1);
             await remove(size.folder, [last.sealed.name]);
+            continue;
           }
+          if (gaveUp && !gone.length) throw new NoRoom("no room for a pack and the index"); // or it would be tried for ever
+          return gone.length;
         }
       };
       // One at a time, or an index from before another could come to stand in its place.

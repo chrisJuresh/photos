@@ -200,7 +200,7 @@ public final class App extends Application {
             if (since != locks) return Keeper.End.HALTED;
             kept.open(key);
             minded = digest(session);
-            notes.edit().putString("minded", minded).putString("key", Locker.close(key)).remove("drop").commit();
+            notes.edit().putString("minded", minded).putString("key", Locker.close(key)).commit();
         }
         return null;
     }
@@ -305,6 +305,7 @@ public final class App extends Application {
             long all = total;
             show("sealing", 0, 0);
             kept().sealOver(mine, (done, total) -> far("sealing", done, total, false));
+            notes.edit().remove("drop").commit(); // by a sign-out that did not get through: there is nothing left to drop
             show(was, here, all);
             return true;
         } catch (Kept.NoRoom full) {
