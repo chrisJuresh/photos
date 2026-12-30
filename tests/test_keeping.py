@@ -212,7 +212,7 @@ def test_the_small_ones_come_many_at_once_as_from_the_server(phone, gallery):
 
 
 def test_the_lists_are_kept_too(phone, gallery):
-    listed = phone.get("/api/photos")
+    listed = gallery.ask("GET", "/api/photos", cookie=gallery.cookie()).body
     phone.do("keep", level="384")
     phone.do("net", online=False)
     assert json.loads(phone.get("/api/photos")) == json.loads(listed)
