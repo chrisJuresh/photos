@@ -32,8 +32,8 @@ Only the people a photograph is of count: a passer-by is too small in it to be o
 
 Among those that show everybody, the one on top is the one that beat the others when somebody
 compared them (`verdicts`: Opus's word, then Sonnet's, and the owner's old picks only where neither
-looked), and then the one `taste` scores highest. On the 100 stacks both looked at, that is the one
-Opus would have for 75 of the 85 it had a favourite in going by Sonnet and `taste` alone.
+looked), and then the one two models like best: `taste`, which scores each photograph by itself,
+and `covers`, which looks at the best of them together.
 
 Re-running is cheap and safe. It rewrites `stack` in one transaction and never touches
 the owner's own corrections in `state.stack_fix` and `state.stack_cover`. The stackings
@@ -52,7 +52,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from photolib import best, db, details, edits, judge, looks, matches, people, style, taste, together, verdicts
+from photolib import best, covers, db, details, edits, judge, looks, matches, people, style, taste, together, verdicts
 from photolib.config import Config, load
 
 # How alike two groups must be to merge, as log-odds, and how much of that is the average of
@@ -623,6 +623,37 @@ def keeping(
         keeping(rest, held, shown, found, answers, known) if rest else [])
 
 
+def shortlists(
+    scores: np.ndarray, labels: np.ndarray, crowd: np.ndarray, able: np.ndarray
+) -> list[tuple[list[int], list[int]]]:
+    """Of each stack, the best few of those that may go on top of it, and the rest of those."""
+    stacks: dict[int, list[int]] = {}
+    for index in able:
+        stacks.setdefault(int(labels[index]), []).append(int(index))
+    out = []
+    for stack in stacks.values():
+        most = max(crowd[index] for index in stack)
+        may = sorted((index for index in stack if crowd[index] == most), key=lambda index: (-scores[index], index))
+        if len(may) > 1:
+            out.append((may[:covers.MOST], may[covers.MOST:]))
+    return out
+
+
+def weigh(
+    scores: np.ndarray, names: list[str], lists: list[tuple[list[int], list[int]]], chosen: covers.Chosen
+) -> np.ndarray:
+    """The scores with what `covers` said of each shortlist added. The rest of its stack stays below it."""
+    weighed = scores.copy()
+    answers = chosen.among([[names[index] for index in shown] for shown, _ in lists])
+    for (shown, rest), answer in zip(lists, answers):
+        if answer is None:
+            continue
+        weighed[shown] += [answer[names[index]] for index in shown]
+        if rest:
+            weighed[shown] += max(0.0, scores[rest].max() + BEATEN - weighed[shown].min())
+    return np.minimum(weighed, RAISED)
+
+
 def raised(scores: np.ndarray, contests: list[tuple[int, list[int]]]) -> np.ndarray:
     """The scores with the winners of each `(loser, winners)` above the loser and in the order they
     were in. One raised may have beaten another, so it is gone over again; a few that beat each
@@ -649,6 +680,7 @@ def assign(
     matched: matches.Found | None = None,
     judged: judge.Judged | None = None,
     known: dict[str, np.ndarray] | None = None,
+    chosen: covers.Chosen | None = None,
 ) -> dict[str, list[tuple[str, str, float]]]:
     """`{level: [(sha256, stack, score)]}` for every photograph `_PHOTOS` returned.
 
@@ -656,7 +688,8 @@ def assign(
     many of its people, go up until they are above it. So they do above a copy of it, which nobody
     was shown. Going up and not down keeps them above everything `taste` put below it, too.
     `parts` is `details.read`, `said` is `together.pairs`, `made` is `edits.read`, `matched`
-    is what `matches` found, `judged` answers what is left open, and `known` is `faces.known`.
+    is what `matches` found, `judged` answers what is left open, `known` is `faces.known`, and
+    `chosen` looks at the best of each stack together.
     """
     if not photos:
         return {level: [] for level in LEVELS}
@@ -711,6 +744,8 @@ def assign(
     looks_alike = look_alike(
         names, np.where(alone, -1, days), times, vectors, colours, layouts, detail, wide, said or {},
         matched, judged)
+    if judged:
+        judged.close()  # it has answered, and `chosen` needs its memory
 
     result = {}
     held, shown_before = np.arange(len(photos)), np.zeros(len(photos))
@@ -729,7 +764,9 @@ def assign(
             here = [one for one in sorted(winners) if labels[one] == labels[loser] and crowd[one] >= crowd[loser]]
             if here:
                 contests.append((loser, here))
-        liked = raised(scores, contests)
+        weighed = scores if chosen is None else weigh(
+            scores, names, shortlists(scores, labels, crowd, np.flatnonzero(~alone & (behind == 0) & ~np.isnan(tasted))), chosen)
+        liked = raised(weighed, contests)
         earliest: dict[int, str] = {}
         for index in whole:  # photos are in capture order
             earliest.setdefault(int(labels[index]), names[index])
@@ -758,7 +795,7 @@ def store(conn: sqlite3.Connection, assigned: dict[str, list[tuple[str, str, flo
 def run(
     config: Config | None = None, *, finder=people.load_finder, taster=taste.load_taster,
     reader=details.load_encoder, seer=best.load_seer, matcher=matches.load_matcher,
-    judge_loader=judge.load_judge, facer=None, **fill
+    judge_loader=judge.load_judge, chooser=covers.load_chooser, facer=None, **fill
 ) -> int:
     from photolib import faces  # it reads this module
 
@@ -792,13 +829,16 @@ def run(
             _PHOTOS, (looks.MODEL, looks.MODEL_VERSION, looks.VERSION)
         ).fetchall()
         labels = verdicts.path(config)
-        with closing(judge.Judged(conn, config.substrate_root, judge_loader)) as judged:
+        with (closing(judge.Judged(conn, config.substrate_root, judge_loader)) as judged,
+              closing(covers.Chosen(conn, config.substrate_root, chooser)) as chosen):
             assigned = assign(
                 photos, verdicts.beaten(conn, verdicts.read(labels)), details.read(conn),
                 together.pairs(conn, together.read(labels)), edits.read(conn), matches.Found(conn), judged,
-                faces.known(conn))
+                faces.known(conn), chosen)
         print(f"asked the vision model about {judged.asked:,} pairs"
               + (f", and {judged.missed:,} are left for the next run" if judged.missed else ""))
+        print(f"weighed up {chosen.asked:,} stacks"
+              + (f", and {chosen.missed:,} are left for the next run" if chosen.missed else ""))
         store(conn, assigned)
         for level, rows in assigned.items():
             print(f"{level:9} {len(rows):,} photographs in {len({r[1] for r in rows}):,} tiles")

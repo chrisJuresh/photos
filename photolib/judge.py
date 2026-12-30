@@ -69,6 +69,8 @@ def prepare(path: Path) -> np.ndarray | None:
 class Judge:
     """The network. `look` turns photographs of one shape into tokens, `ask` compares pairs."""
 
+    seeing, deep = SEEING, DEEP
+
     def __init__(self, device: str = "cuda") -> None:
         import torch
 
@@ -154,7 +156,7 @@ class Judge:
             learned, cos, sin = self._places(down, across)
             value = value + learned
             deep = []
-            for layer in range(SEEING):
+            for layer in range(self.seeing):
                 name = f"visual.blocks.{layer}"
                 q, k, v = self._linear(self._layer_norm(value, f"{name}.norm1"), f"{name}.attn.qkv").view(
                     count, -1, 3, SEEING_HEADS, value.shape[2] // SEEING_HEADS).permute(2, 0, 3, 1, 4)
@@ -163,7 +165,7 @@ class Judge:
                 value = value + self._linear(each, f"{name}.attn.proj")
                 each = self._linear(self._layer_norm(value, f"{name}.norm2"), f"{name}.mlp.linear_fc1")
                 value = value + self._linear(functional.gelu(each, approximate="tanh"), f"{name}.mlp.linear_fc2")
-                if layer in DEEP:
+                if layer in self.deep:
                     deep.append(self._merge(value, f"visual.deepstack_merger_list.{len(deep)}", True))
             return torch.stack([self._merge(value, "visual.merger", False), *deep], 1).cpu()
 
@@ -299,19 +301,22 @@ class Apart:
         self.pool.kill_workers()
 
 
-def load_judge() -> Apart | None:
-    """The network, or None where its weights or the room for it are missing."""
-    if not taste.model_file().with_name(MODEL_FILE).is_file():
-        return None
+def room(weights: str, free: int) -> bool:
+    """Whether these weights are here, and this much of the card's memory for them."""
+    if not taste.model_file().with_name(weights).is_file():
+        return False
     import torch
 
     try:
         torch.cuda.empty_cache()  # what the networks before this one are done with
-        if not torch.cuda.is_available() or torch.cuda.mem_get_info()[0] < ROOM:
-            return None
+        return torch.cuda.is_available() and torch.cuda.mem_get_info()[0] >= free
     except RuntimeError:  # the card is lost to this process
-        return None
-    return Apart()
+        return False
+
+
+def load_judge() -> Apart | None:
+    """The network, or None where its weights or the room for it are missing."""
+    return Apart() if room(MODEL_FILE, ROOM) else None
 
 
 class Judged:

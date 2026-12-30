@@ -16,7 +16,7 @@ from conftest import file_version, table_names
 
 from photolib import db, migrate
 
-LATEST = 28
+LATEST = 29
 STATE_TABLES = {"schema_version", "triage_rule", "triage_override", "stack_fix", "stack_cover", "import_choice",
                 "person", "face_said", "face_not", "face_friend", "sqlite_sequence"}
 
@@ -55,6 +55,7 @@ def test_applies_from_empty(pair):
         "match_look",
         "match_pair",
         "judged",
+        "chosen",
         "edit",
         "taste",
         "best",
