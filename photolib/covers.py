@@ -37,7 +37,7 @@ CHUNK = 64  # words the memory takes at once
 TURNED = 64  # of a head's numbers, that say where a word is
 THETA = 10_000_000.0
 DOWN, ACROSS = slice(1, 33, 3), slice(2, 30, 3)  # of the frequencies, which say where in a photograph
-SPREAD = 1.0  # how far apart its answers in one stack usually are; `taste` stores its own so that it is 1
+SPREAD = 2.3  # how far apart its answers in one stack usually are; `taste` stores its own so that it is 1
 AT_ONCE = 16  # stacks between two commits
 ROOM = 9 << 30  # of the card's memory, free
 
