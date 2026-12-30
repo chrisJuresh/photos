@@ -146,7 +146,7 @@ def _say(text: str) -> None:
     print(text, flush=True)
 
 
-def _retry(action: Callable[[], None], sleep: Callable[[float], None]) -> None:
+def _retry[T](action: Callable[[], T], sleep: Callable[[float], None]) -> T:
     """Run `action` again after a lost connection, a few times."""
     for wait in RETRY_WAITS:
         try:

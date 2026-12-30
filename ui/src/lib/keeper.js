@@ -23,6 +23,9 @@ import { NoRoom } from "./packs.js";
  * @property {(edge: number) => void} choose
  * @property {() => number} app which version of the Android app this is: 0 for a browser that could have it, and Infinity
  *   where it is of no use
+ * @property {() => boolean | null} [updates] whether a later version of the app installs itself: not until the owner has let
+ *   it, and null is that this one cannot
+ * @property {() => void} [allow] has the owner asked to let it
  * @property {(show: (change: object) => void) => void} [follow] has it say itself how far it is. Else that is said
  *   here, and by `settle`
  * @property {() => void} [lock] somebody signs out. In a browser `sw.js` sees to it
@@ -46,21 +49,22 @@ export const canKeep = () => "serviceWorker" in navigator && "caches" in window 
 class Halted extends Error {}
 
 /**
- * `onState` is told what to show: `{level, offers, app, state, done, total}`, `app` being the version of the Android
- * app there is to get if this is not it, `state` being "" |
+ * `onState` is told what to show: `{level, offers, app, updates, state, done, total}`, `app` being the version of the Android
+ * app there is to get if this is not it, `updates` as the store's, `state` being "" |
  * "working" | "wifi" | "offline" | "full" | "kept", `closed` that it goes on when this is closed, and
  * `sealed` that they are encrypted, which the first two versions of the app do not do.
  * `onSaid` is told what `sw.js` found: `{changed, released, signedOut}`.
  * `views` gives the requests whose answers are kept too, as lists that lead to one another.
  */
 export function createKeeper({ onState, onSaid, views }) {
-  const state = { level: store.level(), offers: null, app: 0, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
+  const state = { level: store.level(), offers: null, app: 0, updates: null, state: "", done: 0, total: 0, closed: store.goesOn, sealed: !store.goesOn || store.app() > 2 };
   let halt = new AbortController();
   let running = Promise.resolve();
   let key = null;
   let checked = 0;
   let timer = 0;
   let waiting = false;
+  let made = 0; // the version of the app that the server has for whoever is signed in
 
   const show = (change) => {
     Object.assign(state, change);
@@ -103,10 +107,13 @@ export function createKeeper({ onState, onSaid, views }) {
     if (!answer.ok) throw new Error(`/api/pictures ${answer.status}`);
     const told = await answer.json();
     const sizes = sizesOf(told);
-    const app = told.app?.version ?? 0;
-    show({ offers: offers(sizes), app: app > store.app() ? app : 0 });
+    made = told.app?.version ?? 0;
+    show({ offers: offers(sizes) });
+    showApp();
     return sizes;
   }
+
+  const showApp = () => made && show({ app: made > store.app() ? made : 0, updates: store.updates?.() ?? null });
 
   /** Bring what is kept in step with the server. One at a time: a later one replaces it. */
   function sync(mark = null) {
@@ -166,7 +173,9 @@ export function createKeeper({ onState, onSaid, views }) {
   }
 
   const goOn = () => {
-    if (document.hidden || !navigator.onLine) return;
+    if (document.hidden) return;
+    showApp(); // it may have been let update itself meanwhile
+    if (!navigator.onLine) return;
     if (waiting || state.state === "offline" || state.state === "wifi" || Date.now() - checked > STALE) check();
   };
 
@@ -188,7 +197,8 @@ export function createKeeper({ onState, onSaid, views }) {
       await check();
     },
     /** For the sizes, which are asked for when somebody looks. */
-    look: () => (state.offers ? null : read().catch(() => {})),
+    look: () => (state.offers ? showApp() : read().catch(() => {})),
+    allow: () => store.allow?.(),
     /** Keep this size and everything smaller, or 0 for nothing. */
     keep(level) {
       store.choose(level);
