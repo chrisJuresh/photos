@@ -7,13 +7,14 @@ fetches the photographs with the app closed, and keeps them in its own storage a
 - `Shell` is the screen. `App` is what goes on without it: whether the phone is signed in, when to fetch, the
   notifications. `Work` is what Android starts, on Wi-Fi only.
 - `Keeper` decides what to fetch and what has left the gallery, `Site` asks the site for it, and `Kept` is the
-  files, which answer the page's `/p/` and `/cards/` in the server's place. These are plain Java, which
+  files, which answer the page's `/p/` and `/cards/` in the server's place. `Sealed` encrypts each picture in them. These are plain Java, which
   `tests/test_android.py` runs against the real server with made-up photographs.
 - The page's half is `ui/src/lib/inapp.js`, by way of `native.js`.
 
 It needs Android 14. It has no libraries, no Gradle and no analytics. It is signed in with the page's own
 cookie, which it sends to the site it was built for and nowhere else. Signed out, it keeps the pictures and
-shows none of them. After a sign-in it asks the server whose session that is before it shows any. Somebody
+can open none of them: they are encrypted with a key from the site, which `Locker` holds by the phone's own keystore and
+signing out deletes. Versions 1 and 2 kept them as they were, and a later one encrypts those where they are. After a sign-in it asks the server whose session that is before it shows any. Somebody
 else's (`photolib/accounts.py`) has it delete them all first, as do "Nothing" on the phone's panel and removing
 the app.
 
