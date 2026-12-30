@@ -48,6 +48,7 @@ final class Site {
         asked.setUseCaches(false);
         asked.setRequestProperty("Cookie", session);
         asked.setRequestProperty("User-Agent", agent);
+        asked.setRequestProperty("X-Who", "1"); // that whose it is will be minded: see `WHO` in `hosted.py`
         halt.add(asked);
         try {
             int status = asked.getResponseCode();

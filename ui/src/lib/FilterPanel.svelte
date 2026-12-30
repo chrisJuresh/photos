@@ -8,7 +8,7 @@
   // are called and what they hold comes from `/api/facets`.
   import { count } from "./api.js";
   import { isOn, pick } from "./filters.js";
-  import { hosted } from "./pictures.js";
+  import { canTakeOut, hosted } from "./pictures.js";
 
   let {
     dimensions = [],
@@ -87,6 +87,8 @@
         <h2>{open.title}</h2>
         {#if open.name === "person" && !hosted}
           <button class="link" onclick={() => location.assign("/people")}>Name people</button>
+        {:else if open.name === "person" && canTakeOut}
+          <button class="link" onclick={() => location.assign("/accounts")}>Share</button>
         {/if}
         {#if chosen(open.name).length}
           <button class="link" onclick={() => onfilter(open.name, [])}>Clear</button>

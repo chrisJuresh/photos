@@ -364,6 +364,9 @@
               <button class="item" data-item onclick={() => location.assign("/people")}>
                 <span class="name">People</span>
               </button>
+              <button class="item" data-item onclick={() => location.assign("/accounts")}>
+                <span class="name">Accounts</span>
+              </button>
             {/if}
             <button class="item" data-item onclick={() => onsignout()}>
               <span class="name">Sign out</span>

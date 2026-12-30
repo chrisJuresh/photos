@@ -6,7 +6,7 @@
 // anything is open over the grid, with `photosback`.
 
 /** What the app offers the page, or null in a browser: the `Page` in `Shell.java`.
- * @type {{told: () => string, level: () => string, keep: (level: string) => void, sync: () => void,
+ * @type {{told: () => string, version?: () => number, level: () => string, keep: (level: string) => void, sync: () => void,
  *   lock: () => void, over: (count: number) => void} | null} */
 export const native = /** @type {any} */ (globalThis).photosApp ?? null;
 

@@ -428,7 +428,8 @@ def _read_seen(prompt: str) -> str:
 def _ask_password(config: Config) -> None:
     print(
         f"At least {sealed.MIN_PASSWORD} characters. Four or five random words are strong and easy\n"
-        "to type on a phone. It shows while you type, and is wiped off the screen when you press Enter."
+        "to type on a phone. Not one you gave to an account: it would go on opening that account and nothing\n"
+        "else. It shows while you type, and is wiped off the screen when you press Enter."
     )
     password = _read_seen("New password: ")
     if len(password) < sealed.MIN_PASSWORD:

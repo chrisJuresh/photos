@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 TOOLS = Path.home() / "Android"  # where tools.ps1 puts them
-VERSION = 1  # one more for each that goes on the phone, which takes none but a later one
+VERSION = 2  # one more for each that goes on the phone, which takes none but a later one
 ORIGIN = "https://gallery.chrisj.uk"
 MIN_SDK, SDK, BUILD_TOOLS = 34, 36, "36.0.0"
 ALIAS = "photos"
@@ -73,7 +73,8 @@ def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None,
     built = work / "java/uk/chrisj/photos/Built.java"
     built.write_text(
         "package uk.chrisj.photos;\n\nfinal class Built {\n"
-        f'    static final String ORIGIN = "{origin}";\n    static final boolean DEBUG = {str(bool(trust)).lower()};\n}}\n',
+        f'    static final String ORIGIN = "{origin}";\n    static final boolean DEBUG = {str(bool(trust)).lower()};\n'
+        f"    static final int VERSION = {VERSION};\n}}\n",
         "utf-8")
     sources = [*(HERE / "src").rglob("*.java"), *(work / "java").rglob("*.java")]
     run(TOOLS / "jdk/bin/javac", "-encoding", "utf-8", "-Xlint:all,-serial", "-Werror", "--release", 17,

@@ -25,7 +25,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from photolib import hidden, taken_out
+from photolib import hidden, names, taken_out
 from photolib.config import load
 from photolib.grid import DEFAULT_PORT
 from photolib.rebuild import REPO_ROOT
@@ -158,6 +158,7 @@ def restore(
     if state_db.is_file():
         hidden.carry(state_db, incoming)
         taken_out.carry(state_db, incoming)
+        names.carry(state_db, incoming)
     try:
         incoming.replace(state_db)
     except PermissionError as exc:  # Windows, while anything has it open to read

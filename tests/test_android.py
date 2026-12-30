@@ -6,6 +6,7 @@ tried. The site it fetches from is the real one, over a made-up library.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -15,7 +16,7 @@ import pytest
 from client_js import call, needs_node
 from test_hosted import Site
 
-from photolib import hosted, sealed
+from photolib import accounts, hosted, sealed
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [ROOT / f"android/src/uk/chrisj/photos/{name}.java" for name in ("Kept", "Keeper", "Site", "Halt")]
@@ -304,3 +305,23 @@ def test_an_answer_cut_short_is_not_taken_for_photographs_that_are_missing(phone
     monkeypatch.setattr(hosted.HostedHandler, "_cards", short)
     assert bring(phone, gallery, level=160).startswith("OFFLINE")
     assert not phone.packs(160)
+
+
+def test_it_says_that_nothing_is_left_once_everything_was_dropped(phone, gallery):
+    assert phone.ask("empty") == "true"
+    bring(phone, gallery, level=384)
+    assert phone.ask("empty") == "false"
+    phone.ask("drop", 0)
+    assert phone.ask("empty") == "true"
+    phone.ask("reopen")
+    assert phone.picture(160, gallery.photos[1]) is None
+
+
+def test_the_server_tells_it_whose_the_session_is(phone, gallery):
+    """`App` opens what is kept by that answer, which an account gets only if it says it minds."""
+    them = accounts.Account("ab" * 8, "Them", [1], False, "2026-12-30")
+    accounts.save(gallery.out, gallery.key, them, "kavu-mote-sipa-ruba")
+    entered = gallery.sign_in("kavu-mote-sipa-ruba").getheader("Set-Cookie").split(";")[0]
+    origin = f"http://127.0.0.1:{gallery.server.server_address[1]}"
+    assert json.loads(phone.ask("get", origin, SESSION % gallery.cookie(), "/api/mark"))["who"] == ""
+    assert json.loads(phone.ask("get", origin, entered, "/api/mark"))["who"] == them.id

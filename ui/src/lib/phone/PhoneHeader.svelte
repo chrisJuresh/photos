@@ -11,6 +11,7 @@
   import { chosen, offered } from "../filters.js";
   import { refract } from "../glass.js";
   import MixPanel from "../MixPanel.svelte";
+  import { canTakeOut } from "../pictures.js";
   import StackPanel from "../StackPanel.svelte";
   import WhoList from "../WhoList.svelte";
   import { current, set } from "../theme.js";
@@ -288,6 +289,8 @@
       {#if chips.length}
         <span class="match">{photos === null ? "" : many(photos, "photo")}</span>
         <button class="clear" onclick={() => onclear()}>Clear all</button>
+      {:else if canTakeOut}
+        <button class="clear" onclick={() => location.assign("/accounts")}>Accounts</button>
       {/if}
     </div>
     <div class="filters"><FilterPanel {dimensions} {filters} {onfilter} /></div>
