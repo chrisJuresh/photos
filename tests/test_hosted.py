@@ -610,6 +610,7 @@ def test_the_people_page_is_the_one_at_home(known):
     of = faces(known, cookie, person=known.ann)
     assert [one["s"] for one in of["faces"]] == known.shas[:3] and of["wrong"] == []
     assert len(faces(known, cookie, grp=5)["faces"]) == 2
+    assert of["faces"][0]["box"] == [0, 0, .1, .1]
     assert known.ask("GET", "/api/people/faces?person=x", cookie=cookie).status == 400
     # A picture of each, which on the disk says nothing.
     first = of["faces"][0]["id"]
@@ -620,6 +621,17 @@ def test_the_people_page_is_the_one_at_home(known):
     assert known.ask("GET", "/people").getheader("Location") == "/login"
     for path in ("/api/people", f"/api/people/faces?person={known.ann}", f"/f/{first}"):
         assert known.ask("GET", path).status == 401
+
+
+def test_a_site_published_before_it_was_told_where_a_face_is_still_lists_them(known):
+    conn = hosted.open_catalog(publish.catalogue(known.conn))
+    conn.execute("PRAGMA query_only = OFF")
+    for column in "xywh":
+        conn.execute(f"ALTER TABLE main.face DROP COLUMN {column}")
+    [ann, *_] = names.of(conn, person=known.ann)
+    assert set(ann) == {"id", "s", "level"}
+    assert all(set(face) == {"id", "s"} for face in names.of(conn, grp=5))
+    assert names.not_them(conn, known.ann) == []
 
 
 def test_every_answer_shows_at_once_and_is_kept_encrypted(known):

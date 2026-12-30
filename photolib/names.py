@@ -116,7 +116,7 @@ SHOWS = """CASE WHEN f.animal IS NULL THEN f.clear * min(f.h * 8, 1)
 
 
 def _shows(conn: sqlite3.Connection) -> str:
-    """The same, worked out already on the site on the server, which is not told where a face is."""
+    """The same, worked out already on the site on the server, which is not told all that it takes."""
     columns = _columns(conn)
     return "f.shows" if "shows" in columns else SHOWS if "clear" in columns else "NULL"
 
@@ -166,6 +166,16 @@ def groups(conn: sqlite3.Connection) -> list[dict]:
     return sorted(out, key=lambda one: (not one["friend"], -one["photos"], one["grp"]))
 
 
+def _where(conn: sqlite3.Connection) -> str:
+    """Where a face is in its photograph, as shares of it: nowhere on a site published before it was told."""
+    return "f.x, f.y, f.w, f.h" if "x" in _columns(conn) else "NULL, NULL, NULL, NULL"
+
+
+def _listed(face: int, sha256: str, *box: float | None) -> dict:
+    """A face for the People page, which rings it in its photograph."""
+    return {"id": face, "s": sha256} | ({} if None in box else {"box": [round(one, 4) for one in box]})
+
+
 def level(sure: float | None) -> str:
     """How a face came to be somebody's: `said` by the owner, or matched."""
     if sure is None:
@@ -177,24 +187,24 @@ def of(conn: sqlite3.Connection, *, person: int | None = None, grp: int | None =
     """Every face of somebody, the least sure first, or of an unnamed group, the vaguest first."""
     if person is not None:
         rows = conn.execute(f"""
-            SELECT w.id, w.sha256, w.sure, w.one FROM ({WHOSE}) AS w
-            JOIN main.photo AS p ON p.rep_sha256 = w.sha256 WHERE w.person = ?
+            SELECT w.sure, w.id, w.sha256, {_where(conn)} FROM ({WHOSE}) AS w
+            JOIN main.photo AS p ON p.rep_sha256 = w.sha256 JOIN main.face AS f ON f.id = w.id WHERE w.person = ?
             ORDER BY w.sure IS NULL, coalesce(w.one, 0), w.sure, w.id""", (person,))
-        return [{"id": face, "s": sha256, "level": level(sure)} for face, sha256, sure, _ in rows]
-    rows = conn.execute(f"SELECT f.id, f.sha256 {_UNNAMED} AND f.grp = ? ORDER BY f.clear, f.id", (grp,))
-    return [{"id": face, "s": sha256} for face, sha256 in rows]
+        return [{**_listed(*face), "level": level(sure)} for sure, *face in rows]
+    rows = conn.execute(f"SELECT f.id, f.sha256, {_where(conn)} {_UNNAMED} AND f.grp = ? ORDER BY f.clear, f.id", (grp,))
+    return [_listed(*face) for face in rows]
 
 
 def not_them(conn: sqlite3.Connection, person: int) -> list[dict]:
     """The faces taken for somebody that the owner said are not theirs, the latest first."""
-    rows = conn.execute("""
-        SELECT f.id, f.sha256 FROM state.face_not AS x
+    rows = conn.execute(f"""
+        SELECT f.id, f.sha256, {_where(conn)} FROM state.face_not AS x
         JOIN main.face AS f ON f.sha256 = x.sha256 AND f.spot = x.spot
         JOIN main.photo AS p ON p.rep_sha256 = f.sha256
         WHERE x.person = ? AND NOT EXISTS (  -- both can be there once two names are joined
           SELECT 1 FROM state.face_said AS s WHERE s.sha256 = x.sha256 AND s.spot = x.spot AND s.person = x.person)
         ORDER BY x.created_at DESC, f.id""", (person,))
-    return [{"id": face, "s": sha256} for face, sha256 in rows]
+    return [_listed(*face) for face in rows]
 
 
 def among(conn: sqlite3.Connection, photos: list[str]) -> list[dict]:

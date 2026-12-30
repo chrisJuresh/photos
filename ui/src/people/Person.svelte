@@ -1,8 +1,10 @@
 <script>
   // One named person: the faces taken for them, by how sure each is, to put right.
+  import { onDestroy, tick, untrack } from "svelte";
   import { api, count } from "../lib/api.js";
   import Faces from "./Faces.svelte";
-  import { flip, review, still, tidy } from "./people.js";
+  import Look from "./Look.svelte";
+  import { HOW, backTo, flip, review, still, tidy } from "./people.js";
 
   // `version` changes when something was answered or matched, and then the faces are read again.
   let { person, people, version, busy = false, onanswer, onfail } = $props();
@@ -58,8 +60,56 @@
   }
 
   // The marked ones stay marked, to be put right next.
-  const confirmed = (these) => onanswer({ action: "yes", person: person.id, faces: these });
+  const me = untrack(() => person.id); // this is made again for somebody else
+  const confirmed = (these) => onanswer({ action: "yes", person: me, faces: these });
+
+  // --- one at a time, each in its whole photograph --------------------------
+
+  let looking = $state.raw(null); // `{faces, at}`, as they were when it was opened
+  let sure = $state.raw(new Set()); // said there to be them, and not yet sent
+  let due = $state(false);
+
+  /** @param {any[]} these @param {any} [face] */
+  function look(these, face) {
+    looking = { faces: these, at: Math.max(0, face ? these.indexOf(face) : these.findIndex((one) => !wrong.has(one.id))) };
+  }
+
+  // A "no" is marked as a press marks it, as there is still who it is to be said. A "yes" leaves
+  // nothing to ask, so it is kept without another press, all of them at once.
+  function say(face, them) {
+    const id = face.id;
+    const known = rejected.some((one) => one.id === id);
+    if (wrong.has(id) !== (!them && !known)) wrong = flip(wrong, id);
+    if (right.has(id)) right = flip(right, id);
+    const send = them && face.level !== "said";
+    if (sure.has(id) !== send) sure = flip(sure, id);
+  }
+
+  async function keep() {
+    const these = sure;
+    if (these.size && (await confirmed([...these]))) sure = new Set([...sure].filter((id) => !these.has(id)));
+  }
+
+  $effect(() => {
+    if (!due || busy) return;
+    due = false;
+    untrack(keep);
+  });
+
+  async function close(face) {
+    looking = null;
+    due = true;
+    await tick();
+    backTo(face);
+  }
+
+  onDestroy(() => {
+    if (sure.size) confirmed([...sure]);
+  });
 </script>
+
+<!-- A phone may never come back to a page it has left. -->
+<svelte:document onvisibilitychange={() => document.hidden && (due = true)} />
 
 <header>
   {#if renaming}
@@ -96,7 +146,7 @@
       </button>
     {/if}
   </nav>
-  <p>Press the ones that are not {person.name}.</p>
+  <p>Press the ones that are not {person.name}. {HOW}</p>
 {/if}
 
 {#each parts as part (part.level)}
@@ -104,6 +154,7 @@
   <section id={part.level}>
     <div class="head">
       <h2>{part.title}</h2>
+      <button onclick={() => look(part.faces)}>One by one</button>
       {#if part.level !== "said"}
         <button disabled={busy || !unmarked.length} onclick={() => confirmed(unmarked)}>
           {unmarked.length < part.faces.length ? "The unmarked ones are right" : "These are all right"}
@@ -111,7 +162,7 @@
       {/if}
     </div>
     <p>{part.about}</p>
-    <Faces faces={part.faces} marked={wrong} word="not them" onpress={press} />
+    <Faces faces={part.faces} marked={wrong} word="not them" onpress={press} onlook={(face) => look(part.faces, face)} />
   </section>
 {/each}
 
@@ -126,8 +177,20 @@
       {/if}
     </div>
     <p>Taken for {person.name} until you said otherwise. Press any that are {person.name} after all.</p>
-    <Faces faces={rejected} marked={right} word="them after all" good onpress={(face) => (right = flip(right, face.id))} />
+    <Faces faces={rejected} marked={right} word="them after all" good onpress={(face) => (right = flip(right, face.id))} onlook={(face) => look(rejected, face)} />
   </section>
+{/if}
+
+{#if looking}
+  <Look
+    faces={looking.faces}
+    at={looking.at}
+    ask="Is this {person.name}?"
+    known={person.face ? { id: person.face, name: person.name.split(" ")[0] } : null}
+    said={(face) => (wrong.has(face.id) ? false : sure.has(face.id) || face.level === "said" ? true : face.level ? null : right.has(face.id))}
+    onsay={say}
+    onend={close}
+  />
 {/if}
 
 {#if wrong.size}
