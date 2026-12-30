@@ -282,7 +282,7 @@ def test_only_opus_beats_the_models():
     assert ranked(photos) == {"p0": ["p1", "p2"]}
     others = [said(["p0", "p1", "p2"], ["p1"], 3, "claude-sonnet-5-6"), said(["p0", "p1", "p2"], ["p1"], 3, "owner")]
     assert ranked(photos, *others) == {"p0": ["p1", "p2"]}
-    opus = said(["p0", "p1", "p2"], ["p2"], 1)
+    opus = said(["p0", "p1", "p2"], ["p2"], 1, "Opus 5.6")
     for given in ([*others, opus], [opus, *others]):
         assert ranked(photos, *given) == {"p2": ["p0", "p1"]}
 

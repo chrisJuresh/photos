@@ -1,12 +1,12 @@
 """Which photograph of several somebody thought should be on top of their stack.
 
-    python -m photolib.verdicts                  # how many there are, and which stacks have none
+    python -m photolib.verdicts                  # how many there are, and which stacks have none of Opus's
     python -m photolib.verdicts sheets <folder>  # a numbered picture of each of those, to be judged
     python -m photolib.verdicts take <folder> --judge <who>   # keep the answers left in it
 
 Each verdict is kept as it was given: the photographs shown, which were best, how surely, why,
 by whom and against which rubric. It is read as pairs, "this one beat that one", which stay
-true however photographs are grouped. `photolib.stacks` applies a pair wherever both are in one
+true however photographs are grouped. `photolib.stacks` applies one of Opus's wherever both are in one
 stack, so regrouping, new photographs and the levels never waste an answer.
 
 They are in `labels.sqlite3`, beside the catalog, because nothing can make them again.
@@ -138,9 +138,9 @@ def read(labels: Path) -> list[Verdict]:
 def outranks(judge: str) -> bool:
     """Whether its word counts for more than the models'. Only Opus's does: on stacks no model had
     seen, Opus agrees with itself more often than the models do with it, and they do so more often
-    than Sonnet or the owner's old sheets, which they learned from. Those are kept, to train on.
+    than Sonnet or the owner's old sheets. Those are kept all the same.
     A cover the owner chooses in the website is `state.stack_cover`, and beats all of this."""
-    return "opus" in judge
+    return "opus" in judge.lower()
 
 
 def beaten(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> dict[str, list[frozenset[str]]]:
@@ -171,7 +171,7 @@ def beaten(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> dict[str, l
 
 
 def unjudged(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> tuple[list[list[str]], int]:
-    """The stacks whose cover nobody has compared with the rest, likeliest covers first, and how
+    """The stacks whose cover Opus has not compared with the rest, likeliest covers first, and how
     many more were left out for looking like a screen or a paper.
 
     Only photographs that could be on top: those that show as many of its people as any.
@@ -182,7 +182,7 @@ def unjudged(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> tuple[lis
         "SELECT m.sha256, p.rep_sha256 FROM photo_member AS m JOIN photo AS p ON p.id = m.photo_id"))
     seen: dict[str, set[str]] = {}
     for verdict in verdicts:
-        shown = {tile.get(s, s) for s in verdict.shown}
+        shown = {tile.get(s, s) for s in verdict.shown} if outranks(verdict.judge) else ()
         for sha256 in shown:
             seen.setdefault(sha256, set()).update(shown)
     found = {
@@ -309,12 +309,12 @@ def run(argv: list[str] | None = None, config: Config | None = None) -> int:
     if args.command == "take":
         found, problems = answers(args.folder, args.judge, datetime.now(UTC).isoformat(timespec="seconds"))
         added = keep(path(config), found, [(args.folder / "RUBRIC.md").read_text(encoding="utf-8")])
-        print(*problems, f"kept {added:,} verdicts; `python -m photolib.stacks` applies them", sep="\n")
+        print(*problems, f"kept {added:,} verdicts; `python -m photolib.stacks` applies Opus's", sep="\n")
         return 0
     verdicts = read(path(config))
     with closing(db.connect(config.catalog_db, config.state_db, read_only=True)) as conn:
         wanted, left_out = unjudged(conn, verdicts)
-    print(f"{len(verdicts):,} verdicts; {len(wanted):,} stacks have a cover nobody has compared, and "
+    print(f"{len(verdicts):,} verdicts; {len(wanted):,} stacks have a cover Opus has not compared, and "
           f"{left_out:,} more look like a screen or a paper")
     if args.command == "sheets":
         print(f"{write_sheets(wanted, args.folder, config.substrate_root):,} sheets in {args.folder}")

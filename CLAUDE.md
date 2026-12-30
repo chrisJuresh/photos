@@ -100,7 +100,7 @@ read or to write.
 `labels.sqlite3`, beside the catalog, cannot either. It holds the owner's answers about which
 photographs belong together, which the weights in `stacks.py` were fitted to and nothing reads now,
 and the verdicts on which photograph should be on top and on which are of the same thing, the
-owner's and the agents', which every `photolib.stacks` applies as pairs, and what the owner put on
+owner's and the agents', which every `photolib.stacks` applies as pairs (on top, only Opus's), and what the owner put on
 Instagram with agents' marks. Copy a live database with SQLite's backup API or `VACUUM INTO`, never
 `cp`, which misses the WAL.
 
@@ -112,7 +112,7 @@ python -m photolib.migrate              # apply pending migrations
 python -m photolib.pipeline.group       # rebuild the tiles; the UI's Apply to grid runs this
 python -m photolib.stacks               # describe new photographs, find their faces and regroup the stacks
 python -m photolib.faces                # find the faces and pets in new photographs and match them to the names
-python -m photolib.verdicts             # which covers nobody has compared; `sheets` draws them to be judged
+python -m photolib.verdicts             # which covers Opus has not compared; `sheets` draws them to be judged
 python -m photolib.pack --dry-run       # the grid's textures and 768px pictures; the website keeps them up to date
 python -m photolib.taken_out            # bring home what was taken out and answered on the hosted site; Apply to grid runs it
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
