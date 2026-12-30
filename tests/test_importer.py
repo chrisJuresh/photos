@@ -41,7 +41,7 @@ class Library:
     def add(self) -> dict:
         return importer.add(
             self.conn, self.config, taster=lambda: None, seer=lambda: None, matcher=lambda: None,
-            judge_loader=lambda: None, reader=reader, facer=lambda conn, root: self.faces.append(root),
+            judge_loader=lambda: None, chooser=lambda: None, reader=reader, facer=lambda conn, root: self.faces.append(root),
             **MODELS)
 
     def bring_in(self, source: Path) -> dict:

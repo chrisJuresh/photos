@@ -1,10 +1,13 @@
-"""How good a cover each photograph would make, from a small model of the owner's taste.
+"""How good a cover each photograph would make, looked at by itself.
 
-A ConvNeXt that learned what four published quality models say of this library, and then which
-photograph Sonnet preferred in 2,223 of its stacks (`photolib.verdicts`). It never saw the 100
-stacks the owner judged: in the 38 where the owner had a favourite it picks it 79% of the time,
-where sharpness and exposure picked it 61%. The weights are this library's own and cannot be
-downloaded: they sit with the other models in torch hub's cache, and every backup sends them.
+SigLIP2 (so400m, 512px, Apache 2.0), taught on 4,905 public series of near-identical photographs
+and then on what Opus said of 2,696 stacks of this library. `covers` weighs its best few of each
+stack against each other, and says how often the two are right. The weights are this library's own
+and cannot be downloaded: they sit with the other models in torch hub's cache, and every backup
+sends them.
+
+The network it had before, a ConvNeXt (`network`), is what `best` and `style` see photographs
+through, and it still tells a screen or a paper (`screens`).
 
 Reads the 1536px substrates and the catalog, never the vault. Resumable, and only new
 photographs take any time. `photolib.stacks` runs it; it has no command of its own.
@@ -23,11 +26,15 @@ import numpy as np
 from photolib import looks
 from photolib.config import substrate_path
 
-VERSION = 1
+VERSION = 2
+COVER_FILE = "photolib_taste_2.pth"
+SQUARE = 512  # the whole frame, squeezed square
+PATCH, LAYERS, HEADS = 16, 27, 16
 MODEL_FILE = "photolib_taste_1.pth"
-SIDE = 384  # the whole frame, squeezed square
-OUTPUTS = 5  # what the four models would say, then the taste
-BATCH = 32
+SIDE = 384  # the same for the network before
+OUTPUTS = 5  # what four published models would say, then the taste there was
+BATCH = 16
+ROOM = 4 << 30  # of the card's memory, free
 WORKERS = 6
 PROGRESS_SECONDS = 30
 
@@ -82,13 +89,66 @@ def runner(model) -> Callable[[np.ndarray], np.ndarray]:
     return run
 
 
+def squeeze(rgb: np.ndarray) -> np.ndarray:
+    from PIL import Image
+
+    return np.asarray(Image.fromarray(rgb).resize((SQUARE, SQUARE), Image.BILINEAR))
+
+
+def sight(weights: dict, planes):
+    """What SigLIP2 with these `weights` makes of each photograph, as one number."""
+    import torch
+
+    functional = torch.nn.functional
+
+    def linear(value, name: str):
+        return functional.linear(value, weights[f"{name}.weight"], weights[f"{name}.bias"])
+
+    def norm(value, name: str, eps: float = 1e-6):
+        return functional.layer_norm(
+            value, value.shape[-1:], weights[f"{name}.weight"], weights[f"{name}.bias"], eps)
+
+    def attend(q, k, v):
+        q, k, v = (each.unflatten(-1, (HEADS, -1)).transpose(1, 2) for each in (q, k, v))
+        return functional.scaled_dot_product_attention(q, k, v).transpose(1, 2).flatten(2)
+
+    def think(value, name: str):
+        return linear(functional.gelu(linear(value, f"{name}.fc1"), approximate="tanh"), f"{name}.fc2")
+
+    value = functional.conv2d(planes, weights["patch_embed.proj.weight"], weights["patch_embed.proj.bias"], PATCH)
+    value = value.flatten(2).transpose(1, 2) + weights["pos_embed"]
+    for layer in range(LAYERS):
+        name = f"blocks.{layer}"
+        each = attend(*linear(norm(value, f"{name}.norm1"), f"{name}.attn.qkv").chunk(3, -1))
+        value = value + linear(each, f"{name}.attn.proj")
+        value = value + think(norm(value, f"{name}.norm2"), f"{name}.mlp")
+    value = norm(value, "norm")
+    asked = linear(weights["attn_pool.latent"].expand(len(value), -1, -1), "attn_pool.q")
+    whole = linear(attend(asked, *linear(value, "attn_pool.kv").chunk(2, -1)), "attn_pool.proj")
+    whole = (whole + think(norm(whole, "attn_pool.norm"), "attn_pool.mlp"))[:, 0]
+    seen = norm(torch.cat((whole.float(), value.float().mean(1)), 1), "judge.norm", 1e-5)
+    return linear(functional.gelu(linear(seen, "judge.head.0")), "judge.head.3")[:, 0]
+
+
 def load_taster() -> Callable[[np.ndarray], np.ndarray] | None:
-    """A batch of `prepare`d frames to their scores, or None where the weights are missing."""
-    model = network()
-    if model is None:
+    """A batch of `squeeze`d frames to their scores, or None where the weights are missing."""
+    path = model_file().with_name(COVER_FILE)
+    if not path.is_file():
         return None
-    run = runner(model)
-    return lambda frames: run(frames)[:, -1]
+    import torch
+
+    room = torch.cuda.is_available() and torch.cuda.mem_get_info()[0] > ROOM
+    device, kind = ("cuda", torch.float16) if room else ("cpu", torch.float32)
+    weights = {name: value.to(device, torch.float32 if name.startswith("judge.") else kind)
+               for name, value in torch.load(path, map_location="cpu", weights_only=True).items()}
+
+    def score(frames: np.ndarray) -> np.ndarray:
+        with torch.inference_mode():
+            planes = (torch.from_numpy(frames).to(device).permute(0, 3, 1, 2).float() / 127.5 - 1).to(kind)
+            both = sight(weights, planes) + sight(weights, planes.flip(3))
+        return (both / 2).cpu().numpy()
+
+    return score
 
 
 def screens() -> Callable[[np.ndarray], np.ndarray]:
@@ -113,12 +173,12 @@ def fill(
         return 0
     taste = taster()
     if taste is None:
-        print(f"covers go by sharpness and exposure: {MODEL_FILE} is not in torch hub's cache", flush=True)
+        print(f"covers go by sharpness and exposure: {COVER_FILE} is not in torch hub's cache", flush=True)
         return 0
 
     def read(sha256: str) -> np.ndarray | None:
         rgb = looks._read(substrate_path(substrate_root, sha256))
-        return None if rgb is None else prepare(rgb)
+        return None if rgb is None else squeeze(rgb)
 
     started = said = time.perf_counter()
     scored = 0

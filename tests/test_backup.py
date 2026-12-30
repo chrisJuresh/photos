@@ -168,6 +168,8 @@ class Site:
             "checkpoints/47534e2_face_recognition_sface_2021dec.onnx",
             "checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth",
             "checkpoints/photolib_taste_1.pth",
+            "checkpoints/photolib_taste_2.pth",
+            "checkpoints/photolib_covers_1.pth",
             "checkpoints/photolib_best_1.pth",
             "checkpoints/photolib_style_1.pth",
             "checkpoints/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth",
@@ -375,6 +377,7 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
     style = pytest.importorskip("photolib.style")
     matches = pytest.importorskip("photolib.matches")
     judge = pytest.importorskip("photolib.judge")
+    covers = pytest.importorskip("photolib.covers")
     faces = pytest.importorskip("photolib.faces")
     pets = pytest.importorskip("photolib.pets")
     assert set(backup.MODEL_FILES) == {
@@ -383,6 +386,8 @@ def test_the_weights_are_the_ones_the_stacking_pass_loads():
         f"checkpoints/{people.FACE_FILE}",
         f"checkpoints/{people.BODY_FILE}",
         f"checkpoints/{taste.MODEL_FILE}",
+        f"checkpoints/{taste.COVER_FILE}",
+        f"checkpoints/{covers.MODEL_FILE}",
         f"checkpoints/{best.MODEL_FILE}",
         f"checkpoints/{style.MODEL_FILE}",
         f"checkpoints/{matches.MODEL_FILE}",
