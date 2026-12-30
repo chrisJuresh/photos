@@ -61,13 +61,12 @@
 
   // The marked ones stay marked, to be put right next.
   const me = untrack(() => person.id); // this is made again for somebody else
-  const confirmed = (these) => onanswer({ action: "yes", person: me, faces: these });
+  const confirmed = (these, wait = false) => onanswer({ action: "yes", person: me, faces: these }, wait);
 
   // --- one at a time, each in its whole photograph --------------------------
 
   let looking = $state.raw(null); // `{faces, at}`, as they were when it was opened
   let sure = $state.raw(new Set()); // said there to be them, and not yet sent
-  let due = $state(false);
 
   /** @param {any[]} these @param {any} [face] */
   function look(these, face) {
@@ -86,30 +85,25 @@
   }
 
   async function keep() {
-    const these = sure;
-    if (these.size && (await confirmed([...these]))) sure = new Set([...sure].filter((id) => !these.has(id)));
+    const these = [...sure];
+    if (!these.length) return;
+    sure = new Set();
+    // Those that could not be kept go with the next.
+    if (!(await confirmed(these, true))) sure = new Set([...sure, ...these.filter((face) => !wrong.has(face))]);
   }
-
-  $effect(() => {
-    if (!due || busy) return;
-    due = false;
-    untrack(keep);
-  });
 
   async function close(face) {
     looking = null;
-    due = true;
+    keep();
     await tick();
     backTo(face);
   }
 
-  onDestroy(() => {
-    if (sure.size) confirmed([...sure]);
-  });
+  onDestroy(keep);
 </script>
 
 <!-- A phone may never come back to a page it has left. -->
-<svelte:document onvisibilitychange={() => document.hidden && (due = true)} />
+<svelte:document onvisibilitychange={() => document.hidden && keep()} />
 
 <header>
   {#if renaming}

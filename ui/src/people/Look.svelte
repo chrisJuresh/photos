@@ -39,6 +39,11 @@
   let pull = $state.raw({ x: 0, y: 0 }); // how far a finger has it from its place
   let eased = $state(false);
 
+  // One still on its way when the next was gone to says so all the same.
+  function shaped({ currentTarget: img }) {
+    if (img.isConnected) size = { w: img.naturalWidth, h: img.naturalHeight };
+  }
+
   const room = $derived({ w: width, h: height });
   const box = $derived(size && width && height ? fitted(size, room) : null);
   const longest = $derived(box ? Math.max(box.w, box.h) * devicePixelRatio : 0);
@@ -79,7 +84,7 @@
 
   function step(by) {
     const next = index + by;
-    if (next < 0 || next >= faces.length) return false;
+    if (taking || next < 0 || next >= faces.length) return false; // an answer goes on by itself
     way = by;
     size = null;
     clear = sharp = eased = false;
@@ -176,6 +181,15 @@
     event.preventDefault();
   }
 
+  // The finger that held a face is still down when this opens, and lifting it is a click on whatever
+  // is then under it, which may be an answer.
+  let begun = false;
+  function unasked(event) {
+    if (begun || event.detail === 0) return; // or by the keyboard
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   let dialog = $state(null);
   onMount(() => {
     dialog.showModal();
@@ -188,13 +202,17 @@
   });
 </script>
 
+<!-- On the window, as an arrow that has come to the end no longer has the focus, nor has anything here. -->
+<svelte:window {onkeydown} />
+
 {#snippet cross()}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg>{/snippet}
 
 <dialog
   bind:this={dialog}
   aria-label={ask}
   tabindex="-1"
-  {onkeydown}
+  onpointerdowncapture={() => (begun = true)}
+  onclickcapture={unasked}
   onclose={end}
   oncancel={(event) => {
     event.preventDefault();
@@ -235,10 +253,10 @@
               src={thumb(face.s)}
               alt="Everything around this face"
               draggable="false"
-              onload={({ currentTarget: img }) => (size = { w: /** @type {any} */ (img).naturalWidth, h: /** @type {any} */ (img).naturalHeight })}
+              onload={shaped}
             />
             {#if box}
-              <img class="over" class:here={clear} src={large(face.s, longest)} alt="" draggable="false" onload={() => (clear = true)} />
+              <img class="over" class:here={clear} src={large(face.s, longest)} alt="" draggable="false" onload={({ currentTarget: img }) => /** @type {any} */ (img).isConnected && (clear = true)} />
               {#if sharp}
                 <img class="over" src={full(face.s)} alt="" draggable="false" onload={({ currentTarget: img }) => /** @type {any} */ (img).classList.add("here")} />
               {/if}
