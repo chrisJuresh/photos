@@ -258,6 +258,7 @@ let serviceWorker = newWorker();
 toPage.addEventListener("message", ({ data }) => serviceWorker.dispatchEvent(Object.assign(new Event("message"), { data })));
 has("navigator", {
   storage,
+  userAgent: "Mozilla/5.0 (Linux; Android 16) Chrome",
   get serviceWorker() { return serviceWorker; },
   locks: { request: (_, options, work) => work() },
   connection: { get type() { return net.wifi ? "wifi" : "cellular"; } },

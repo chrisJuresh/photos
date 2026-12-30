@@ -1,6 +1,6 @@
 """Builds the Android app, with a JDK and Google's own tools and nothing else. See `android/README.md`.
 
-    python android/build.py                                  photos.apk, signed with the owner's key
+    python android/build.py                                  photos-<version>.apk, signed with the owner's key and beside it
     python android/build.py --try https://10.0.2.2:8443 --trust ca.pem      one to try on an emulator
 
 The first is what a phone takes as an update of the one it has, as long as the key is the same. That is
@@ -90,7 +90,7 @@ def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python android/build.py")
-    parser.add_argument("--out", type=Path, default=HERE / "build/photos.apk")
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--key", type=Path, help="the folder of the signing key; default beside the library's")
     parser.add_argument("--try", dest="origin", help="https://name[:port] of a site to try it on")
     parser.add_argument("--trust", type=Path, help="with --try, the certificate that site goes by")
@@ -99,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--try and --trust go together")
     if args.origin and not re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?", args.origin):
         parser.error("--try is https:// and a name")
+    if args.trust:
+        args.out = args.out or HERE / "build/photos.apk"
     if not args.key:
         if args.trust:
             args.key = args.out.parent / "try-key"  # nobody's phone gets one of these
@@ -107,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             from photolib import config
 
             args.key = config.hosted_root(config.load().catalog_db).parent / "android"
+    args.out = args.out or args.key / f"photos-{VERSION}.apk"  # where `photolib.publish` looks for it
     args.out.parent.mkdir(parents=True, exist_ok=True)
     key, password = signing_key(args.key)
     with tempfile.TemporaryDirectory() as work:

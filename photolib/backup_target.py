@@ -38,7 +38,7 @@ BY_DAY_LIST = "by-day.tsv"  # the names we made there: "<vault path>\t<by-day pa
 
 # Snapshots of a backup, and the pictures `photolib.publish` can make again.
 _PRUNABLE = re.compile(r"data/catalog-\d{8}T\d{6}Z\.sqlite3|p/[0-9a-f]{2}/[0-9a-f]{38}")
-_PUBLISHED = re.compile(r"manifest\.json|RESTORE\.md|key\.json|catalog|locked|manifests/\d{8}T\d{6}Z\.json")
+_PUBLISHED = re.compile(r"manifest\.json|RESTORE\.md|key\.json|catalog|app|locked|manifests/\d{8}T\d{6}Z\.json")
 
 
 class TargetError(RuntimeError):

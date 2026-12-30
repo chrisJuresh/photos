@@ -12,6 +12,7 @@ import { dropSize, sizesKept } from "./packs.js";
 export const inApp = {
   goesOn: true,
   can: () => true,
+  app: () => native.version?.() ?? 1, // which the first does not say
   level: () => edgeOf(native.level()),
   choose: (edge) => native.keep(nameOf(edge)),
   lock: () => native.lock(),
