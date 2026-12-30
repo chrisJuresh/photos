@@ -7337,7 +7337,7 @@ function zm(n, t) {
   }
   Pt(() => {
     p()?.day, e(ye), _(U, "");
-  }), Pt(() => document.documentElement.style.setProperty("--rail", e(U) ? "hidden" : "visible"));
+  }), Pt(() => document.documentElement.style.setProperty("--rail", e(U) || e(pe) ? "hidden" : "visible"));
   const he = {
     "--header-h": "",
     "--foot-h": "calc(68px + env(safe-area-inset-bottom, 0px))",
