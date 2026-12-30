@@ -34,25 +34,33 @@ run from the repository's root.
 
 The computer: an NVIDIA RTX 3080 Ti with 12 GB, a Ryzen 7 5800X3D with 8 cores, and 32 GB of memory.
 
-1. **Have the photographs in the library.** Add photos on the website, or
-   `python -m photolib.pipeline.importer scan --source <folder>` and then `add`. This must leave a
-   row in `photo` and a 1536px copy under `substrate_root` for each. Everything below reads those
-   copies and never the originals.
+1. **Decide where the faces are described, before adding anything.** Adding photographs looks for
+   faces by itself. As shipped, two of the three face networks run on the processor, which took about
+   0.2 s a photograph and 0.3 s a face here. For a large library, install `onnxruntime-gpu` in place
+   of `onnxruntime` and have `_session` in `faces.py` ask for `CUDAExecutionProvider`. Check that
+   `get_providers()` of the session then lists it first: with the plain package it is only warned
+   about, and the processor is used.
 
-2. **Teach the pets network, once.** `python scripts/train_pets.py <work folder>`, then copy the
+2. **Add the photographs**, on the website, or with `python -m photolib.pipeline.importer scan
+   --source <folder>` and then `add`. This leaves a row in `photo` and a 1536px copy under
+   `substrate_root` for each. Everything below reads those copies and never the originals. `add` ends
+   by running `photolib.stacks`, which first finds the bodies (`photolib.people`: everybody a
+   photograph is of, with their build and clothes, in the `people` table) and then does step 4.
+   - **The pets fail this first time**, with "The faces and pets were not all looked at", as the
+     network of step 3 does not exist yet. The faces are done by then and are kept.
+   - The stacks need models of their own, which are another part of this write-up. If it stops there
+     for want of those, the bodies and faces are kept too.
+
+3. **Teach the pets network, once.** `python scripts/train_pets.py <work folder>`, then copy the
    `photolib_pets_1.pth` it writes there into the `checkpoints` folder of `torch.hub.get_dir()`. It
-   is not in git and nothing downloads it. Without it the pets fail each time, after the faces are
-   safely done. See [Teaching it what a pet is](#teaching-it-what-a-pet-is). Its own
-   progress line said 13 minutes on the card *(log)*; the 12 GB it downloads were not timed.
-
-3. **Find the bodies.** `python -m photolib.stacks` does this first, by `photolib.people`, and
-   writes the `people` table: everybody a photograph is of, with their build and clothes. It then
-   runs step 4 by itself and goes on to the stacks, which have models of their own (another part of
-   this write-up). If it stops there for want of those, steps 3 and 4 are already kept. How long the
-   bodies took was not recorded here.
+   is not in git and nothing downloads it. See [Teaching it what a pet is](#teaching-it-what-a-pet-is).
+   Its own progress line said 13 minutes on the card *(log)*, for fewer crops than it would take now.
+   The 12 GB it downloads were not timed.
 
 4. **Find, describe, group and match.** `python -m photolib.faces` does the people and then the
-   pets. It resumes where it stopped, and looks only at photographs it has not seen.
+   pets. It resumes where it stopped and looks only at photographs it has not seen, so after step 2
+   this is the pets. Bodies are not looked for here, only by `photolib.stacks`; without them somebody
+   whose face does not show is left out.
 
    | Pass | Time for the whole library | Where |
    | --- | --- | --- |
@@ -63,9 +71,7 @@ The computer: an NVIDIA RTX 3080 Ti with 12 GB, a Ryzen 7 5800X3D with 8 cores, 
    | Grouping, matching | 22 s, 3 s | processor *(log)* |
    | Pets, all of it | about 50 min | the card, with about 10 GB of its memory in use *(log)* |
 
-   The two processor times are worked out from a trial on 36 photographs and 32 faces. The shipped
-   code runs two of the three face networks on the processor; for a first run of a large library it
-   is worth changing `_session` in `faces.py` to use `CUDAExecutionProvider`. Without a card the
+   The two processor times are worked out from a trial on 36 photographs and 32 faces. Without a card the
    pets are out of reach: describing the animals in ten photographs took 219 s on the processor
    *(log)*.
 
@@ -73,12 +79,14 @@ The computer: an NVIDIA RTX 3080 Ti with 12 GB, a Ryzen 7 5800X3D with 8 cores, 
    - The groups that look like somebody they know come first, the largest first, with a few pets
      above them. Typing a name gives it to the whole group. "See them all" lets them take out
      whoever is somebody else first. The same name given to two groups joins them.
-   - "Not someone I know" puts a group away for good.
+   - "Not someone I know" puts the faces of a group away. New photographs of that stranger can be
+     offered again.
    - After each answer the website runs `python -m photolib.faces match` in the background, and the
      new matches appear.
    - On a person's page the matches are in parts by how sure they are. The owner presses the wrong
-     ones, then "The unmarked ones are right". "One by one" shows each whole photograph with the
-     face ringed.
+     ones. "The unmarked ones are right" keeps the others; the marked ones are only kept by "Not …"
+     at the foot of the page, or by saying there who it is, and are forgotten if the page is left
+     first. "One by one" shows each whole photograph with the face ringed.
 
    The owner here named 30 people and put away 797 strangers' faces in about 15 minutes
    *(times of the answers)*. The names and answers are in `state.sqlite3`. Nothing can recompute
@@ -91,12 +99,14 @@ The computer: an NVIDIA RTX 3080 Ti with 12 GB, a Ryzen 7 5800X3D with 8 cores, 
    looked at again. The owner's answers survive all of this: they are kept by photograph and place.
 
 7. **From then on** nothing needs doing. Adding photographs and "Apply to grid" both run
-   `photolib.stacks`, which runs step 4 on what is new.
+   `photolib.stacks`, which runs step 4 on what is new. "Apply to grid" starts with a snapshot of
+   `state.sqlite3` and stops there if `backup_root` is on the same drive as that file.
 
 ## The models
 
-Each is downloaded into the `checkpoints` folder of `torch.hub.get_dir()` the first time, and the
-face and pet files are checked against the SHA-256 in the code.
+Each is downloaded into the `checkpoints` folder of `torch.hub.get_dir()` the first time, except the
+last, which goes to Hugging Face's own cache. The face files and SigLIP2-giant are checked against the
+SHA-256 in the code.
 
 | Model | For | From | Size | Licence |
 | --- | --- | --- | --- | --- |
@@ -108,6 +118,9 @@ face and pet files are checked against the SHA-256 in the code.
 | `photolib_pets_1.pth`, one linear layer | whether it is a pet, and which kind | made by `scripts/train_pets.py` | 33 KB | yours |
 | SigLIP2 SO400M/14 at 378px | teaching the last one; not needed afterwards | `timm/ViT-SO400M-14-SigLIP2-378`, through `open_clip` | 4.5 GB | Apache-2.0 |
 
+Finding the bodies also uses DINOv2 ViT-S/14 for the build, and OpenCV's YuNet and SFace, which are
+downloaded the same way and belong to the stacks.
+
 **The face models rule out commercial use.** AdaFace and SigLIP2-giant are loaded into networks
 written out in `faces.py` and `pets.py`, so that no code from a model's page is ever run.
 
@@ -115,8 +128,9 @@ written out in `faces.py` and `pets.py`, so that no code from a model's page is 
 sheets of animal crops and said which showed the household's two pets, which is what the pet models
 were compared on, and looked at samples of what each step got wrong. The owner had earlier told
 friends from strangers in groups made by an older model; those answers were carried over
-(`face_friend`) and only decide which unnamed groups are offered first. A new library has none, and
-then a group is offered as known when it was seen on two days or in four photographs.
+into the table `face_friend`. They decide which unnamed groups are offered first, and who counts for the
+stacks. Nothing here fills that table, so in a new library a group is offered as known when it was seen on
+two days or in four photographs, and only named people count for the stacks.
 
 ## How a face gets a name
 
@@ -170,8 +184,9 @@ The page, the answers and the grouping are the same. What differs:
   (`FAINT_PET`) where the detector scored under 0.3 (`FAINT`). That second rule took out 397 of
   3,072 finds *(log)*, nearly all of them junk in the ones looked at.
 - **Each kind has its own scale.** Two different birds are far more alike to this network than two
-  dogs, as it was taught cats and dogs. Likely and sure start at a likeness of 0.55, 0.68 and 0.78
-  for cats, dogs and small pets (`ALIKE`), and at 0.76, 0.84 and 0.90 for birds (`ALIKE_BIRDS`).
+  dogs, as it was taught cats and dogs. A match, a likely one and a sure one start at a likeness of
+  0.55, 0.68 and 0.78 for cats, dogs and small pets (`ALIKE`), and at 0.76, 0.84 and 0.90 for birds
+  (`ALIKE_BIRDS`).
 - **An animal like nobody in particular** goes to a named one of its kind that was there within the
   hour, unless its own group has four photographs or more. It is always shown as a guess.
 - A group needs only a quarter of plain pictures (`MOSTLY`). At a half a real small group was lost;
@@ -222,10 +237,10 @@ takes a minute.
 
 | Constant | Fit it to | What it printed here *(script)* |
 | --- | --- | --- |
-| `faces.GROUPED` 0.38 | the likeness that lets about 1 in 1,000 pairs of two people through, where the groups of the named are still few | 0.37 lets 0.10% through and takes 92.2% of the pairs of one person. At 0.38 the 30 people are in 33 groups, none with somebody else in it. At 0.42 they are in 65 |
+| `faces.GROUPED` 0.38 | the likeness that lets about 1 in 1,000 pairs of two people through, where the groups of the named are still few | 0.37 lets 0.10% through and takes 92.2% of the pairs of one person. At 0.38 the 30 people are in 33 groups. At 0.42 they are in 65 |
 | `faces.JOINS` 0.33 | a little under `GROUPED` | takes 95.2% of one person's pairs and 0.36% of two people's |
-| `faces.LIKELY` 0.30 | the likeness that lets 1 in 100 through. Lower finds more and is wrong more | 0.30, exactly |
-| `names.LIKELY` 0.38, `names.SURE` 0.45 | `GROUPED`, and the likeness that lets fewer than 1 in 10,000 through | 0.43 lets 0.01% through |
+| `faces.LIKELY` 0.30 | the likeness that lets 1 in 100 through. Lower finds more and is wrong more. Keep it between `names.UNSURE` (0.25) and `names.LIKELY`: under the first, faces are shown as "By clothes and build", and over the second the pets' scale is out of order | 0.30 |
+| `names.LIKELY` 0.38, `names.SURE` 0.45 | `GROUPED`, and the likeness that lets fewer than 1 in 10,000 through. Change the same two numbers in `pets.SURENESS` | 0.43 lets 0.01% through |
 | `faces.CLEAR` 14, `faces.FACE` 0.6 | your eye. Look at the crops of the largest unnamed groups; if one is of hats and blurs, raise these | chosen by looking at sheets of crops; no sweep was recorded |
 | `pets.GROUPED` 0.7 | the highest cut at which each pet is still in one or two groups | the bird is in 1 group up to 0.70 and in 4 at 0.75. The dog is in 2 from 0.65 to 0.75 |
 | the first of `pets.ALIKE` and `ALIKE_BIRDS` | enough of the pet found on other days, against how much you will take out by hand | named by 5 pictures, 99.3% of the dog and 92.3% of the bird on other days |
@@ -233,9 +248,13 @@ takes a minute.
 
 How to read it honestly:
 
-- The owner names whole groups, and the groups were made by the same likeness. So the figures for
-  *one* person flatter the model. Those for *two* do not: most of those pairs are two faces in one
-  photograph. A mirror, or a picture on a wall, makes a few of them the same person after all.
+- The owner names whole groups, and the groups were made by the same likeness at the same cut. So the
+  figures for people with names flatter the model, both for one person and for two, and that no group
+  held two people at 0.38 is hardly a surprise. What it can show is that a cut is too high: one person
+  in many groups.
+- The fairest figure is the one in brackets, for two faces in one photograph where they are not both
+  named. Of 11,469 such pairs 1.13% were over `GROUPED` and 2.18% over `LIKELY`. That is an upper
+  limit, as a mirror, a collage or a picture on a wall shows one person twice.
 - For pets, "the others answered for" are only animals the page had wrongly given to that pet, so
   they are the hardest there are. The 78% of them it takes for the bird is not how often it is wrong.
 
@@ -244,9 +263,10 @@ How to read it honestly:
 - **Lean towards tagging.** The owner would rather take a wrong face out than miss one, because
   looking through what was picked is easier than searching the whole library for what was not. That is
   why `SCORE`, `LIKELY` and `PET` are low, why a guess by clothes is made at all, and why the page is
-  split by how sure it is. If your owner would rather see only what is certain, raise `LIKELY` first.
-- **Only people they know count.** For the stacks, somebody counts who has a name or whom the owner
-  called a friend (`faces.known`). A stranger in the background never decides anything. Being seen
+  split by how sure it is. If your owner would rather see only what is certain, raise
+  `LIKELY` first, to 0.38 at most.
+- **Only people they know count.** For the stacks, somebody counts who has a name or whose group the
+  owner called a friend (`faces.known`). A stranger in the background never decides anything. Being seen
   often is not enough: of twenty such groups the owner looked at, six were nobody they knew.
 - **What the owner said always wins**, and no later run undoes it.
 
@@ -260,6 +280,8 @@ How to read it honestly:
 3. **Clothes.** The same script hides half of the named faces. Of 1,164 people it then took 949 for
    somebody, 98% of them rightly, so it found 80% *(script)*. The first trial, on groups before
    anybody had a name, was right for 90% and found 87% *(log)*; it had to choose among everybody.
+   The script gives it only what the owner said, and not the matches by face, so a real run finds no
+   fewer.
 4. **Look for the missed ones.** Take a hundred photographs from within ten minutes of your pet's
    that were not given to it, and look at them. Of 98 here about 10 did show the bird. The hints from
    0.05 and the look at the whole photograph then found 7 of those 10, and wrongly flagged about 2 of

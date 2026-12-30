@@ -36,7 +36,7 @@ def test_two_people_are_told_apart_and_nobody_is_named_in_what_is_printed(conn, 
     measure_people.main([str(path) for path in migrated])
 
     out = capsys.readouterr().out
-    assert "faces: 60, 60 of them plain; 40 are of 2 named, 20 are said to be another" in out
+    assert "faces: 60, 60 of them plain; 40 are of 2 named, 20 are nobody to be named, 0 were turned down" in out
     assert "380 pairs of one, 400 of two" in out
     assert "named by 5: finds 100.0% of theirs on other days, and 0.0% of the others answered for" in out
     assert "cut 0.38:     2 groups hold a named one,   0 of them another too; 100% of the named are in their largest" in out
