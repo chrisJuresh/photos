@@ -382,13 +382,13 @@ def test_the_grid_asks_who_is_in_a_selection_and_answers_for_it(make_grid):  # n
     grid = make_grid(count=3)
     chosen = [row[1] for row in grid.rows]
 
-    def ask(**payload):
+    def ask(route="photos", **payload):
         body = json.dumps(payload).encode()
         headers = (("Origin", f"http://127.0.0.1:{grid.port}"), ("Content-Type", "application/json"))
-        status, _, answered = http_request(grid.port, "POST", "/api/people/photos", headers=headers, body=body)
+        status, _, answered = http_request(grid.port, "POST", f"/api/people/{route}", headers=headers, body=body)
         return status, json.loads(answered)
 
-    assert ask(action="who", photos=chosen) == (200, {"people": [], "matching": False})  # nobody was looked for
+    assert ask("in", photos=chosen) == (200, {"people": [], "matching": False})  # nobody was looked for
     assert ask(action="not", person=1, photos=chosen)[0] == 409
 
     conn = db.connect(grid.roots.catalog_db, grid.roots.state_db)
@@ -398,7 +398,7 @@ def test_the_grid_asks_who_is_in_a_selection_and_answers_for_it(make_grid):  # n
                      " VALUES (?, 1, 0, 0, .1, .1, 1, 20, x'', x'', ?, .4)", (sha, ann))
     conn.close()
 
-    who, = ask(action="who", photos=chosen)[1]["people"]
+    who, = ask("in", photos=chosen)[1]["people"]
     assert (who["id"], who["name"], who["photos"]) == (ann, "Ann", 2)
     status, said = ask(action="not", person=ann, photos=chosen[1:])
     assert (status, said["photos"]) == (200, 1)
@@ -408,7 +408,8 @@ def test_the_grid_asks_who_is_in_a_selection_and_answers_for_it(make_grid):  # n
 
     assert ask(action="not", person=99, photos=chosen) == (400, {"error": "person"})
     for photos in (None, [], ["x"], [1], [chosen[0] + "\n"]):
-        assert ask(action="who", photos=photos) == (400, {"error": "photos"})
+        assert ask("in", photos=photos) == (400, {"error": "photos"})
     assert ask(action="undo", person=ann) == (400, {"error": "faces"})
     assert ask(action="else", photos=chosen) == (400, {"error": "action"})
-    assert http_request(grid.port, "POST", "/api/people/photos", body=b"{}")[0] == 403
+    for route in ("in", "photos"):
+        assert http_request(grid.port, "POST", f"/api/people/{route}", body=b"{}")[0] == 403

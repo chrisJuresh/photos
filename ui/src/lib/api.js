@@ -119,8 +119,8 @@ export const api = {
   faces: (params) => get("/api/people/faces", params),
   name: (answer) => post("/api/people", answer),
 
-  // The grid's: who is in these photographs, that somebody is in none of them, and never mind.
-  whoIn: (photos) => post("/api/people/photos", { action: "who", photos }),
+  // The grid's, on both sites: who is in these photographs, that somebody is in none of them, and never mind.
+  whoIn: (photos) => post("/api/people/in", { photos }),
   notIn: (person, photos) => post("/api/people/photos", { action: "not", person, photos }),
   undoNotIn: (undo) => post("/api/people/photos", undo),
 

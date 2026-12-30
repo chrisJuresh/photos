@@ -1034,7 +1034,7 @@
 
   $effect(() => {
     void selected;
-    if (!hosted) untrack(askWho);
+    if (!hosted || canTakeOut) untrack(askWho);
   });
 
   // One question at a time, and then about whatever is selected by then: a drag changes it at
@@ -1302,6 +1302,7 @@
     ondeselect={clearSelection}
     ontriage={() => (mode = "triage")}
     onsignout={hosted ? signOut : null}
+    onpeople={canTakeOut ? () => location.assign("/people") : null}
     {keeping}
     onkeep={(level) => keeper.keep(level)}
     onlookkeep={() => keeper.look()}

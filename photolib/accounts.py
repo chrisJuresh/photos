@@ -44,7 +44,7 @@ class Full(ValueError):
 class Account(NamedTuple):
     id: str
     name: str  # what the owner calls it
-    people: tuple[int, ...]  # the ids of `state.person`, which are never used twice
+    people: tuple[int, ...]  # the ids of `state.person`, which are never used twice; see `current`
     unsure: bool  # with the photographs that are less surely theirs
     created: str
 
@@ -189,13 +189,19 @@ WHERE f.kind <> '{browse.OUT}'
 """
 
 
+def current(conn: sqlite3.Connection, people: Iterable[int]) -> list[int]:
+    """Who they are by now: the owner may have said that two are one, and somebody first named on the
+    site has another number once home knows of them."""
+    return list(dict.fromkeys(names.current(conn, person) for person in people))
+
+
 def count(conn: sqlite3.Connection, people: Iterable[int]) -> dict[str, int]:
     """How many photographs any of these is in: surely, and at all."""
     if not names.ready(conn):
         return {"sure": 0, "all": 0}
     sure, every = conn.execute(
         f"SELECT count(DISTINCT CASE WHEN tier = 0 THEN sha256 END), count(DISTINCT sha256) FROM ({_THEIRS})"
-        " WHERE person IN (SELECT value FROM json_each(?))", (json.dumps(list(people)),)).fetchone()
+        " WHERE person IN (SELECT value FROM json_each(?))", (json.dumps(current(conn, people)),)).fetchone()
     return {"sure": sure, "all": every}
 
 
@@ -241,6 +247,7 @@ def only(conn: sqlite3.Connection, account: Account) -> frozenset[str]:
     What is left does not hint at the rest either: a stack is named after a photograph that may not be
     here, and the numbers of the photographs say how many there are.
     """
+    people = json.dumps(current(conn, account.people))
     conn.execute("PRAGMA query_only = OFF")
     conn.execute("PRAGMA temp_store = MEMORY")
     conn.execute("CREATE TEMP TABLE theirs (face INTEGER PRIMARY KEY, sha256 TEXT)")
@@ -248,7 +255,7 @@ def only(conn: sqlite3.Connection, account: Account) -> frozenset[str]:
         conn.execute(
             f"INSERT INTO theirs SELECT id, sha256 FROM ({_THEIRS})"
             " WHERE person IN (SELECT value FROM json_each(?)) AND (tier = 0 OR ?)",
-            (json.dumps(account.people), account.unsure))
+            (people, account.unsure))
     seen = "(SELECT sha256 FROM theirs)"
     keep = {
         "face": "id IN (SELECT face FROM theirs)",
@@ -265,7 +272,7 @@ def only(conn: sqlite3.Connection, account: Account) -> frozenset[str]:
             f"SELECT name FROM {schema}.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
         for table in tables:
             if table in keep:
-                given = (json.dumps(account.people),) if table == "person" else ()
+                given = (people,) if table == "person" else ()
                 conn.execute(f'DELETE FROM {schema}."{table}" WHERE ({keep[table]}) IS NOT 1', given)
             else:
                 conn.execute(f'DROP TABLE {schema}."{table}"')

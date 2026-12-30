@@ -10,6 +10,7 @@ from __future__ import annotations
 import socket
 import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -80,6 +81,17 @@ def test_the_current_state_is_preserved_before_it_is_replaced(migrated, snapshot
     restore(snapshot, state_db, port=closed_port, before=lambda: preserved.append(rule_count(state_db)))
 
     assert preserved == [5]  # taken while the five-rule state was still live
+
+
+def test_nobody_is_given_the_number_of_somebody_who_was_named_since(migrated, snapshot, closed_port):
+    """An account of the hosted site is for people by their numbers."""
+    def name(who: str) -> int:
+        with closing(sqlite3.connect(migrated[1])) as conn, conn:
+            return conn.execute("INSERT INTO person (name, created_at) VALUES (?, 'now')", (who,)).lastrowid
+
+    ann = name("Ann")
+    restore(snapshot, migrated[1], port=closed_port)
+    assert name("Eve") > ann
 
 
 def test_a_stale_write_ahead_log_does_not_survive_the_swap(migrated, snapshot, closed_port):

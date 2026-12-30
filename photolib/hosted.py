@@ -17,18 +17,20 @@
                               whether what it keeps still holds
     GET  /manifest.webmanifest, /icon-*.png      what a phone installs it by; anybody may see them
     POST /api/take-out        take photographs out, or put them back: `photolib.taken_out`
+    GET  /people, /api/people, /api/people/faces, /f/<id>      the People page, as at home
+    POST /api/people, /api/people/in, /api/people/photos       and its answers: `photolib.answers`
     GET  /accounts            who else may see some of it, and of whom: `photolib.accounts`
     GET  /api/accounts, /api/accounts/count?person=      the accounts, and how many photographs that would be
     POST /api/accounts        add one, change it or remove it
 
-The last four are the owner's alone. An account has a password of its own and gets a catalogue cut down
-to the photographs of the people it is for, so none of the rest can show it anything else.
+The last six are the owner's alone, and so is taking out. An account has a password of its own and gets a
+catalogue cut down to the photographs of the people it is for, so none of the rest can show it anything else.
 
-What it can write is which photographs were taken out and the accounts, and nothing else. The first leave the
-page at once, and the owner's computer triages them out when it next applies its triage. Triage itself,
-importing, corrections and Explorer are not here, and neither is any original: `photolib.publish`
-sends pictures it made and a catalogue without paths, places or faces. The catalogue does say who the
-owner named and which photographs they are in, to filter by.
+What it can write is which photographs were taken out, who is who and the accounts, and nothing else. The first
+two show at once, and the owner's computer does the same when it next applies its triage. Only there are more
+faces matched to somebody. Triage itself, importing, corrections and Explorer are not here, and
+neither is any original: `photolib.publish` sends pictures it made and a catalogue without paths or
+places. The catalogue does say who the owner named and whose each face is.
 
 It runs behind a Cloudflare tunnel, which carries it to the internet and is not what guards
 it: whoever is on the server, or in another container, meets this same sign-in.
@@ -57,7 +59,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from cryptography.exceptions import InvalidTag
 
-from photolib import accounts, browse, fullsize, grid, names, sealed, taken_out
+from photolib import accounts, answers, browse, fullsize, grid, names, sealed, taken_out
 
 EDGES = (160, 384, 768, 1536)
 _SIZES = "|".join(map(str, (*EDGES, fullsize.FULL)))
@@ -70,6 +72,8 @@ MANY = re.compile(r"/many/(%s)/" % _SIZES + _LIST)
 WEIGHED = 400  # pictures of each size, to say how much all of them are
 KEY_FILE = "key.json"
 CATALOG_FILE = "catalog"
+CROP = "face"  # what `publish` calls the size of a face's picture, which goes by what is in it
+FACES_ROUTE = f"{grid.PEOPLE_ROUTE}/faces"
 COMMIT = os.environ.get("PHOTOLIB_COMMIT", "")  # the release, from deploy/hosted/Dockerfile
 
 COOKIE = "__Host-photos"
@@ -94,9 +98,10 @@ ASSETS = {
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
 }
 WHO = "X-Who"  # on a request for `/api/mark` by whatever minds whose the photographs it keeps are
-PAGES = ("/", "/accounts")
+PAGES = ("/", "/people", "/accounts")
 ACCOUNTS = ("/api/accounts", "/api/accounts/count")
-ANSWERS = ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark", *ACCOUNTS)
+ANSWERS = ("/api/photos", "/api/facets", "/api/day", "/api/pictures", "/api/mark")
+PRIVATE = (*ACCOUNTS, grid.PEOPLE_ROUTE, FACES_ROUTE)  # for the owner alone, as is a face
 PEOPLE = re.compile(r"[0-9]{1,18}(?:,[0-9]{1,18}){0,%d}" % (accounts.MAX_PEOPLE - 1))
 # For anybody, as the sign-in page is: a phone fetches these without the session.
 PUBLIC = {
@@ -186,10 +191,12 @@ class Library(grid.Memos):
     """One visitor's catalogue decrypted into memory, and what was worked out from it. Another
     catalogue is another one of these, so no answer from the old one is taken for the new one's."""
 
-    def __init__(self, conn: sqlite3.Connection, stamp: tuple, mark: str, photos: frozenset[str] | None) -> None:
+    def __init__(self, conn: sqlite3.Connection, stamp: tuple, mark: str, photos: frozenset[str] | None,
+                 came: dict[str, dict | None]) -> None:
         super().__init__()
         self._conn, self.stamp, self.mark = conn, stamp, mark
         self.photos = photos  # those there are pictures of, or None for all
+        self.came = came  # what each of the owner's answers that home has not had comes to
         self.weights: dict[int, int] | None = None
         self.used = 0.0
 
@@ -212,6 +219,7 @@ class HostedServer(grid.GridServer):
         self._loading = threading.Lock()
         self.libraries: dict[str, Library] = {}  # by account, "" for the owner
         self.changing = threading.Lock()  # the accounts: read, changed and written by one at a time
+        self.matcher = names.Matcher(permitted=lambda: False)  # home does that
 
         static = grid.STATIC_DIR
         page = (static / "index.html").read_bytes()
@@ -232,7 +240,8 @@ class HostedServer(grid.GridServer):
         self.build = _mark(
             self.page,
             *(body for body, _ in self.assets.values()),
-            *(Path(module.__file__).read_bytes() for module in (grid, browse, names, accounts, sys.modules[__name__])),
+            *(Path(module.__file__).read_bytes()
+              for module in (grid, browse, names, answers, accounts, sys.modules[__name__])),
         )
         # Another, or a browser that had the owner's page would be told that it still holds.
         self.account_build = _mark(self.build.encode(), b"account")
@@ -308,6 +317,12 @@ class HostedServer(grid.GridServer):
         marks = taken_out.read(self.out, key) if self.out else {}
         out = {sha for sha, (what, _) in marks.items() if what == taken_out.OUT}
         conn = open_catalog(zlib.decompress(sealed.unseal(key, CATALOG_FILE, blob)), out)
+        said = answers.read(self.out, key) if self.out else []
+        home = {one for one, in conn.execute("SELECT entry FROM brought")} if said and _has(conn, "brought") else set()
+        left = [one for one in said if one["id"] not in home]
+        conn.execute("PRAGMA query_only = OFF")
+        came = answers.give(conn, left)
+        conn.execute("PRAGMA query_only = ON")
         here = {sha for (sha,) in conn.execute("SELECT sha256 FROM file WHERE kind = ?", (browse.OUT,))}
         if gone := out - here:
             # Triaged out at home, so one brought back there is shown again here.
@@ -315,6 +330,10 @@ class HostedServer(grid.GridServer):
                 taken_out.write(self.out, key, {
                     sha: (taken_out.GONE if sha in gone else what, when) for sha, (what, when) in marks.items()
                 })
+        if len(left) < len(said):  # the catalogue has the others in it
+            with contextlib.suppress(OSError):
+                answers.write(self.out, key, left)
+        # Once the owner's answers are in it, or somebody they said it is not would be seen all the same.
         photos = accounts.only(conn, account) if account else None
         stamp = (of, self._out_stamp(), account)
         if account:
@@ -324,16 +343,19 @@ class HostedServer(grid.GridServer):
             # be the same again, and a browser could then keep an answer from in between.
             said = (blob, repr(stamp[1]).encode())
         mark = _mark(self.build_for(visitor).encode(), *said)
-        return Library(conn, stamp, mark, photos)
+        return Library(conn, stamp, mark, photos, came)
 
     def build_for(self, visitor: Visitor) -> str:
         return self.account_build if visitor.account else self.build
 
-    def _out_stamp(self) -> tuple | None:
-        try:
-            return _stamp(self.out / taken_out.MARKS) if self.out else None
-        except FileNotFoundError:
-            return None
+    def _out_stamp(self) -> tuple:
+        found = []
+        for name in (taken_out.MARKS, answers.FILE) if self.out else ():
+            try:
+                found.append(_stamp(self.out / name))
+            except FileNotFoundError:
+                found.append(None)
+        return tuple(found)
 
     def take_out(self, owner: Visitor, photos: list[str], out: bool) -> None:
         """Take these out, or put them back. The next request has the catalogue read again."""
@@ -346,6 +368,16 @@ class HostedServer(grid.GridServer):
                 if (marks.get(sha, ("",))[0] == taken_out.OUT) != out:
                     marks[sha] = (taken_out.OUT if out else taken_out.BACK, taken_out.now())
             taken_out.write(self.out, key, marks)
+
+    def answer(self, owner: Visitor, payload: dict, *, photos: bool) -> dict:
+        """Keep one of the owner's answers about who is who, and say what it came to, as `grid` would."""
+        library = self.ready(owner)
+        with self._loading:
+            said = answers.entry(library.connection(), payload, photos=photos)
+            answers.write(self.out, owner.key, [*answers.read(self.out, owner.key), said])
+        if (came := self.ready(owner).came.get(said["id"])) is None:
+            raise names.BadName("person")  # they went at the same moment
+        return {field: value for field, value in came.items() if field != "body"}
 
     def forget(self, idle: float = IDLE_SECONDS) -> None:
         """Drop each decrypted catalogue that nobody has asked anything of for that long."""
@@ -405,6 +437,10 @@ def _stamp(path: Path) -> tuple:
     return found.st_mtime_ns, found.st_size, found.st_ino
 
 
+def _has(conn: sqlite3.Connection, table: str) -> bool:
+    return conn.execute("SELECT 1 FROM main.sqlite_master WHERE name = ?", (table,)).fetchone() is not None
+
+
 def open_catalog(database: bytes, out: Iterable[str] = ()) -> sqlite3.Connection:
     """The catalogue `publish.catalogue` made, shared by every thread and never written.
 
@@ -422,13 +458,20 @@ def open_catalog(database: bytes, out: Iterable[str] = ()) -> sqlite3.Connection
     for table in ("stack_fix", "stack_cover"):
         conn.execute(f"CREATE TABLE state.{table} (sha256 TEXT PRIMARY KEY, stack TEXT) WITHOUT ROWID")
         conn.execute(f"INSERT INTO state.{table} SELECT sha256, stack FROM main.{table}")
-    conn.execute("CREATE TABLE state.person (id INTEGER PRIMARY KEY, name TEXT)")
-    # Empty: `publish` went by the owner's answers in saying who is where.
-    conn.execute("CREATE TABLE state.face_said (sha256 TEXT, spot INTEGER, person INTEGER, one INTEGER)")
-    conn.execute("CREATE TABLE state.face_not (sha256 TEXT, spot INTEGER, person INTEGER)")
-    if conn.execute("SELECT 1 FROM main.sqlite_master WHERE name = 'known'").fetchone():  # not if published before it
+    # As at home, for `photolib.answers`. Nothing is in the last two but who a face is not: `publish` went
+    # by the owner's answers in saying who is where.
+    conn.execute("CREATE TABLE state.person (id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, created_at TEXT)")
+    conn.execute("CREATE TABLE state.face_said (sha256 TEXT, spot INTEGER, person INTEGER, one INTEGER, created_at TEXT,"
+                 " PRIMARY KEY (sha256, spot)) WITHOUT ROWID")
+    conn.execute("CREATE TABLE state.face_not (sha256 TEXT, spot INTEGER, person INTEGER, created_at TEXT,"
+                 " PRIMARY KEY (sha256, spot, person)) WITHOUT ROWID")
+    if _has(conn, "known"):  # not if published before it
         conn.execute("ALTER TABLE main.known RENAME TO face")
-        conn.execute("INSERT INTO state.person SELECT id, name FROM main.person")
+        conn.execute("INSERT INTO state.person (id, name) SELECT id, name FROM main.person")
+        conn.execute("DROP TABLE main.person")  # or an answer would be written there
+        conn.execute("UPDATE main.face SET spot = id WHERE spot IS NULL")  # published before the faces were
+    if _has(conn, "face_no"):
+        conn.execute("INSERT INTO state.face_not SELECT sha256, spot, person, created_at FROM main.face_no")
     conn.executemany("UPDATE file SET kind = ? WHERE sha256 = ?", [(browse.OUT, sha) for sha in out])
     conn.execute("PRAGMA query_only = ON")
     return conn
@@ -578,8 +621,12 @@ class HostedHandler(grid.GridHandler):
             self._kept(self.server.build_for(visitor), content_type, lambda: body)
             return
         pictures = PICTURE.fullmatch(path) or CARDS.fullmatch(path) or MANY.fullmatch(path)
-        if not pictures and path not in ANSWERS:
+        face = grid.FACE_ROUTE.match(path)
+        if not pictures and not face and path not in ANSWERS + PRIVATE:
             self._fail(404)
+            return
+        if visitor.account and (face or path in PRIVATE):
+            self._fail(403, "account")
             return
         # The owner's pictures need no catalogue: any there is may be seen.
         if not pictures or visitor.account:
@@ -605,6 +652,15 @@ class HostedHandler(grid.GridHandler):
             # From a phone's `sw.js` of before there were accounts, which would go on showing what it
             # kept for the owner. This has it drop its lists and make way for the present one.
             self._fail(404)
+            return
+        if face:
+            self._crop(key, int(face[1]))
+            return
+        if path == grid.PEOPLE_ROUTE:
+            self._people()
+            return
+        if path == FACES_ROUTE:
+            self._faces(query)
             return
         if path == "/api/mark":
             self._json(200, {"mark": library.mark, "build": self.server.build_for(visitor), "who": visitor.who})
@@ -658,6 +714,16 @@ class HostedHandler(grid.GridHandler):
             # `private` is what keeps it out of every cache but the reader's own.
             ("Cache-Control", "private, max-age=31536000, immutable"),
         ))
+
+    def _crop(self, key: bytes, face: int) -> None:
+        conn, row = self.library.connection(), None
+        if names.whole(conn):
+            row = conn.execute("SELECT crop FROM main.face WHERE id = ? AND crop IS NOT NULL", (face,)).fetchone()
+        if row is None or (body := self.server.picture(key, CROP, row[0])) is None:
+            self._fail(404)
+            return
+        # Not for good, as the numbers begin again if the library's faces are ever all looked for again.
+        self._respond(200, body, (("Content-Type", "image/webp"), ("Cache-Control", "private, max-age=86400")))
 
     def _cards(self, visitor: Visitor, edge: int | str, shas: list[str], kept: bool = True) -> None:
         """Each picture after its length in four bytes, which is 0 for one that is not here. A
@@ -729,16 +795,21 @@ class HostedHandler(grid.GridHandler):
             self._fail(500, "library")
         except OSError:
             self._fail(503, "out")
-
     def _take_out(self, owner: Visitor, asked: dict) -> None:
         """`{"photos": [id, ...], "out": true | false}`"""
-        photos, out = asked.get("photos"), asked.get("out")
-        if not isinstance(photos, list) or not all(isinstance(one, str) and SHORT.fullmatch(one) for one in photos):
-            raise names.BadName("photos")
-        if not isinstance(out, bool):
+        photos = names.photos_in(asked, names.SHORT)
+        if not isinstance(out := asked.get("out"), bool):
             raise names.BadName("out")
         self.server.take_out(owner, photos, out)
         self._respond(204)
+
+    def _who(self, owner: Visitor, asked: dict) -> None:
+        photos, conn = names.photos_in(asked, names.SHORT), self.server.ready(owner).connection()
+        self._json(200, {"people": names.among(conn, photos) if names.ready(conn) else [], "matching": False})
+
+    def _said(self, owner: Visitor, asked: dict) -> None:
+        """What `grid` does about who is who."""
+        self._json(200, self.server.answer(owner, asked, photos=self.path == grid.NOT_IN_ROUTE))
 
     # -- the accounts -----------------------------------------------------
 
@@ -760,7 +831,7 @@ class HostedHandler(grid.GridHandler):
         return {
             "people": accounts.offered(conn),
             "accounts": [
-                {**one._asdict(), "photos": accounts.count(conn, one.people)["all" if one.unsure else "sure"]}
+                {**one._asdict(), "people": accounts.current(conn, one.people), "photos": accounts.count(conn, one.people)["all" if one.unsure else "sure"]}
                 for one in accounts.listed(self.server.out, key)
             ],
             "shortest": sealed.MIN_PASSWORD,
@@ -897,6 +968,9 @@ class HostedHandler(grid.GridHandler):
 OWNERS = {
     "/api/take-out": (HostedHandler._take_out, MAX_TAKEN),
     "/api/accounts": (HostedHandler._account, MAX_ACCOUNT),
+    grid.PEOPLE_ROUTE: (HostedHandler._said, MAX_TAKEN),
+    grid.NOT_IN_ROUTE: (HostedHandler._said, MAX_TAKEN),
+    grid.WHO_ROUTE: (HostedHandler._who, MAX_TAKEN),
 }
 
 

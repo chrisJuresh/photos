@@ -6,11 +6,11 @@
     python -m photolib.publish site        set the server up to run the releases of `main`
 
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
-`photolib.webpics`, a small catalogue, and then each photograph at its own size, to zoom into,
-made from its original by `photolib.fullsize`. The catalogue has the names of the people and pets the
-owner named, which photographs they are in and roughly how sure that is. What does not go: an
-original, a path, a place, a face or where it is, or anything of a photograph that was triaged out. One triaged out later is taken off the server
-by the next run.
+`photolib.webpics`, a small picture of each face in them, a small catalogue, and then each photograph
+at its own size, to zoom into, made from its original by `photolib.fullsize`. The catalogue has the names
+of the people and pets the owner named, whose each face is and roughly how sure that is, for the People
+page. What does not go: an original, a path, a place, what a face is recognised by, or anything of a
+photograph that was triaged out. One triaged out later is taken off the server by the next run.
 
 Each file is encrypted here (`photolib.sealed`) before it is sent, and kept beside the
 catalog in `hosted`, or in `full_root`, so a run makes only what is new. Those at their own size
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import io
 import itertools
 import os
@@ -38,12 +39,12 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
-from photolib import db, fullsize, mix, names, sealed, webpics
+from photolib import answers, db, fullsize, mix, names, sealed, webpics
 from photolib.backup import Progress, _retry, _stamp
 from photolib.backup_target import Item, SshTarget, TargetError, batches, open_target
 from photolib.config import Config, hosted_root, load, substrate_path
 from photolib.fullsize import FULL, SHORT
-from photolib.hosted import CATALOG_FILE, EDGES, KEY_FILE
+from photolib.hosted import CATALOG_FILE, CROP, EDGES, KEY_FILE
 from photolib.pipeline.store import place
 
 WORKERS = 6
@@ -72,6 +73,13 @@ _NAMED = f"CASE WHEN {{0}} LIKE '%-alone' THEN substr({{0}}, 1, {SHORT}) || '-al
 # Only which of `names.level` a match is.
 _SURE = (f"CASE WHEN w.sure >= {names.SURE} THEN {names.SURE} WHEN w.sure >= {names.LIKELY} THEN {names.LIKELY}"
          f" WHEN w.sure >= {names.UNSURE} THEN {names.UNSURE} WHEN w.sure IS NOT NULL THEN 0 END")
+# The faces that go: whoever has a name or may be given one, but not who the owner said is nobody.
+_FACES = f"""FROM main.face AS f LEFT JOIN ({names.WHOSE}) AS w ON w.id = f.id
+WHERE f.sha256 IN (SELECT rep_sha256 FROM photo)
+  AND (w.person IS NOT NULL OR f.friend = 1 OR f.animal IS NOT NULL OR f.grp IS NOT NULL
+    OR EXISTS (SELECT 1 FROM state.face_not AS x WHERE x.sha256 = f.sha256 AND x.spot = f.spot))
+  AND NOT EXISTS (SELECT 1 FROM state.face_said AS s
+    WHERE s.sha256 = f.sha256 AND s.spot = f.spot AND s.person IS NULL)"""
 _TABLES = (
     (
         "file (sha256 TEXT PRIMARY KEY, size INTEGER, ext TEXT, kind TEXT, width INTEGER, height INTEGER,"
@@ -110,24 +118,25 @@ _TABLES = (
         "people (sha256 TEXT PRIMARY KEY, subjects INTEGER) WITHOUT ROWID",
         f"SELECT substr(sha256, 1, {SHORT}), subjects FROM people WHERE sha256 IN (SELECT rep_sha256 FROM photo)",
     ),
-    # Who the owner can filter by, with their answers already in it, and nothing of anybody else.
-    # A `spot` says where in the frame a face is, so it is left empty. `hosted.open_catalog` makes
-    # `face` of this: a release from before it would take a table of that name for the library's
+    # Whose each face is, with the owner's answers already in it. `spot` is what an answer given there comes home by. `hosted.open_catalog`
+    # makes `face` of this: a release from before it would take a table of that name for the library's
     # own, and fail.
     (
         "known (id INTEGER PRIMARY KEY, sha256 TEXT, spot INTEGER, person INTEGER, sure REAL, friend INTEGER,"
-        " animal TEXT)",
-        f"SELECT f.id, substr(f.sha256, 1, {SHORT}), NULL, w.person, {_SURE}, f.friend, f.animal"
-        f" FROM main.face AS f LEFT JOIN ({names.WHOSE}) AS w ON w.id = f.id"
-        " WHERE f.sha256 IN (SELECT rep_sha256 FROM photo)"
-        " AND (w.person IS NOT NULL OR f.friend = 1 OR f.animal IS NOT NULL)"
-        " AND NOT EXISTS (SELECT 1 FROM state.face_said AS s"
-        " WHERE s.sha256 = f.sha256 AND s.spot = f.spot AND s.person IS NULL)",
+        " animal TEXT, grp INTEGER, clear REAL, shows REAL, crop TEXT)",
+        f"SELECT f.id, substr(f.sha256, 1, {SHORT}), f.spot, w.person, {_SURE}, f.friend, f.animal, f.grp,"
+        f" round(f.clear, 3), round({names.SHOWS}, 3), crop_name(f.crop)"
+        f" {_FACES}",
     ),
     (
         "person (id INTEGER PRIMARY KEY, name TEXT)",
         f"SELECT id, name FROM state.person WHERE id IN (SELECT person FROM ({names.WHOSE})"
         " WHERE sha256 IN (SELECT rep_sha256 FROM photo))",
+    ),
+    (
+        "face_no (sha256 TEXT, spot INTEGER, person INTEGER, created_at TEXT)",
+        f"SELECT substr(sha256, 1, {SHORT}), spot, person, created_at FROM state.face_not"
+        " WHERE sha256 IN (SELECT rep_sha256 FROM photo)",
     ),
     (
         "origin (sha256 TEXT, root TEXT)",
@@ -155,6 +164,7 @@ _INDEXES = (
 
 def catalogue(conn: sqlite3.Connection) -> bytes:
     """The site's database, as a file's bytes."""
+    conn.create_function("crop_name", 1, crop_name, deterministic=True)
     out = sqlite3.connect(":memory:", isolation_level=None)
     try:
         conn.execute("BEGIN")  # one moment of the library, whatever is being written to it
@@ -167,6 +177,10 @@ def catalogue(conn: sqlite3.Connection) -> bytes:
                 out.execute("BEGIN")
                 out.executemany(f"INSERT INTO {table.split(' ')[0]} VALUES ({marks})", rows)
                 out.execute("COMMIT")
+            out.execute("CREATE TABLE brought (entry TEXT PRIMARY KEY) WITHOUT ROWID")
+            out.executemany("INSERT INTO brought VALUES (?)", [(one,) for one in answers.brought(conn)])
+            out.execute(names.JOINED)
+            out.executemany("INSERT INTO person_joined VALUES (?, ?)", answers.joined(conn))
         finally:
             conn.execute("ROLLBACK")
         for index in _INDEXES:
@@ -174,6 +188,26 @@ def catalogue(conn: sqlite3.Connection) -> bytes:
         return out.serialize()
     finally:
         out.close()
+
+
+def crop_name(crop: bytes) -> str | None:
+    """A face's picture goes by what is in it, so that one made again is sent again."""
+    return hashlib.sha256(crop).hexdigest()[:SHORT] if crop else None
+
+
+def crops(conn: sqlite3.Connection, key: bytes, root: Path, *, make: bool) -> tuple[set[str], int]:
+    """What the pictures of the faces in the catalogue are called, and how many of them were not here.
+    `make` has them made: they are in the library as they are, so it takes only the encrypting."""
+    named, new, held = set(), 0, _held(root)
+    for (crop,) in conn.execute(f"SELECT f.crop {_FACES}"):
+        if not crop or (name := sealed.picture_name(key, crop_name(crop), CROP)) in named:
+            continue
+        named.add(name)
+        if name not in held:
+            new += 1
+            if make:
+                place(root / name, sealed.seal(key, name, bytes(crop)))
+    return named, new
 
 
 def gallery(conn: sqlite3.Connection) -> list[str]:
@@ -290,12 +324,13 @@ def run(config: Config, target=None, *, dry_run: bool = False, sleep=time.sleep)
     conn = db.connect(config.catalog_db, config.state_db, read_only=True)
     try:
         shas = gallery(conn)
+        if not shas:
+            raise PublishRefused("the gallery is empty, which would empty the site")
         database = catalogue(conn)
+        faces, new_faces = crops(conn, key, root, make=not dry_run)
         originals = fullsize.sources(conn, larger_than=max(EDGES))
     finally:
         conn.close()
-    if not shas:
-        raise PublishRefused("the gallery is empty, which would empty the site")
     wanted = {
         sha: {edge: sealed.picture_name(key, sha[:SHORT], edge) for edge in EDGES} for sha in shas
     }
@@ -313,14 +348,15 @@ def run(config: Config, target=None, *, dry_run: bool = False, sleep=time.sleep)
     }
     if dry_run:
         print(
-            f"{len(shas):,} photographs, {len(owed):,} to encode, and {len(full_owed):,} at their own size."
+            f"{len(shas):,} photographs, {len(owed):,} to encode, and {len(full_owed):,} at their own size,"
+            f" and {new_faces:,} faces."
             " Nothing was made or sent."
         )
         return []
 
     problems = make(_make, owed)
     held = _held(root)
-    names = {name for every in wanted.values() for name in every.values()}
+    names = faces.union(name for every in wanted.values() for name in every.values())
 
     target.init()
     target.clean()

@@ -361,6 +361,9 @@
         <div class="sorts" data-col>
           {#if onsignout}
             {#if canTakeOut}
+              <button class="item" data-item onclick={() => location.assign("/people")}>
+                <span class="name">People</span>
+              </button>
               <button class="item" data-item onclick={() => location.assign("/accounts")}>
                 <span class="name">Accounts</span>
               </button>

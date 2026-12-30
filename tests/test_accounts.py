@@ -13,7 +13,7 @@ import pytest
 from client_js import ROOT, call, needs_node
 from test_hosted import ORIGIN, PASSWORD, Site
 
-from photolib import accounts, browse, hosted, publish, sealed
+from photolib import accounts, answers, browse, db, hosted, publish, sealed, triage_api
 
 THEIRS = "kavu-mote-sipa-ruba"
 ANOTHER = "bilo-fane-duke-woma"
@@ -133,7 +133,8 @@ def test_an_account_changes_nothing_and_does_not_see_the_accounts(site):
                      Origin=ORIGIN, Content_Type="application/json")
     assert taken.status == 403
     assert site.short[0] in seen(site, site.owner)
-    assert set(hosted.OWNERS) == {"/api/take-out", "/api/accounts"}  # whatever else can be sent is the owner's too
+    assert set(hosted.OWNERS) == {
+        "/api/take-out", "/api/accounts", "/api/people", "/api/people/in", "/api/people/photos"}  # whatever else can be sent is the owner's too
 
 
 def test_what_the_owner_takes_out_an_account_no_longer_sees(site):
@@ -367,3 +368,70 @@ def test_a_suggested_password_is_one_the_server_takes():
     people = [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bob"}, {"id": 3, "name": "Eve"}]
     assert [call(module, "namesOf", ids, people) for ids in ([], [2], [1, 2], [3, 2, 1], [9])] == [
         "", "Bob", "Ann and Bob", "Ann, Bob and Eve", ""]
+
+
+# --- who is who, which the owner says on the site too ----------------------------
+
+
+def say(site, path="/api/people", cookie=None, **asked):
+    return site.ask("POST", path, cookie=cookie or site.owner, body=json.dumps(asked).encode(),
+                    Origin=ORIGIN, Content_Type="application/json")
+
+
+def test_the_people_page_is_the_owners_alone(site):
+    add(site, site.ann)
+    cookie = enter(site)
+    faces = told(site, site.owner, f"/api/people/faces?person={site.ann}")["faces"]
+    assert faces and told(site, site.owner, "/api/people")["people"]
+    assert site.ask("GET", "/people", cookie=cookie).getheader("Location") == "/"
+    for path in ("/api/people", f"/api/people/faces?person={site.ann}", *(f"/f/{number}" for number in range(1, 7))):
+        answer = site.ask("GET", path, cookie=cookie)
+        assert (answer.status, json.loads(answer.body)) == (403, {"error": "account"}), path
+    mark = told(site, cookie, "/api/mark")["mark"]
+    for path, asked in (
+        ("/api/people", {"action": "rename", "person": site.eve, "name": "Ann"}),
+        ("/api/people/in", {"photos": site.short[:2]}),
+        ("/api/people/photos", {"action": "not", "person": site.ann, "photos": site.short[:1]}),
+    ):
+        assert say(site, path, cookie, **asked).status == 403
+    assert told(site, cookie, "/api/mark")["mark"] == mark and not (site.out / "names").exists()
+
+
+def test_one_the_owner_says_is_not_them_is_gone_from_the_account_at_once(site):
+    add(site, site.ann)
+    cookie = enter(site)
+    assert say(site, "/api/people/photos", action="not", person=site.ann, photos=site.short[:1]).status == 200
+    assert seen(site, cookie) == {site.short[1]}
+    assert site.ask("GET", f"/p/384/{site.short[0]}", cookie=cookie).status == 404
+
+
+def test_an_account_follows_two_people_who_turn_out_to_be_one(site):
+    add(site, site.bob)
+    cookie = enter(site)
+    assert say(site, action="rename", person=site.bob, name="Eve").status == 200
+    assert seen(site, cookie) == {site.short[1], site.short[3], site.short[4]}  # who is Eve now
+    listed = told(site, site.owner, "/api/accounts")["accounts"][0]
+    assert (listed["people"], listed["photos"]) == ([site.eve], 3)
+
+
+def test_somebody_first_named_on_the_site_is_the_same_once_home_knows_them(site):
+    conn = sqlite3.connect(site.catalog, isolation_level=None)
+    sha, = conn.execute("SELECT sha256 FROM file WHERE sha256 LIKE ?", (f"{site.short[5]}%",)).fetchone()
+    conn.execute("INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, friend, grp)"
+                 " VALUES (?, 1, .1, .1, .1, .1, 1, 20, x'0102', x'0304', 1, 7)", (sha,))
+    site.publish()
+    there = json.loads(say(site, action="name", grp=7, name="Dan").body)["person"]
+    assert there >= answers.THERE
+    add(site, there)
+    cookie = enter(site)
+    assert seen(site, cookie) == {site.short[5]}
+
+    writer = triage_api.writer(site.state)
+    reader = db.connect(site.catalog, site.state, read_only=True)
+    assert answers.bring(writer, reader, answers.read(site.out, site.key)) == 1
+    for conn_ in (writer, reader, conn):
+        conn_.close()
+    site.publish()
+    assert seen(site, cookie) == {site.short[5]}
+    dan, = told(site, site.owner, "/api/accounts")["accounts"][0]["people"]
+    assert dan < answers.THERE

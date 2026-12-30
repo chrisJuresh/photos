@@ -54,6 +54,7 @@
     onnot = () => {},
     fixing = false,
     onsignout = null, // only on the hosted site
+    onpeople = null, // the same
     keeping = null, // what is kept on this phone, where it can be: see `keeper.js`
     onkeep = () => {},
     onlookkeep = () => {},
@@ -182,7 +183,7 @@
   )}
 {/snippet}
 
-<header class="title" bind:this={title}>
+<header class="title" class:three={onpeople && keeping && !day} bind:this={title}>
   <h1 class:loading aria-busy={loading}>
     {day ? dayLabel(day.day, "short") : photos === null ? "Photos" : many(photos, "photo")}
   </h1>
@@ -191,6 +192,11 @@
       .filter(Boolean)
       .join(" · ")}
   </p>
+  {#if onpeople && !day}
+    <button class="corner" class:away={leaving} class:beside={keeping} aria-label="People" onclick={() => onpeople()}>
+      <Icon name="person" />
+    </button>
+  {/if}
   {#if keeping && !day}
     <button
       class="corner"
@@ -386,6 +392,13 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Beside three marks. */
+  @media (max-width: 389px) {
+    .three h1 {
+      font-size: 28px;
+    }
+  }
+
   .title p {
     margin: 2px 0 0;
     font-size: 15px;
@@ -434,6 +447,11 @@
     transition:
       right 220ms var(--ease),
       opacity 160ms var(--ease);
+  }
+
+  .corner.beside,
+  .corner.beside:is(:hover, :active):not(:disabled) {
+    right: calc(var(--clear) + 67px);
   }
 
   .corner.away {
