@@ -10,6 +10,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { address, api, count, debounce, sequencer } from "./lib/api.js";
   import { PHOTOS_ROOT, SCREENS, decisionOf, folderOf, isUnder } from "./lib/screens.js";
+  import { onBack } from "./lib/back.js";
   import Counts from "./lib/Counts.svelte";
   import ContextMenu from "./lib/ContextMenu.svelte";
   import { dayLabel, rememberDates, restoreDates } from "./lib/day.js";
@@ -34,6 +35,7 @@
     tally,
     toggle,
   } from "./lib/select.js";
+  import Ask from "./add/Ask.svelte";
   import Sheet from "./lib/Sheet.svelte";
   import { photoRect, printRects } from "./lib/sheet.js";
   import { params as stackParams, remember, restore, settle } from "./lib/stack.js";
@@ -634,6 +636,10 @@
   // up before the server has been asked anything, and is read again if it then says otherwise.
 
   let keeping = $state(null);
+  const asks = $derived(Boolean(keeping?.asks));
+  $effect(() => {
+    if (asks) return onBack(() => keeper.notNow());
+  });
   const STARTING = 15_000; // ms in which nobody has got far enough to mind the page loading again
   let outdated = false;
 
@@ -1310,6 +1316,15 @@
   />
 {/if}
 
+{#if asks}
+  <Ask title="Turn on automatic updates" yes="Continue" no="Not now" onyes={() => keeper.allow()} onno={() => keeper.notNow()}>
+    <p class="asks">
+      Android needs you to allow this once. On the next screen, turn on “Allow from this source”, then come back. New
+      versions of this app then install themselves.
+    </p>
+  </Ask>
+{/if}
+
 {#if tuning}
   <Tuner />
 {/if}
@@ -1585,6 +1600,11 @@
 </div>
 
 <style>
+  .asks {
+    margin: 0;
+    line-height: 1.5;
+  }
+
   /* As the sign-in page is: a column in the middle, and nothing else. */
   .stuck {
     position: fixed;

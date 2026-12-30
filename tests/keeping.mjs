@@ -358,6 +358,7 @@ const doing = {
   look: () => keeper.resume(),
   /** The panel is opened. */
   offers: () => keeper.look(),
+  notNow: () => keeper.notNow(),
   allow: () => (keeper.allow(), keeper.look()), // which the page does too when Android's own is closed
   net: (change) => void Object.assign(net, change),
   signIn: ({ cookie }) => void (net.cookie = cookie),
