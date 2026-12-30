@@ -162,7 +162,7 @@ def beaten(conn: sqlite3.Connection, verdicts: Iterable[Verdict]) -> dict[str, l
         if not verdict.sure:
             continue
         best = {tile_of(s) for s in verdict.best}
-        for sha256 in {tile_of(s) for s in verdict.shown} - best:
+        for sha256 in sorted({tile_of(s) for s in verdict.shown} - best):  # in one order, as it can decide a top
             to = frozenset(
                 one for one in best if heard[frozenset((one, sha256))] == (standing(verdict.judge), verdict.at))
             if to:
