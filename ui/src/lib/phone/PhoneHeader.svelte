@@ -74,6 +74,7 @@
   const dimensions = $derived(offered(facets, filters));
   const chips = $derived(chosen(dimensions, filters));
   const picking = $derived(selecting && !day);
+  const update = $derived(Boolean(keeping?.app && keeping.closed)); // for the app that this is, and not to get one
   const many = (n, one) => `${count(n)} ${n === 1 ? one : one + "s"}`;
 
   // Each order is followed by its opposite, so they are five things to sort by and two ways
@@ -203,7 +204,8 @@
     <button
       class="corner"
       class:away={leaving}
-      aria-label="Keep on this phone"
+      class:marked={update}
+      aria-label={update ? "Photos on this phone. The app has an update" : "Photos on this phone"}
       aria-haspopup="dialog"
       aria-expanded={menu === "keep"}
       onclick={(event) => toggle("keep", event)}
@@ -344,8 +346,7 @@
     </div>
   </PhonePanel>
 {:else if menu === "keep" && keeping}
-  <PhonePanel label="Keep on this phone" {from}>
-    <div class="head"><h2>Keep on this phone</h2></div>
+  <PhonePanel label="Photos on this phone" {from}>
     <PhoneKeep {keeping} {onkeep} onlook={onlookkeep} {onupdate} />
   </PhonePanel>
 {:else if menu === "who" && who.all.length}
@@ -454,6 +455,25 @@
   .corner.beside,
   .corner.beside:is(:hover, :active):not(:disabled) {
     right: calc(var(--clear) + 67px);
+  }
+
+  /* There is a later version of the app. The ring keeps it apart from the phone it is on. */
+  .corner.marked,
+  .corner.marked:is(:hover, :active):not(:disabled) {
+    color: var(--text);
+  }
+
+  .corner.marked::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    right: 3px;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--bg);
+    border-radius: 50%;
+    box-sizing: content-box;
+    background: var(--alert);
   }
 
   .corner.away {
@@ -655,22 +675,6 @@
   }
 
   /* ------------------------------------------------------------------ the menus */
-
-  .head {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 18px 24px 8px;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 650;
-    letter-spacing: -0.018em;
-    line-height: 24px;
-  }
 
   .match {
     flex: 1;

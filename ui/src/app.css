@@ -45,6 +45,7 @@
   --keep: #4caf7d;
   --drop: #e0644a;
   --error: #e0644a;
+  --alert: #e0313a; /* there is something to see to; white goes on it */
   /* The same on either page, as it is not part of the site. */
   --copy: #f2b632;
   --copy-ink: #1c1300;
@@ -218,6 +219,7 @@
   --keep: #1a7a4c;
   --drop: #c23c26;
   --error: #c23c26;
+  --alert: #d9202b;
 
   /* A pale pane over a dark photograph is the hard case here, and what carries
      it is no longer the tint: at 0.13 the pane is nearly clear, and it is the
