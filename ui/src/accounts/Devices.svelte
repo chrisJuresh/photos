@@ -6,12 +6,13 @@
 
   const now = Date.now() / 1000;
   const others = $derived(devices.filter((one) => !one.here));
+  const listed = $derived([...devices.filter((one) => one.here), ...others]);
   const day = (seconds) => new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
 </script>
 
 {#if devices.length}
   <ul>
-    {#each devices as one (one.id)}
+    {#each listed as one (one.id)}
       <li>
         <span>
           {one.device || "Unknown device"}

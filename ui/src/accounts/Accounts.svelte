@@ -15,7 +15,7 @@
   let editing = $state(null); // an account's id, or "new"
   let made = $state.raw(null); // `{name, password}`, just now: it is not to be had again
   let copied = $state(false);
-  let ended = $state(""); // whose session was just ended, in words
+  let ended = $state.raw(null); // whose session was just ended, and what to say of it: `{id, said}`
 
   const photos = (n) => `${count(n)} ${n === 1 ? "photo" : "photos"}`;
   const origin = location.origin;
@@ -52,7 +52,8 @@
   }
 
   function open(id) {
-    failed = ended = "";
+    failed = "";
+    ended = null;
     made = null;
     editing = id;
   }
@@ -60,20 +61,19 @@
   async function remove(account) {
     if (!confirm(`Remove ${account.name}? They are signed out and their password stops working.`)) return;
     made = null;
-    ended = "";
+    ended = null;
     await send({ action: "remove", id: account.id });
   }
 
   /** One `device` of theirs, or all. The owner is no `account`. */
   async function signOut(account, device) {
-    ended = "";
+    ended = null;
     if (!(await send({ action: "sign-out", ...(device ? { session: device.id } : account && { id: account.id }) }))) return;
     const who = device ? device.device || "The device" : account ? `${account.name}, on every device,` : "Every other device";
-    ended = `${who} is signed out. ${
-      account
-        ? "Their password still works. To keep them out, change it or remove the account."
-        : "Your password still works. If somebody else may know it, change it on your computer."
-    }`;
+    const next = account
+      ? "Their password still works. To keep them out, change it or remove the account."
+      : "Your password still works. If somebody else may know it, change it on your computer.";
+    ended = { id: account?.id ?? "", said: `${who} is signed out. ${next}` };
   }
 
   async function copy() {
@@ -88,12 +88,14 @@
   document.title = "Accounts";
 </script>
 
+{#snippet said(id)}
+  <div role="status">{#if ended?.id === id}<p class="ended">{ended.said}</p>{/if}</div>
+{/snippet}
+
 <TopBar title="Accounts" />
 
 <main>
   {#if failed && !editing}<p class="failed" role="alert">{failed}</p>{/if}
-
-  {#if ended}<p class="ended" role="status">{ended}</p>{/if}
 
   {#if made}
     <section class="made" role="status">
@@ -142,6 +144,7 @@
           onend={(device) => signOut(null, device)}
           onendall={() => signOut(null, null)}
         />
+        {@render said("")}
       </li>
       {#each data.accounts as account (account.id)}
         <li>
@@ -162,13 +165,14 @@
               onend={(device) => signOut(account, device)}
               onendall={() => signOut(account, null)}
             />
+            {@render said(account.id)}
           {/if}
         </li>
       {/each}
     </ul>
     <p class="after">
-      A device you sign out can no longer load anything from the gallery. The photos it keeps are locked when it next
-      connects. Until then, someone who can unlock the device can still see those.
+      A device you sign out can no longer load anything from the gallery. The photos it keeps are locked the next
+      time it reaches the gallery. Until then, someone who can unlock the device can still see those.
     </p>
   {/if}
 </main>
@@ -271,7 +275,8 @@
   }
 
   .ended {
-    padding: var(--s-4);
+    margin: var(--s-3) 0 0;
+    padding: var(--s-3) var(--s-4);
     border: 1px solid var(--line);
     border-radius: var(--r-3, 14px);
     color: var(--text);
