@@ -526,12 +526,21 @@ def test_both_offer_the_same(phone, gallery):
 
 def test_a_newer_app_is_offered_to_whoever_has_none_or_an_older_one(phone, gallery):
     assert phone.do("offers")["app"] == 0
-    has = {"browser": 0, "app-1": 1, "app": 2}[phone.way]
-    for version in (1, 2, 3):
+    has = {"browser": 0, "app-1": 1, "app": 3}[phone.way]
+    for version in (1, 2, 3, 4):
         (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", version.to_bytes(4, "big") + b"PK"))
         phone.do("open")
         assert phone.do("offers")["app"] == (version if version > has else 0)
     assert phone.do("keep", level="384")["state"] == "kept"  # which an app of any version still can
+
+
+def test_an_app_that_can_is_let_update_itself(phone, gallery):
+    assert phone.do("offers")["updates"] is None  # an account, which the server has no app for
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x03PK"))
+    phone.do("open")
+    can = phone.way == "app"
+    assert phone.do("offers")["updates"] is (False if can else None)
+    assert phone.do("allow")["updates"] is (True if can else None)
 
 
 # --- one client ----------------------------------------------------------------

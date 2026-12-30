@@ -4,7 +4,7 @@
   import { bytes } from "../api.js";
   import { FULL } from "../kept.js";
 
-  let { keeping, onkeep, onlook } = $props();
+  let { keeping, onkeep, onlook, onallow } = $props();
 
   onMount(() => onlook());
 
@@ -62,10 +62,16 @@
       <p>{said}</p>
     </div>
   {/if}
-  {#if keeping.app && keeping.closed}
+  {#if keeping.updates === false}
+    <button class="item own" data-item onclick={() => onallow()}>
+      <span class="name">Let this app update itself<small>Android asks you to allow it, once</small></span>
+    </button>
+  {:else if keeping.app && keeping.updates}
+    <p class="quiet">A newer version of this app installs itself a while after you close it.</p>
+  {:else if keeping.app && keeping.closed}
     <p class="quiet">There is a newer version of this app. Open this site in Chrome to get it, and install it over this one.</p>
   {:else if keeping.app}
-    <a class="item" href="/app" download data-item>
+    <a class="item own" href="/app" download data-item>
       <span class="name">Get the Android app<small>It brings photos in with the app closed</small></span>
     </a>
   {/if}
@@ -83,11 +89,14 @@
     min-height: 58px;
   }
 
+  .keep .own {
+    margin-top: 8px;
+  }
+
   a.item {
     display: flex;
     align-items: center;
     box-sizing: border-box;
-    margin-top: 8px;
     font-size: var(--fs-300);
     color: var(--glass-text);
     text-decoration: none;
