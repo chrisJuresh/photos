@@ -30,9 +30,8 @@ no photograph shows everybody, the stack is divided until each part has one that
 never through what a stricter rule holds together.
 Only the people a photograph is of count: a passer-by is too small in it to be one.
 
-Among those that show everybody, the one on top is the one that beat the others when somebody
-compared them (`verdicts`: Opus's word, then Sonnet's, and the owner's old picks only where neither
-looked), and then the one two models like best: `taste`, which scores each photograph by itself,
+Among those that show everybody, the one on top is the one that beat the others when Opus
+compared them (`verdicts`), and then the one two models like best: `taste`, which scores each photograph by itself,
 and `covers`, which looks at the best of them together.
 
 Re-running is cheap and safe. It rewrites `stack` in one transaction and never touches

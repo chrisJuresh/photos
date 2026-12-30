@@ -34,7 +34,7 @@ def nothing_private(monkeypatch):
     monkeypatch.setattr(taste, "screens", lambda: lambda vectors: np.zeros(len(vectors)))
 
 
-def verdict(shown, best, sure=2, judge="sonnet"):
+def verdict(shown, best, sure=2, judge="claude-opus-5-6"):
     return verdicts.Verdict(tuple(shown), frozenset(best), sure, "why", judge, None, "2026-12-26")
 
 
@@ -68,10 +68,11 @@ def test_who_lost_is_listed_in_the_same_order_every_time(library):
     assert list(verdicts.beaten(library, [verdict(NAMES, [NAMES[2]], 3)])) == sorted(set(NAMES) - {NAMES[2]})
 
 
-def test_only_a_stack_whose_cover_was_never_compared_is_asked_about(library):
+def test_only_a_stack_whose_cover_opus_never_compared_is_asked_about(library):
     first, second = [NAMES[2], NAMES[1], NAMES[0]], [NAMES[5], NAMES[4], NAMES[3]]  # likeliest first
     assert verdicts.unjudged(library, []) == ([first, second], 0)
     assert verdicts.unjudged(library, [verdict(NAMES[:3], [NAMES[2]])]) == ([second], 0)
+    assert verdicts.unjudged(library, [verdict(NAMES[:3], [NAMES[2]], judge="sonnet")]) == ([first, second], 0)
     # Compared, but not the one that is on top.
     assert verdicts.unjudged(library, [verdict(NAMES[:2], [NAMES[1]])]) == ([first, second], 0)
     library.execute("INSERT INTO state.stack_cover VALUES (?, '')", (NAMES[3],))
