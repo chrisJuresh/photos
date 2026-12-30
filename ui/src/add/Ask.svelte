@@ -3,8 +3,9 @@
   import { refract } from "../lib/glass.js";
 
   // `no` is empty where there is nothing to say no to. `lasting` marks an answer that cannot
-  // be taken back: it is not blue, and Enter does not land on it.
-  let { title, yes, no = "Keep reviewing", lasting = false, onyes, onno, children } = $props();
+  // be taken back: it is not blue, and Enter does not land on it. A press outside is no too, unless
+  // `onaway` takes it, for a question that comes up by itself under somebody's finger.
+  let { title, yes, no = "Keep reviewing", lasting = false, onyes, onno, onaway = onno, children } = $props();
   let dialog = $state();
   $effect(() => {
     dialog.showModal();
@@ -21,7 +22,7 @@
     event.preventDefault();
     onno();
   }}
-  onclick={(event) => event.target === dialog && onno()}
+  onclick={(event) => event.target === dialog && onaway()}
   onkeydown={(event) => event.stopPropagation()}
 >
   <div class="inside">

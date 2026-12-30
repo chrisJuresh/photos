@@ -212,6 +212,8 @@ export function createKeeper({ onState, onSaid, views }) {
       store.allow?.();
     },
     notNow: answered,
+    /** It may not have been read, so it is asked again. */
+    away: () => show({ asks: false }),
     /** Keep this size and everything smaller, or 0 for nothing. */
     keep(level) {
       store.choose(level);

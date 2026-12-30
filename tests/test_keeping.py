@@ -548,6 +548,9 @@ def test_the_owner_is_asked_once_to_let_the_app_update_itself(phone, gallery):
     assert phone.said["asks"] is can
     phone.do("open")
     assert phone.said["asks"] is can  # it was closed with no answer
+    assert phone.do("away")["asks"] is False
+    phone.do("open")
+    assert phone.said["asks"] is can  # nor is a press beside it one
     assert phone.do("notNow")["asks"] is False
     assert phone.do("open")["asks"] is False and phone.do("look")["asks"] is False
 

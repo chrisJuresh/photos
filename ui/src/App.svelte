@@ -1317,7 +1317,14 @@
 {/if}
 
 {#if asks}
-  <Ask title="Turn on automatic updates" yes="Continue" no="Not now" onyes={() => keeper.allow()} onno={() => keeper.notNow()}>
+  <Ask
+    title="Turn on automatic updates"
+    yes="Continue"
+    no="Not now"
+    onyes={() => keeper.allow()}
+    onno={() => keeper.notNow()}
+    onaway={() => keeper.away()}
+  >
     <p class="asks">
       Android needs you to allow this once. On the next screen, turn on “Allow from this source”, then come back. New
       versions of this app then install themselves.

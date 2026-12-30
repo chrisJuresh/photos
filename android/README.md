@@ -62,7 +62,7 @@ It goes there encrypted, and never in place of a later one. A backup sends it to
 
 Version 3 is the first that can. It, or a later one, is installed by hand once: in Chrome, from the panel under the phone
 icon, which only the owner's sign-in shows. Once the owner has signed in there the app asks by itself to be let update itself,
-and leads to Android's "Allow from this source", which nothing but a person can turn on. It asks once (`asks` in
+and leads to Android's "Allow from this source", which nothing but a person can turn on. It asks once, and again after a sign-out that clears the phone (`asks` in
 `ui/src/lib/keeper.js`); after "Not now" the panel has it, as "Let this app update itself". Without it Android wants a yes
 to every version.
 
