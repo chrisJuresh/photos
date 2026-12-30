@@ -63,6 +63,11 @@ def test_a_verdict_follows_a_tile_to_the_file_that_stands_for_it_now(library):
     assert lost == {NAMES[1]: [frozenset({NAMES[0]})]}
 
 
+def test_who_lost_is_listed_in_the_same_order_every_time(library):
+    """The order can decide which of them goes on top, and a set has another one in each run."""
+    assert list(verdicts.beaten(library, [verdict(NAMES, [NAMES[2]], 3)])) == sorted(set(NAMES) - {NAMES[2]})
+
+
 def test_only_a_stack_whose_cover_was_never_compared_is_asked_about(library):
     first, second = [NAMES[2], NAMES[1], NAMES[0]], [NAMES[5], NAMES[4], NAMES[3]]  # likeliest first
     assert verdicts.unjudged(library, []) == ([first, second], 0)
