@@ -46,7 +46,7 @@ public final class App extends Application {
     private static final long SPARE = 1_000_000_000; // bytes left free, near what Android calls a full phone
     private static final long HERE = 30_000_000; // bytes fetched with no more ado while the app is open
     private static final long PAUSE = 5_000; // ms
-    private static final long EVERY = 12 * 60 * 60_000L; // ms between looks for new photographs with the app closed
+    private static final long EVERY = 6 * 60 * 60_000L; // ms between looks for new photographs with the app closed
     private static final long NOTED = 1_000; // ms between saying how far it is
 
     private final ExecutorService aside = Executors.newSingleThreadExecutor();
@@ -208,9 +208,9 @@ public final class App extends Application {
         if (end == Keeper.End.MORE || end == Keeper.End.OFFLINE || end == Keeper.End.WIFI) later();
     }
 
-    /** Has the system go on with it, whether or not the app is open. It has to be asked while it is. */
+    /** Has the system go on with it, whether or not the app is open. It has to be asked while it is. Asked
+     * again, it forgets how often it was stopped, after which it waits for hours. */
     private void later() {
-        if (jobs().getPendingJob(DOWNLOAD) != null) return;
         if (jobs().schedule(job(DOWNLOAD).setUserInitiated(true).build()) == JobScheduler.RESULT_SUCCESS) return;
         jobs().schedule(job(REST).build()); // the app was closed meanwhile
     }

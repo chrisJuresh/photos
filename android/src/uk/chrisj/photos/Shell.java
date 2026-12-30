@@ -18,7 +18,6 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
 import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -38,7 +37,6 @@ public final class Shell extends Activity {
     private App app;
     private WebView web;
     private View lost;
-    private boolean failed;
     private final OnBackInvokedCallback back = () -> run("dispatchEvent(new Event('photosback'))");
     private boolean over;
 
@@ -68,7 +66,12 @@ public final class Shell extends Activity {
         settings.setTextZoom(100); // as Chrome, which leaves the size of a page's text to the page
         WebView.setWebContentsDebuggingEnabled(Built.DEBUG);
         web.addJavascriptInterface(new Page(), "photosApp");
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int percent) {
+                if (percent == 100) look();
+            }
+        });
         web.setWebViewClient(new Client());
         ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
             @Override
@@ -113,6 +116,16 @@ public final class Shell extends Activity {
         });
     }
 
+    /** Puts `lost` over the browser's own word that there is no page. Nothing else tells of it when `sw.js`
+     * was asked for the page and could not get it either. */
+    private void look() {
+        web.evaluateJavascript("location.protocol", said -> {
+            boolean failed = said.contains("chrome-error:");
+            lost.setVisibility(failed ? View.VISIBLE : View.GONE);
+            web.setVisibility(failed ? View.INVISIBLE : View.VISIBLE);
+        });
+    }
+
     /** From the phone, or null for the server to answer. */
     private WebResourceResponse answer(WebResourceRequest request) {
         if (!request.getMethod().equals("GET") || !ours(request.getUrl())) return null;
@@ -149,7 +162,6 @@ public final class Shell extends Activity {
 
         @Override
         public void onPageStarted(WebView view, String url, Bitmap icon) {
-            failed = false;
             behind(0); // what was open over the last page went with it
         }
 
@@ -161,14 +173,7 @@ public final class Shell extends Activity {
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            lost.setVisibility(failed ? View.VISIBLE : View.GONE);
-            view.setVisibility(failed ? View.INVISIBLE : View.VISIBLE);
             CookieManager.getInstance().flush();
-        }
-
-        @Override
-        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) failed = true;
         }
 
         @Override
