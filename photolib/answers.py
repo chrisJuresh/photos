@@ -5,7 +5,8 @@ They are kept there in one small file beside the one of `photolib.taken_out`, en
 spot, so an answer holds whatever the faces are numbered by then. `photolib.hosted` gives them again to
 its catalogue each time it opens it. Apply to grid here asks for them and gives each once to
 `state.sqlite3`, as of when it was given there. The next catalogue says which those were, and the
-server forgets them.
+server forgets them. Somebody may be renamed or joined to another at home in between, so an answer is
+about a number wherever there is one, and `names.current` says who that is by now.
 """
 
 from __future__ import annotations
@@ -64,6 +65,9 @@ def entry(conn: sqlite3.Connection, payload: dict, *, photos: bool) -> dict:
         return said
     if action in ("name", "rename"):
         said["name"] = names.tidy(payload.get("name"))
+        row = conn.execute("SELECT id FROM person WHERE name = ?", (said["name"],)).fetchone()
+        if row and row[0] != said.get("person"):
+            said["into"] = row[0]  # somebody who is here, whatever they are called at home
     if action not in ("rename", "forget"):
         said["whole"] = action in ("name", "nobody") and "grp" in payload
         said["faces"] = names.spots_of(conn, payload, said["whole"])
@@ -78,22 +82,30 @@ def give(conn: sqlite3.Connection, entries: list[dict]) -> dict[str, dict | None
         outcome: dict | None = {}
         try:
             if said["action"] == "undo":
-                if before := came.get(said["of"]):  # else home has it, and undoes it there
-                    names.put_back(conn, conn, before["body"])
+                if body := (came.get(said["of"]) or {}).get("body"):  # else home has it, and undoes it there
+                    names.put_back(conn, conn, body)
             elif "photos" in said:
                 told = names.not_in(conn, conn, said, photos=said["photos"], now=said["at"])
                 outcome = {"photos": told["photos"], "undo": {"action": "undo", "of": said["id"]}, "body": told["undo"]}
             else:
-                person = names.apply(conn, conn, said, spots=_spots(said), whole=said.get("whole", False),
+                person = names.apply(conn, conn, _called(conn, said), spots=_spots(said), whole=said.get("whole", False),
                                      now=said["at"], number=THERE + int(said["id"], 16))
-                if said["action"] == "rename" and person != said["person"]:
-                    # Two made one. At home the faces only matched to the one that went are matched again.
-                    conn.execute("UPDATE main.face SET person = ? WHERE person = ?", (person, said["person"]))
+                if said["action"] == "rename":
+                    # If that made two one: at home the faces only matched to the one that went are matched again.
+                    conn.execute("UPDATE main.face SET person = ? WHERE person IN"
+                                 " (SELECT old FROM person_joined WHERE new = ?)", (person, person))
                 outcome = {"person": person}
         except names.BadName:
             outcome = None
         came[said["id"]] = outcome
     return came
+
+
+def _called(state: sqlite3.Connection, said: dict) -> dict:
+    """The answer with the name that whoever it goes by has now, if they are still here."""
+    row = "into" in said and state.execute(
+        "SELECT name FROM person WHERE id = ?", (names.current(state, said["into"]),)).fetchone()
+    return said | {"name": row[0]} if row else said
 
 
 def _spots(said: dict) -> list[tuple[str, int]]:
@@ -121,13 +133,24 @@ def brought(conn: sqlite3.Connection) -> list[str]:
     return [one for one, in conn.execute(f"SELECT entry FROM state.{TABLE}")]
 
 
+def joined(conn: sqlite3.Connection) -> list[tuple[int, int]]:
+    """Who everybody is here that the server may still know by another number."""
+    tables = {name for name, in conn.execute("SELECT name FROM state.sqlite_master")}
+    found = dict(conn.execute("SELECT old, new FROM state.person_joined")) if "person_joined" in tables else {}
+    if TABLE in tables:
+        for one, person in conn.execute(f"SELECT entry, person FROM state.{TABLE} WHERE person IS NOT NULL"):
+            found[THERE + int(one, 16)] = found.get(person, person)
+    return list(found.items())
+
+
 def bring(state: sqlite3.Connection, catalog: sqlite3.Connection, entries: list[dict],
           before: Callable[[], object] = lambda: None) -> int:
     """Give here what was given there. Returns how many answers were new.
 
     `state` has `state.sqlite3` as its `main`; `catalog` is only read. `before` runs ahead of the
     first change, if there is one. What the owner has since said here of the same face stands."""
-    state.execute(SCHEMA)
+    for table in (SCHEMA, names.RENAMED):
+        state.execute(table)
     had = {one for one, in state.execute(f"SELECT entry FROM {TABLE}")}
     new = [said for said in entries if said["id"] not in had]
     if not new:
@@ -155,13 +178,16 @@ def _bring(state, catalog, said: dict, fronts: dict[str, str]) -> tuple[int | No
         if row and row[0]:
             names.put_back(state, catalog, json.loads(row[0]))
         return None, None
-    person, at = said.get("person"), said["at"]
-    if person is not None and person >= THERE:
-        row = state.execute(f"SELECT person FROM {TABLE} WHERE entry = ?", (f"{person - THERE:012x}",)).fetchone()
-        if not row or row[0] is None:
-            raise names.BadName("person")
-        person = row[0]
-    payload = said | {"person": person}
+    at = said["at"]
+    said = said | {field: _here(state, said[field]) for field in ("person", "into") if field in said}
+    person = said.get("person")
+    if said["action"] == "rename" and state.execute(
+            "SELECT 1 FROM person_renamed WHERE person = ? AND created_at > ?", (person, at)).fetchone():
+        return person, None
+    if said["action"] == "forget" and state.execute(
+            "SELECT 1 FROM face_said WHERE person = ? AND created_at > ?", (person, at)).fetchone():
+        return person, None
+    payload = _called(state, said)
     if "photos" in said:
         later = {sha for sha, in state.execute(
             "SELECT sha256 FROM face_said WHERE person = ? AND created_at > ?", (person, at))}
@@ -170,7 +196,7 @@ def _bring(state, catalog, said: dict, fronts: dict[str, str]) -> tuple[int | No
         return person, told["undo"]
     about = person
     if said["action"] == "name":
-        row = state.execute("SELECT id FROM person WHERE name = ?", (said["name"],)).fetchone()
+        row = state.execute("SELECT id FROM person WHERE name = ?", (payload["name"],)).fetchone()
         about = row and row[0]
     spots = [(sha, spot) for short, spot in _spots(said) if (sha := _full(catalog, "face", short))
              and not state.execute(
@@ -178,6 +204,14 @@ def _bring(state, catalog, said: dict, fronts: dict[str, str]) -> tuple[int | No
                  "SELECT 1 FROM face_not WHERE sha256 = ?1 AND spot = ?2 AND person = ?3 AND created_at > ?4",
                  (sha, spot, about, at)).fetchone()]
     return names.apply(state, catalog, payload, spots=spots, whole=said.get("whole", False), now=at), None
+
+
+def _here(state: sqlite3.Connection, person: int) -> int:
+    """Somebody's number here, given the one they had there."""
+    if person >= THERE:
+        row = state.execute(f"SELECT person FROM {TABLE} WHERE entry = ?", (f"{person - THERE:012x}",)).fetchone()
+        person = row[0] if row and row[0] is not None else person
+    return names.current(state, person)
 
 
 def _full(catalog: sqlite3.Connection, table: str, short: str) -> str | None:

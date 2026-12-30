@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS photo_not (
 ) WITHOUT ROWID
 """
 
+# Who somebody is by now whose name was joined to another's, and when somebody was last renamed: an
+# answer given on the site on the server may be from before either. Made as `ABSENT` is.
+JOINED = "CREATE TABLE IF NOT EXISTS person_joined (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)"
+RENAMED = "CREATE TABLE IF NOT EXISTS person_renamed (person INTEGER PRIMARY KEY, created_at TEXT NOT NULL)"
+
 # Whose each face is: what the owner said, else who it was matched to unless they said it is not
 # them. Joined to `person`, as somebody forgotten can still be in the catalog until it is matched again.
 WHOSE = """
@@ -296,8 +301,10 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict,
         spots = spots_of(catalog, payload, whole) if action not in ("rename", "forget") else []
 
     with writing(state):
-        state.execute(ABSENT)
+        for table in (ABSENT, JOINED, RENAMED):
+            state.execute(table)
         if person is not None:
+            person = current(state, person)
             _known(state, person)
         if action == "name":
             state.execute("INSERT INTO person (id, name, created_at) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING",
@@ -321,6 +328,7 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict,
             state.executemany("INSERT OR IGNORE INTO face_not VALUES (?, ?, ?, ?)",
                               [(sha256, spot, person, now) for sha256, spot in spots])
         elif action == "rename":
+            state.execute("INSERT OR REPLACE INTO person_renamed VALUES (?, ?)", (person, now))
             other = state.execute("SELECT id FROM person WHERE name = ? AND id <> ?", (name, person)).fetchone()
             if other is None:
                 state.execute("UPDATE person SET name = ? WHERE id = ?", (name, person))
@@ -330,6 +338,8 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict,
                 # Where one of the two was not, the other may well have been.
                 state.execute("DELETE FROM photo_not WHERE person = ?", (other[0],))
                 _drop(state, person)
+                state.execute("UPDATE person_joined SET new = ? WHERE new = ?", (other[0], person))
+                state.execute("INSERT OR REPLACE INTO person_joined VALUES (?, ?)", (person, other[0]))
                 person = other[0]
         elif action == "forget":
             state.execute("DELETE FROM face_said WHERE person = ?", (person,))
@@ -393,13 +403,21 @@ def in_photos(catalog: sqlite3.Connection, payload: dict) -> list[dict]:
     return among(catalog, photos_in(payload))
 
 
+def current(state: sqlite3.Connection, person: int) -> int:
+    """Who that is by now."""
+    if not state.execute("SELECT 1 FROM sqlite_master WHERE name = 'person_joined'").fetchone():
+        return person
+    row = state.execute("SELECT new FROM person_joined WHERE old = ?", (person,)).fetchone()
+    return row[0] if row else person
+
+
 def _known(state: sqlite3.Connection, person: int) -> None:
     if not state.execute("SELECT 1 FROM person WHERE id = ?", (person,)).fetchone():
         raise BadName("person")
 
 
 def somebody(conn: sqlite3.Connection, payload: dict) -> int:
-    person = _id(payload, "person")
+    person = current(conn, _id(payload, "person"))
     _known(conn, person)
     return person
 

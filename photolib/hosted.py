@@ -539,7 +539,7 @@ class HostedHandler(grid.GridHandler):
             return
         # Everything below is for somebody who is signed in.
         if key is None:
-            self._go("/login") if path == "/" else self._fail(401, "session")
+            self._go("/login") if path in ("/", "/people") else self._fail(401, "session")
             return
         try:
             self._signed_in(key, path, query)

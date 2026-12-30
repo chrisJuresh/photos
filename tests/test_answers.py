@@ -85,6 +85,21 @@ def test_what_was_said_here_later_stands(home):
     assert (home.of("Bob"), home.of("Cat")) == ([], [2])
 
 
+def test_a_name_given_or_joined_here_since_stands(home):
+    names.apply(home.state, home.conn, {"action": "rename", "person": home.ann, "name": "Anna"}, now=LATER)
+    names.apply(home.state, home.conn, {"action": "yes", "person": home.ann, "faces": [1]}, now=LATER)
+    home.bring(home.said("rename", person=home.ann, name="Annie"), home.said("forget", person=home.ann))
+    assert home.of("Anna") == [0, 1]
+    # Joined to another, she is them, also by the number she had there.
+    first = home.said("name", 2, name="Cat")
+    home.bring(first)
+    cat = home.state.execute("SELECT id FROM person WHERE name = 'Cat'").fetchone()[0]
+    names.apply(home.state, home.conn, {"action": "rename", "person": cat, "name": "Anna"})
+    home.bring(home.said("yes", 3, person=answers.THERE + int(first["id"], 16)))
+    assert home.of("Anna") == [0, 1, 2, 3]
+    assert dict(answers.joined(home.conn))[answers.THERE + int(first["id"], 16)] == home.ann
+
+
 @pytest.mark.parametrize("together", [True, False])
 def test_undoing_one_there_leaves_everything_here_as_it_was(home, together):
     home.state.execute(names.ABSENT)

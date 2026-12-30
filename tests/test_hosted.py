@@ -87,7 +87,7 @@ def everything(site) -> list[str]:
         "/bundle.js", "/bundle.css", "/api/photos", "/api/photos?stack=on", "/api/facets",
         "/api/day?day=2024-01-01", f"/p/384/{site.sha}", f"/p/full/{site.sha}", "/index.html", "/data/key.json",
         "/cards.js", f"/cards/{site.sha}", "/sw.js", f"/many/384/{site.sha}", f"/many/full/{site.sha}",
-        "/api/pictures", "/api/mark", "/people", "/api/people", "/api/people/faces?person=1", "/f/1",
+        "/api/pictures", "/api/mark", "/api/people", "/api/people/faces?person=1", "/f/1",
     ]
 
 
@@ -601,7 +601,8 @@ def test_the_people_page_is_the_one_at_home(known):
     assert (got.status, got.body, got.getheader("Content-Type")) == (200, b"face 0", "image/webp")
     assert known.ask("GET", "/f/999", cookie=cookie).status == 404
     assert not any(b"face 0" in path.read_bytes() for path in known.data.rglob("*") if path.is_file())
-    for path in ("/people", "/api/people", f"/api/people/faces?person={known.ann}", f"/f/{first}"):
+    assert known.ask("GET", "/people").getheader("Location") == "/login"
+    for path in ("/api/people", f"/api/people/faces?person={known.ann}", f"/f/{first}"):
         assert known.ask("GET", path).status == 401
 
 
@@ -657,6 +658,38 @@ def test_what_was_answered_there_comes_home_and_the_server_forgets_it(known):
     known.publish()
     assert named(known, cookie) == {"Ann": 1, "Kat": 2} and not any(g["grp"] == 7 for g in page(known, cookie)["groups"])
     assert [one["action"] for one in answers.read(known.out, known.key)] == ["nobody"]
+
+
+def test_who_somebody_is_by_now_is_known_on_both_sides(known):
+    """Home renames, joins and numbers people between one catalogue and the next."""
+    cookie, conn = known.cookie(), known.conn
+    writer = triage_api.writer(known.state)
+    cat = said(known, cookie, {"action": "name", "name": "Cat", "grp": 5})["person"]
+    answers.bring(writer, conn, answers.read(known.out, known.key))
+    names.apply(writer, conn, {"action": "rename", "person": known.bob, "name": "Robert"})
+    # The site has heard of none of it.
+    said(known, cookie, {"action": "rename", "person": cat, "name": "Kat"})
+    said(known, cookie, {"action": "name", "name": "bob", "grp": 7})
+    known.publish()
+    assert named(known, cookie) == {"Ann": 3, "Kat": 2, "Robert": 2}
+    # A page still open has the number from before.
+    said(known, cookie, {"action": "not", "person": cat, "photos": known.shas[3:4]}, "/photos")
+    names.apply(writer, conn, {"action": "rename", "person": known.bob, "name": "Ann"})
+    known.publish()  # nobody is matched here, so only what was said of Robert is Ann's
+    said(known, cookie, {"action": "yes", "person": known.bob, "faces": [7]})
+    writer.close()
+    there = named(known, cookie)
+    home(known)
+    assert named(known, cookie) == there == {"Ann": 4, "Kat": 1}
+    assert answers.read(known.out, known.key) == []
+
+
+def test_an_answer_that_makes_no_sense_does_not_stop_the_site(known):
+    cookie = known.cookie()
+    said(known, cookie, {"action": "nobody", "grp": 7})
+    [one] = answers.read(known.out, known.key)
+    assert said(known, cookie, {"action": "undo", "of": one["id"]}, "/photos") == {}
+    assert named(known, cookie) == {"Ann": 3, "Bob": 1}
 
 
 def test_somebody_is_taken_off_photographs_and_can_be_put_back(known):

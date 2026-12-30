@@ -179,6 +179,8 @@ def catalogue(conn: sqlite3.Connection) -> bytes:
                 out.execute("COMMIT")
             out.execute("CREATE TABLE brought (entry TEXT PRIMARY KEY) WITHOUT ROWID")
             out.executemany("INSERT INTO brought VALUES (?)", [(one,) for one in answers.brought(conn)])
+            out.execute(names.JOINED)
+            out.executemany("INSERT INTO person_joined VALUES (?, ?)", answers.joined(conn))
         finally:
             conn.execute("ROLLBACK")
         for index in _INDEXES:

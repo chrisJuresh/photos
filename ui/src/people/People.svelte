@@ -66,7 +66,13 @@
 
   onMount(() => {
     refresh();
-    return () => clearTimeout(timer);
+    // On the hosted site: signed out of in another tab, as `sw.js` tells every page.
+    const told = ({ data }) => data.signedOut && location.replace("/login");
+    navigator.serviceWorker?.addEventListener("message", told);
+    return () => {
+      clearTimeout(timer);
+      navigator.serviceWorker?.removeEventListener("message", told);
+    };
   });
 
   $effect(() => {
