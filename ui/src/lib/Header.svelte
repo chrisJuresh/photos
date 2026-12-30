@@ -411,7 +411,7 @@
           class="menu not"
           class:go={who.theirs}
           disabled={fixing}
-          title="{name} is not in {photos === 1 ? 'this photo' : `these ${count(photos)} photos`}"
+          title="{name} is in none of the selected photos"
           onclick={() => not(who.one)}
         >
           <span class="name">Not {name}</span>

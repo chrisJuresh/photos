@@ -284,7 +284,8 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict)
             else:
                 state.execute("UPDATE face_said SET person = ? WHERE person = ?", (other[0], person))
                 state.execute("UPDATE OR IGNORE face_not SET person = ? WHERE person = ?", (other[0], person))
-                state.execute("UPDATE OR IGNORE photo_not SET person = ? WHERE person = ?", (other[0], person))
+                # Where one of the two was not, the other may well have been.
+                state.execute("DELETE FROM photo_not WHERE person = ?", (other[0],))
                 _drop(state, person)
                 person = other[0]
         elif action == "forget":
@@ -311,16 +312,19 @@ def not_in(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict
     try:
         state.execute(ABSENT)
         _known(state, person)
+        before = {sha for sha, in state.execute("SELECT sha256 FROM photo_not WHERE person = ?", (person,))}
+        new = [sha for sha in dict.fromkeys(photos) if sha not in before]
         state.executemany("DELETE FROM face_said WHERE sha256 = ? AND spot = ? AND person = ?",
                           [(*spot, person) for spot in spots])
         state.executemany("INSERT OR IGNORE INTO face_not VALUES (?, ?, ?, ?)", [(*spot, person, now) for spot in spots])
-        state.executemany("INSERT OR IGNORE INTO photo_not VALUES (?, ?, ?)", [(sha, person, now) for sha, _ in spots])
+        # Also where they were not found: they may yet be, by a match that is still running.
+        state.executemany("INSERT INTO photo_not VALUES (?, ?, ?)", [(sha, person, now) for sha in new])
         state.execute("COMMIT")
     except BaseException:
         state.execute("ROLLBACK")
         raise
     return {"photos": len({sha for sha, _ in spots}), "undo": {
-        "action": "undo", "person": person,
+        "action": "undo", "person": person, "photos": new,
         # As each was known: matched, said with its whole group, or said of itself.
         "matched": [face for *_, face, one in taken if one is None],
         "grouped": [face for *_, face, one in taken if one == 0],
@@ -335,7 +339,8 @@ def put_back(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: di
     found = {field: _spots(catalog, {"faces": payload[field]}, False) if payload.get(field) else []
              for field in ("matched", "grouped", "said")}
     spots = [spot for some in found.values() for spot in some]
-    if not spots:
+    photos = _photos(payload) if payload.get("photos") else []
+    if not spots and not photos:
         raise BadName("faces")
     state.execute("BEGIN IMMEDIATE")
     try:
@@ -343,7 +348,7 @@ def put_back(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: di
         _known(state, person)
         state.executemany("DELETE FROM face_not WHERE sha256 = ? AND spot = ? AND person = ?",
                           [(*spot, person) for spot in spots])
-        state.executemany("DELETE FROM photo_not WHERE sha256 = ? AND person = ?", [(sha, person) for sha, _ in spots])
+        state.executemany("DELETE FROM photo_not WHERE sha256 = ? AND person = ?", [(sha, person) for sha in photos])
         # What was answered since then stands.
         state.executemany("INSERT OR IGNORE INTO face_said (sha256, spot, person, one, created_at) VALUES (?, ?, ?, ?, ?)",
                           [(*spot, person, int(field == "said"), now) for field in ("grouped", "said") for spot in found[field]])

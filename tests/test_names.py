@@ -330,6 +330,23 @@ def test_somebody_who_is_not_in_a_photograph_is_not_found_in_another_face_of_it(
     assert asked(twice, ann) == [1, 2] and names.absent(twice) == set()
 
 
+def test_it_holds_where_they_were_not_found_yet(library):
+    names.apply(library.writer, library, {"action": "name", "name": "Ann", "faces": library.ann[:1]})  # and nothing matched
+    ann = names.everybody(library)[0]["id"]
+    said = names.not_in(library.writer, library, {"person": ann, "photos": shas(library, 2)})
+    assert said["photos"] == 0
+    faces.match(library)
+    assert asked(library, ann) == [1, 3]
+    # Said again with another, undoing that leaves the first.
+    both = names.not_in(library.writer, library, {"person": ann, "photos": shas(library, 2, 3)})
+    names.put_back(library.writer, library, both["undo"])
+    faces.match(library)
+    assert asked(library, ann) == [1, 3]
+    names.put_back(library.writer, library, said["undo"])
+    faces.match(library)
+    assert asked(library, ann) == [1, 2, 3]
+
+
 @pytest.mark.parametrize("again", [False, True])  # whether anything was matched in between
 def test_undoing_it_leaves_each_answer_as_it_was(library, again):
     ann = answer(library, action="name", name="Ann", faces=library.ann[:1])
@@ -353,8 +370,10 @@ def test_who_is_not_in_a_photograph_goes_with_the_name(library):
     ann = answer(library, action="name", name="Ann", faces=library.ann)
     bob = answer(library, action="name", name="Bob", faces=library.bob)
     names.not_in(library.writer, library, {"person": bob, "photos": shas(library, 4)})
+    # Ann was there all along, and Bob turns out to be her.
     answer(library, action="rename", person=bob, name="Ann")
-    assert names.absent(library) == {(shas(library, 4)[0], ann)}
+    assert names.absent(library) == set()
+    names.not_in(library.writer, library, {"person": ann, "photos": shas(library, 4)})
     answer(library, action="forget", person=ann)
     assert names.absent(library) == set()
 
