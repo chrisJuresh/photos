@@ -144,7 +144,7 @@ The same holds for the sheets of the [stacks](stacks.md#asking-agents), the [bes
    says. Seven of about 4,200 sheets for covers were answered so.
 
 **Without the model the scripts draw nothing**, unless you say `--unscreened`. Before that the owner has to go through
-the photographs and hide what no agent may see. Do not do it for them: looking is what this is there to prevent. It is
+the photographs and [take out](README.md#keep-private-photographs-away-from-agents) what no agent may see. Do not do it for them: looking is what this is there to prevent. It is
 better to make the model first. That takes no judging, and nobody has to look at anything.
 
 ### What it is
@@ -184,7 +184,8 @@ screen may have been among those learned from, and the true figures are lower. T
 It leaves out far too much on purpose. In a look at 500 of the best photographs it had flagged 87, and one was a real
 screenshot. For drawing sheets that costs nothing, as there are always more photographs. Do not use it to hide or sort
 anything on the site. It still misses some, which is why the other two nets are there. If the owner has photographs of
-work, a passport or anything else that must never be seen, have them mark those on `/out` first.
+work, a passport or anything else that must never be seen, have them take those out of the gallery first, as
+[README.md](README.md#keep-private-photographs-away-from-agents) says. `/out` only lists what is already out.
 
 ## Asking agents
 
