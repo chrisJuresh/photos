@@ -9,8 +9,8 @@
 What goes: every gallery photograph as AVIF at four sizes, made from its 1536px preview by
 `photolib.webpics`, a small picture of each face in them, a small catalogue, and then each photograph
 at its own size, to zoom into, made from its original by `photolib.fullsize`. The catalogue has the names
-of the people and pets the owner named, whose each face is and roughly how sure that is, for the People
-page. What does not go: an original, a path, a place, what a face is recognised by, or anything of a
+of the people and pets the owner named, whose each face is, where in its photograph and roughly how
+sure that is, for the People page. What does not go: an original, a path, a place, what a face is recognised by, or anything of a
 photograph that was triaged out. One triaged out later is taken off the server by the next run.
 
 Each file is encrypted here (`photolib.sealed`) before it is sent, and kept beside the
@@ -128,10 +128,10 @@ _TABLES = (
     # own, and fail.
     (
         "known (id INTEGER PRIMARY KEY, sha256 TEXT, spot INTEGER, person INTEGER, sure REAL, friend INTEGER,"
-        " animal TEXT, grp INTEGER, clear REAL, shows REAL, crop TEXT)",
+        " animal TEXT, grp INTEGER, clear REAL, shows REAL, crop TEXT, x REAL, y REAL, w REAL, h REAL)",
         f"SELECT f.id, substr(f.sha256, 1, {SHORT}), f.spot, w.person, {_SURE}, f.friend, f.animal, f.grp,"
-        f" round(f.clear, 3), round({names.SHOWS}, 3), crop_name(f.crop)"
-        f" {_FACES}",
+        f" round(f.clear, 3), round({names.SHOWS}, 3), crop_name(f.crop),"
+        f" round(f.x, 4), round(f.y, 4), round(f.w, 4), round(f.h, 4) {_FACES}",
     ),
     (
         "person (id INTEGER PRIMARY KEY, name TEXT)",

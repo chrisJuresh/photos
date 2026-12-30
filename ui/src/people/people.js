@@ -41,6 +41,18 @@ export function still(marks, faces) {
   return new Set(faces.map((face) => face.id).filter((face) => marks.has(face)));
 }
 
+/** How a face's whole photograph is seen, for whoever is reading. */
+export const HOW = globalThis.matchMedia?.("(hover: none)").matches
+  ? "Hold one to see its whole photo."
+  : "Rest on one to see its whole photo.";
+
+/** Back to a face in the page, once its photograph is closed. */
+export function backTo(face) {
+  const one = document.getElementById(`face-${face.id}`);
+  one?.scrollIntoView({ block: "nearest" });
+  one?.querySelector("button")?.focus({ preventScroll: true });
+}
+
 /** A set with one thing put in or taken out. A new one, as `$state` does not see into a Set. */
 export function flip(set, value) {
   const next = new Set(set);

@@ -212,7 +212,9 @@ def test_the_website_names_and_then_filters(make_grid):  # noqa: F811
 
     assert post(grid, {"action": "not", "person": answered["person"], "faces": [listed[0]["id"]]})[0] == 200
     about = get_json(grid.port, f"/api/people/faces?person={answered['person']}")
-    assert about["wrong"] == [{"id": listed[0]["id"], "s": listed[0]["s"]}]
+    # Where it is in its photograph goes with it, to be ringed there.
+    assert about["wrong"] == [{"id": listed[0]["id"], "s": listed[0]["s"], "box": listed[0]["box"]}]
+    assert len(listed[0]["box"]) == 4
     assert [face["id"] for face in about["faces"]] == [listed[1]["id"]]
 
     assert http_request(grid.port, "GET", "/f/999")[0] == 404
