@@ -12,8 +12,9 @@ import re
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
 from photolib import rebuild
 
@@ -409,6 +410,24 @@ def current(state: sqlite3.Connection, person: int) -> int:
         return person
     row = state.execute("SELECT new FROM person_joined WHERE old = ?", (person,)).fetchone()
     return row[0] if row else person
+
+
+def carry(old: Path, new: Path) -> None:
+    """Have one state database give nobody a number that another has given, so that rolling triage back
+    makes nobody somebody else, least of all to an account of the hosted site that is for them."""
+    with closing(sqlite3.connect(f"{old.as_uri()}?mode=ro", uri=True)) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").fetchone():
+            return
+        given = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'person'").fetchone()
+    if not given:
+        return
+    with closing(sqlite3.connect(new)) as conn, conn:
+        # From before there were people, it may have no such table, which only SQLite can make.
+        conn.execute("CREATE TABLE _counted (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+        conn.execute("DROP TABLE _counted")
+        last = conn.execute("SELECT max(seq) FROM sqlite_sequence WHERE name = 'person'").fetchone()[0] or 0
+        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'person'")
+        conn.execute("INSERT INTO sqlite_sequence VALUES ('person', ?)", (max(last, *given),))
 
 
 def _known(state: sqlite3.Connection, person: int) -> None:

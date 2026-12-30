@@ -61,11 +61,16 @@ read or to write.
   databases, previews and model weights to the server and restore them.
 - The website on the server, https://photo.chrisj.uk and https://gallery.chrisj.uk, is `photolib/hosted.py`: `grid`,
   behind a password. All it can write is what was taken out there and who was said to be who, encrypted: `photolib/taken_out.py`, which Apply to
-  grid starts with, to triage the same photographs out here, and `answers.py` with it. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
+  grid starts with, to triage the same photographs out here, and `answers.py` with it; and the accounts. `photolib/publish.py` encodes the gallery with `webpics.py`, encrypts it with
   `sealed.py` and sends it. The server's disk holds nothing readable, whoever is logged in there,
   and must stay that way: nothing decrypted, no password and no key is ever written or logged there.
   `deploy/hosted/` is its container, and `update.sh` there runs each release of `main` (see
   Releasing). The library key is `E:\photolib\hosted\key`.
+- `photolib/accounts.py` is who else may sign in there, which the owner decides on `/accounts` (`ui/src/accounts/`): a
+  password each, and the people whose photographs it shows. An account must have no route to anything else. It is
+  given a catalogue of its own that holds nothing else (`only`, which lists the tables that may stay), a
+  picture is sent only if it is in that, and what is the owner's alone is in `PRIVATE` and `OWNERS` in
+  `hosted.py`, refused to everybody else. A new route, or a new table or column in the catalogue, has to keep to all three.
 - On a phone the hosted site installs as an app. `ui/src/sw.js` answers from what the phone keeps and
   `ui/src/lib/keeper.js` keeps it: the page, the lists, and as many sizes of the pictures as the owner
   chose under the phone icon, packed by `packs.js`. `/api/mark` says when that is out of date, so whatever changes an

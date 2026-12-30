@@ -34,6 +34,7 @@ SALT_BYTES = 16
 SCRYPT = {"n": 2**18, "r": 8, "p": 1}
 SCRYPT_MEMORY = 300 * 1024 * 1024
 MIN_PASSWORD = 14
+MIN_DIFFERENT = 8  # characters in it, or it is one word over and over
 MAX_PASSWORD = 1024
 
 SESSION_SECONDS = 30 * 24 * 3600
@@ -168,7 +169,15 @@ def unseal_name(key: bytes, hidden: bytes) -> bytes:
 # --- the password ------------------------------------------------------------
 
 
-def _password_key(password: str, salt: bytes, cost: dict) -> bytes:
+def strong_enough(password: str) -> None:
+    """Raises ValueError for one that is soon guessed by whoever has a copy of the server's disk."""
+    if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+        raise ValueError(f"a password has {MIN_PASSWORD} characters or more")
+    if len(set(password)) < MIN_DIFFERENT:
+        raise ValueError(f"a password has {MIN_DIFFERENT} different characters or more")
+
+
+def password_key(password: str, salt: bytes, cost: dict) -> bytes:
     return hashlib.scrypt(
         password.encode("utf-8"), salt=salt, maxmem=SCRYPT_MEMORY, dklen=KEY_BYTES, **cost
     )
@@ -176,10 +185,9 @@ def _password_key(password: str, salt: bytes, cost: dict) -> bytes:
 
 def lock(key: bytes, password: str) -> bytes:
     """`key.json`: the library key, as only the password opens it."""
-    if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
-        raise ValueError(f"a password has {MIN_PASSWORD} characters or more")
+    strong_enough(password)
     salt = os.urandom(SALT_BYTES)
-    wrapped = seal(_password_key(password, salt, SCRYPT), "library key", key)
+    wrapped = seal(password_key(password, salt, SCRYPT), "library key", key)
     return json.dumps({"salt": salt.hex(), "cost": SCRYPT, "key": wrapped.hex()}).encode()
 
 
@@ -191,7 +199,7 @@ def unlock(document: bytes, password: str) -> bytes:
         raise ValueError("key.json was made by another version")
     if len(password) > MAX_PASSWORD:
         raise WrongPassword
-    wrapping = _password_key(password, bytes.fromhex(held["salt"]), SCRYPT)
+    wrapping = password_key(password, bytes.fromhex(held["salt"]), SCRYPT)
     try:
         return unseal(wrapping, "library key", bytes.fromhex(held["key"]))
     except InvalidTag:
@@ -204,7 +212,9 @@ def unlock(document: bytes, password: str) -> bytes:
 class Sessions:
     """Who is signed in: one small file per session, named by its token's digest.
 
-    `lock_id` is a digest of `key.json`, so a new password ends every session.
+    `lock_id` is a digest of what the password opened, `key.json` for the owner, so a new password
+    ends every session. `who` is the account of `photolib.accounts` that signed in, "" for the owner.
+    The file says it, and one edited to say another opens nothing: the `lock_id` is another too.
     """
 
     def __init__(self, root: Path, *, now=time.time) -> None:
@@ -218,7 +228,7 @@ class Sessions:
     def _label(lock_id: str, expires: int) -> str:
         return f"session {lock_id} {expires}"
 
-    def start(self, key: bytes, lock_id: str) -> str:
+    def start(self, key: bytes, lock_id: str, who: str = "") -> str:
         """Remember one more session and return its token, which is not kept."""
         self.tidy()
         token = secrets.token_urlsafe(32)
@@ -228,9 +238,19 @@ class Sessions:
         path = self.root / self._named(token)
         part = path.with_suffix(".part")
         with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
-            handle.write(json.dumps({"expires": expires, "key": wrapped.hex()}).encode())
+            handle.write(json.dumps({"expires": expires, "key": wrapped.hex(), **({"who": who} if who else {})}).encode())
         part.replace(path)
         return token
+
+    def who(self, token: str) -> str | None:
+        """Whose session the file says it is, which only `key` proves. None if there is none."""
+        if not TOKEN.fullmatch(token):
+            return None
+        try:
+            who = json.loads((self.root / self._named(token)).read_bytes()).get("who", "")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return who if isinstance(who, str) else None
 
     def key(self, token: str, lock_id: str) -> bytes | None:
         """The library key, if this token is a live session's."""
@@ -254,14 +274,18 @@ class Sessions:
             (self.root / self._named(token)).unlink(missing_ok=True)
 
     def tidy(self) -> None:
-        """Drop what has expired, and the oldest beyond `MAX_SESSIONS`."""
+        """Drop what has expired, and of one person's the oldest beyond `MAX_SESSIONS`: nobody signs
+        somebody else out by signing in."""
         found = []
         for path in self.root.iterdir():
             try:
-                found.append((int(json.loads(path.read_bytes())["expires"]), path))
-            except (OSError, ValueError, KeyError, TypeError):
+                held = json.loads(path.read_bytes())
+                found.append((int(held["expires"]), str(held.get("who", "")), path))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 path.unlink(missing_ok=True)
         found.sort(key=lambda one: one[0], reverse=True)
-        for at, (expires, path) in enumerate(found):
-            if at >= MAX_SESSIONS - 1 or expires <= self.now():
+        seen: dict[str, int] = {}
+        for expires, who, path in found:
+            seen[who] = seen.get(who, 0) + 1
+            if seen[who] >= MAX_SESSIONS or expires <= self.now():
                 path.unlink(missing_ok=True)

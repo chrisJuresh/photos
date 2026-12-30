@@ -195,6 +195,12 @@ public final class Shell extends Activity {
             return app.told();
         }
 
+        /** The first had none, and shows what it keeps to whoever is signed in. */
+        @JavascriptInterface
+        public int version() {
+            return Built.VERSION;
+        }
+
         @JavascriptInterface
         public String level() {
             return Kept.nameOf(app.level());

@@ -11,20 +11,20 @@
 // it (`Clear-Site-Data`), this included. Where pictures are kept it all stays instead, locked:
 // everything is the server's to answer until it says that somebody is signed in.
 
-import { LISTED, SHELL, STAY, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
-import { openSize, sizesKept } from "./lib/packs.js";
+import { LISTED, SHELL, STAY, WHO, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
+import { dropSize, openSize, sizesKept } from "./lib/packs.js";
 
 const PICTURE = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/;
 const CARDS = /^\/cards\/([0-9a-f,]+)$/;
 const ANSWERS = ["/api/photos", "/api/facets", "/api/day"];
 const CHANGES = ["/api/take-out", "/api/people", "/api/people/photos"];
-const PAGES = ["/", "/people"]; // one page, which looks at its address
+const PAGES = ["/", "/people", "/accounts"]; // one page, which looks at its address
 const MOST_ANSWERS = 200; // every setting of a Style slider is another one
 const NOTES = "notes"; // the cache that remembers `known` between one start of this and the next
 
 const sw = /** @type {any} */ (self);
 
-/** @type {Promise<{mark: string | null, before: string | null, build: string | null, locked: boolean}> | null} */
+/** @type {Promise<{mark: string | null, before: string | null, build: string | null, locked: boolean, who?: string}> | null} */
 let reading = null;
 /** @type {Promise<Map<number, any>> | null} the sizes that are kept, each read when it is first of use */
 let opening = null;
@@ -115,6 +115,17 @@ async function leave(request, but) {
   }
 }
 
+/** Somebody else has signed in, who may not be allowed what the last one was: nothing of theirs stays.
+ * It is still locked, so none of it has been shown. */
+async function handOver(who) {
+  changes++;
+  await note({ locked: true, mark: null, before: null, build: null });
+  for (const prefix of ["shell-", "answers-", "lists-"]) await dropExcept(prefix, []);
+  for (const edge of await sizesKept()) await dropSize(edge); // or it stays locked, and is tried again
+  opening = null;
+  await note({ who });
+}
+
 /** From the server, which may say that the session has ended. */
 async function ask(request) {
   const got = await fetch(request);
@@ -153,9 +164,10 @@ async function fetchShell(build) {
 
 /** The catalogue is another one. The last one's answers stay, for when there is no connection. */
 async function turn(mark) {
-  const { mark: was, before } = await known();
+  const { mark: was, before, who } = await known();
   if (mark === was) return;
-  const last = was ?? before;
+  // An account's may be from when it was allowed more.
+  const last = who ? null : was ?? before;
   await note({ mark, before: last });
   const both = [mark, last].filter(Boolean);
   await dropExcept("answers-", both.map(answersIn));
@@ -210,7 +222,7 @@ const check = () => (checking ??= look().finally(() => (checking = null)));
 
 async function look() {
   const at = changes;
-  const got = await fetch("/api/mark", { cache: "no-store" });
+  const got = await fetch("/api/mark", { cache: "no-store", headers: { [WHO]: "1" } });
   if (got.status === 401) {
     await lock();
     return { signedOut: true };
@@ -223,8 +235,12 @@ async function look() {
     return {};
   }
   if (!got.ok) return {};
-  const { mark, build } = await got.json();
+  const { mark, build, who = "" } = await got.json();
   if (at !== changes) return look(); // it may be from before
+  if (who !== ((await known()).who ?? "")) {
+    await handOver(who);
+    return look();
+  }
   const { mark: was, build: had, locked } = await known();
   if (locked && leaving) return {}; // that will say
   if (locked) await note({ locked: false });
@@ -236,7 +252,7 @@ async function look() {
     await dropExcept("shell-", [shellIn(build)]);
     if (had !== null) news.released = true;
   }
-  return { mark };
+  return { mark, who };
 }
 
 /** A check that no page asked for. Whichever is open hears of it, or is told when it asks. */
@@ -317,7 +333,7 @@ sw.addEventListener("fetch", (event) => {
   if (request.mode === "navigate" && PAGES.includes(pathname)) event.waitUntil(checkAndTell());
 });
 
-// `{ask: "check"}` is answered on the port it came with: `{mark, changed, released}`, `{signedOut}`
+// `{ask: "check"}` is answered on the port it came with: `{mark, who, changed, released}`, `{signedOut}`
 // or `{offline}`. A page is sent `{news: true}` when it had better ask, and
 // `{changed, released}` when another one has, and `{signedOut}`. `{kept: true}` is that `keeper.js` has
 // begun or dropped a size.

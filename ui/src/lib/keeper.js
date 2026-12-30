@@ -67,6 +67,8 @@ export function createKeeper({ onState, onSaid, views }) {
     const said = await ask();
     onSaid(said);
     if (said.signedOut) return;
+    // The first version of the app shows what it kept for the owner to whoever is signed in.
+    if (native && !native.version && said.who && wanted()) native.keep("0");
     if (!said.offline) return sync(said.mark);
     checked = 0; // nothing was learnt
     if (!native && wanted() && state.state !== "kept") show({ state: "offline" });

@@ -151,6 +151,12 @@ final class Kept {
         }
     }
 
+    /** Whether nothing is here, by the disk and not by what was read of it. */
+    boolean empty() {
+        String[] names = root.list();
+        return names != null && names.length == 0;
+    }
+
     /** Drop what has left the gallery, and say what is missing, in the gallery's order. */
     List<String> owed(int edge, List<String> gallery) throws NoRoom {
         Size size;

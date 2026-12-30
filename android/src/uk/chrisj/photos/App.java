@@ -31,6 +31,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -43,6 +44,7 @@ public final class App extends Application {
     static final int REST = 4;
     private static final String CHANNEL = "keeping";
     private static final String SESSION = "__Host-photos=";
+    private static final String OWNER = ""; // what the server calls them, and an account by its id
     private static final long SPARE = 1_000_000_000; // bytes left free, near what Android calls a full phone
     private static final long HERE = 30_000_000; // bytes fetched with no more ado while the app is open
     private static final long PAUSE = 5_000; // ms
@@ -57,7 +59,7 @@ public final class App extends Application {
     private volatile Halt halt = new Halt();
     private volatile Consumer<String> page = state -> {};
     private volatile String agent;
-    private volatile String locked; // the session that was signed out of, by its digest
+    private volatile String minded; // the session the server said whose it is, by its digest, or ""
     private volatile int locks;
     private volatile boolean lost; // that the last halt was for want of Wi-Fi
 
@@ -70,7 +72,7 @@ public final class App extends Application {
     public void onCreate() {
         super.onCreate();
         notes = getSharedPreferences("notes", MODE_PRIVATE);
-        locked = notes.getString("locked", "");
+        minded = notes.getString("minded", "");
         state = notes.getString("state", "");
         done = notes.getLong("done", 0);
         total = notes.getLong("total", 0);
@@ -111,20 +113,20 @@ public final class App extends Application {
         }
     }
 
-    /** Whether somebody is signed in, without whom nothing that is kept is shown. */
+    /** Whether whoever is signed in is who the pictures were kept for. Nothing that is kept is shown before
+     * the server has said so. */
     boolean open() {
         String session = session();
-        return session != null && !digest(session).equals(locked);
+        return session != null && digest(session).equals(minded);
     }
 
-    /** Shows nothing until there is another session, or the server says that this one holds. */
+    /** Shows nothing until the server says that the session holds, and whose it is. */
     void lock() {
         halt.now();
-        String session = session();
         synchronized (this) {
             locks++;
-            locked = session == null ? "" : digest(session);
-            notes.edit().putString("locked", locked).commit();
+            minded = "";
+            notes.edit().putString("minded", minded).commit();
         }
     }
 
@@ -134,12 +136,44 @@ public final class App extends Application {
         jobs().cancelAll();
     }
 
-    private void unlock(int since) {
-        synchronized (this) {
-            if (since != locks || locked.isEmpty()) return;
-            locked = "";
-            notes.edit().putString("locked", locked).commit();
+    /** Asks the server whose session this is, by whatever connection there is, and opens what is kept to
+     * them. Whether it did. */
+    private boolean mind() {
+        int since = locks;
+        String session = session();
+        if (session == null) return false;
+        try {
+            byte[] said = site(connectivity().getActiveNetwork(), false, () -> session).get("/api/mark", new Halt());
+            String who = new JSONObject(new String(said, StandardCharsets.UTF_8)).optString("who", OWNER);
+            if (!who.equals(notes.getString("whose", OWNER))) {
+                if (since != locks || !handOver(who)) return false;
+                since++; // its own
+            }
+        } catch (IOException | JSONException still) {
+            return false;
         }
+        synchronized (this) {
+            if (since != locks) return false;
+            minded = digest(session);
+            notes.edit().putString("minded", minded).commit();
+        }
+        return true;
+    }
+
+    /** Somebody else has signed in, who may not be allowed what the last one was: nothing of theirs stays.
+     * False if some of it would not go, and then it stays locked. */
+    private boolean handOver(String who) {
+        lock();
+        running.lock(); // once the last one has stopped
+        try {
+            kept().dropAbove(0);
+            if (!kept().empty()) return false;
+        } finally {
+            running.unlock();
+        }
+        notes.edit().putString("whose", who).commit();
+        show("", 0, 0);
+        return true;
     }
 
     // --- pictures --------------------------------------------------------------
@@ -179,6 +213,7 @@ public final class App extends Application {
     }
 
     private void look() {
+        boolean open = open() || mind();
         int level = level();
         if (level == 0) {
             jobs().cancelAll();
@@ -191,16 +226,7 @@ public final class App extends Application {
             show("", 0, 0);
             return;
         }
-        if (!open()) {
-            int since = locks;
-            try {
-                // A few bytes, by whatever connection there is.
-                site(connectivity().getActiveNetwork(), false).get("/api/mark", new Halt());
-                unlock(since);
-            } catch (IOException still) {
-                return;
-            }
-        }
+        if (!open) return;
         if (jobs().getPendingJob(LOOK) == null) {
             jobs().schedule(job(LOOK).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
         }
@@ -257,7 +283,7 @@ public final class App extends Application {
             int locksBefore = locks;
             show("working", done, total);
             Keeper.End end = new Keeper(kept(), root, SPARE, PAUSE)
-                    .run(level(), most, site(network, true), App::read, mine,
+                    .run(level(), most, site(network, true, this::session), App::read, mine,
                             (done, total) -> far(done, total, noticed && !mine.halted()));
             if (end == Keeper.End.SIGNED_OUT && locksBefore == locks) lock();
             if (end == Keeper.End.KEPT) notes.edit().remove("told").apply();
@@ -284,9 +310,9 @@ public final class App extends Application {
         halt.now();
     }
 
-    private Site site(Network network, boolean wifi) {
+    private Site site(Network network, boolean wifi, Supplier<String> cookie) {
         if (agent == null) agent = WebSettings.getDefaultUserAgent(this);
-        return new Site(Built.ORIGIN, agent, this::session, url -> {
+        return new Site(Built.ORIGIN, agent, cookie, url -> {
             // By that network and no other, so that nothing goes over mobile data when Wi-Fi is lost.
             if (network == null || wifi && !free(network)) throw new Site.NoWifi();
             return network.openConnection(url);

@@ -13,6 +13,8 @@ export const listsIn = (mark) => `lists-${mark}`;
 export const LISTED = "X-Keep";
 /** On signing out of a phone that keeps pictures, which then stay on it. */
 export const STAY = "X-Stay";
+/** On asking whether what is kept still holds: that whose it is will be minded too. */
+export const WHO = "X-Who";
 /** One release's page. @param {string} build */
 export const shellIn = (build) => `shell-${build}`;
 

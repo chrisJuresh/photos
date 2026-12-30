@@ -65,6 +65,11 @@ def test_a_short_password_is_refused():
         sealed.lock(sealed.new_key(), "short")
 
 
+def test_one_word_over_and_over_is_refused():
+    with pytest.raises(ValueError):
+        sealed.lock(sealed.new_key(), "passwordpassword")
+
+
 def test_a_cheaper_lock_is_refused():
     held = json.loads(sealed.lock(sealed.new_key(), PASSWORD))
     held["cost"]["n"] = 2
