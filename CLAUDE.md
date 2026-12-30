@@ -24,6 +24,9 @@ read or to write.
   `looks`, `details` and `matches` measure, `people` finds, `taste` scores, and `together` and `verdicts` hold.
   Where that leaves it open whether two groups join, `judge` asks a vision model on the graphics card about a few
   pairs, once each. It learned from the agents' answers; its training is in `E:\photolib\archive\stack-judge-2026-12`.
+  Which goes on top is `taste`, which scores each by itself, and `covers`, a larger vision model that is shown
+  the best few of a stack together, once each, with an equal say; what the agents said still beats both. Their training is
+  in `E:\photolib\cover-trial-2`.
   It has three rules: `subject`, `row` and `day`. The stackings before it are in `archive/`. The
   owner's rule: the one on top shows everybody in its stack, nobody is never stacked with somebody,
   and only people the owner knows count (`faces.known`: named, or called a friend), never strangers.
