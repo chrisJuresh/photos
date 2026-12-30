@@ -92,11 +92,12 @@ export const inBrowser = {
 
     // Not asked first whether it fits: Chrome's `estimate()` says 10 GiB are left on any phone, so that
     // nobody is told apart by it. A write that does not fit says so.
-    return async () => {
+    return async (first) => {
       const sizes = new Set(work.map(({ size }) => size));
-      let noted = performance.now();
-      const lock = total - done > LONG ? await stayOn() : null;
+      const lock = total - done > LONG ? await stayOn() : null; // which a screen that went off meanwhile refuses
       try {
+        await first();
+        let noted = performance.now();
         const halted = new AbortController();
         const until = AbortSignal.any([signal, halted.signal]);
         const next = async () => {

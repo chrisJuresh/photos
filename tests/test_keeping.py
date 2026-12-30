@@ -29,12 +29,13 @@ NO_JDK = "no JDK; android/tools.ps1 fetches one"
 class Phone:
     def __init__(self, way: str, gallery: Gallery, *app: object) -> None:
         self.way, self.gallery = way, gallery
+        gallery.last = gallery.cookie()
         origin = f"http://127.0.0.1:{gallery.server.server_address[1]}"
         self.node = subprocess.Popen(
-            [shutil.which("node"), ROOT / "tests/keeping.mjs", way, origin, gallery.cookie(), *map(str, app)],
+            [shutil.which("node"), ROOT / "tests/keeping.mjs", way, origin, gallery.last, *map(str, app)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
         )
-        self.said = self.do("start")
+        self.said = self.do("open")
 
     def do(self, op: str, **how) -> dict:
         self.node.stdin.write(json.dumps({"op": op, **how}) + "\n")
@@ -182,6 +183,43 @@ def test_mobile_data_is_never_used_and_it_goes_on_with_wifi(phone, gallery):
     assert set(phone.here()) == {160, 384, 768}
 
 
+def test_it_stops_when_the_wifi_goes_and_goes_on_from_there(phone, gallery):
+    phone.do("net", many=6)
+    said = phone.do("keep", level="full")
+    assert said["state"] == "wifi" and 0 < said["done"] < said["total"]
+    asked = len(gallery.many)
+    phone.do("look")
+    assert len(gallery.many) == asked < 14
+    phone.do("net", many=1e9, wifi=True)
+    assert phone.do("look")["state"] == "kept"
+    assert phone.here() == every(gallery)
+    # What had come is not fetched again, but for the four under way at once, which are let go.
+    assert len(gallery.many) <= 14 + 4
+
+
+def test_a_phone_that_is_full_says_so_and_goes_on_once_there_is_room(phone, gallery):
+    phone.do("net", full=True)
+    assert phone.do("keep", level="384")["state"] == "full"
+    assert phone.here() == {}
+    phone.do("net", full=False)
+    assert phone.do("look")["state"] == "kept"
+    assert set(phone.here()) == {160, 384}
+
+
+def test_opened_again_it_has_what_it_had(phone, gallery):
+    phone.do("keep", level="768")
+    gallery.many.clear()
+    said = phone.do("open")
+    assert (said["level"], said["state"]) == (768, "kept")
+    assert set(phone.here()) == {160, 384, 768} and gallery.many == []
+
+
+def test_each_keeps_them_in_a_place_of_its_own(phone):
+    """The page may have kept some in the app before it knew of it, and nothing would drop those later."""
+    phone.do("keep", level="384")
+    assert phone.said["inPage"] == (["pictures-160", "pictures-384"] if phone.way == "browser" else [])
+
+
 def test_one_that_is_not_to_be_had_is_left_out_and_asked_for_again(phone, gallery):
     photo = gallery.photos[2]
     (gallery.data / sealed.picture_name(gallery.key, photo, 384)).unlink()
@@ -222,8 +260,11 @@ def test_the_lists_are_kept_too(phone, gallery):
 
 def test_signing_out_locks_and_deletes_nothing(phone, gallery):
     phone.do("keep", level="768")
-    kept = phone.here()
+    kept, cookie = phone.here(), gallery.last
     phone.do("signOut")
+    assert phone.here() == {}
+    phone.do("net", online=False, cookie=cookie)  # left behind, and nobody there to say that it has ended
+    phone.do("look")
     assert phone.here() == {}
     assert phone.do("look")["signedOut"]
     assert phone.here() == {}
@@ -292,8 +333,11 @@ def test_the_app_offers_what_the_page_asks_of_it():
     offered = set(re.findall(r"@JavascriptInterface\s+public \w+ (\w+)\(", shell))
     typed = re.search(r"@type \{\{(.*?)\}", page, re.S)[1]
     assert set(re.findall(r"(\w+)\??: \(", typed)) == offered
-    # What the first version has: none of it is taken away.
-    assert offered >= {"told", "level", "keep", "sync", "lock", "over"}
+    # What the first version has: none of it is taken away. It has nothing else, so the page may not count on more.
+    first = {"told", "level", "keep", "sync", "lock", "over"}
+    assert set(re.findall(r"(\w+): \(", typed)) == first
+    for path in (LIB / "native.js", LIB / "inapp.js"):
+        assert set(re.findall(r"\bnative\.(\w+)\(", path.read_text("utf-8"))) <= first
 
 
 def test_an_app_of_version_1_can_read_what_the_server_says(gallery):
@@ -304,11 +348,15 @@ def test_an_app_of_version_1_can_read_what_the_server_says(gallery):
     told = json.loads(gallery.ask("GET", "/api/pictures", cookie=cookie).body)
     assert sorted(told["photos"]) == sorted(gallery.photos)
     assert set(told["bytes"]) >= {"160", "384"} and all(isinstance(one, int) for one in told["bytes"].values())
+    assert all(edge.isdigit() for edge in told["bytes"])
     assert isinstance(told["full"]["bytes"], int) and told["full"]["without"] == [gallery.photos[0]]
     a, b = gallery.photos[1:3]
     many = gallery.ask("GET", f"/many/384/{a},{'0' * 16},{b}", cookie=cookie)
     one = lambda photo: b"\0\0\0\x17384 of " + photo.encode()  # noqa: E731
     assert many.status == 200 and many.body == one(a) + b"\0\0\0\0" + one(b)
+    for edge, most in ((160, 64), (384, 64), (768, 32), (1536, 12), ("full", 4)):  # as many as it asks for at once
+        many = gallery.ask("GET", f"/many/{edge}/" + ",".join(f"{one:016x}" for one in range(most)), cookie=cookie)
+        assert many.status == 200 and many.body == b"\0\0\0\0" * most
     for path in ("/api/pictures", "/api/mark", f"/many/full/{a}"):
         assert gallery.ask("GET", path, cookie=cookie).status == 200
         assert gallery.ask("GET", path).status == 401

@@ -26,8 +26,8 @@ import { NoRoom } from "./packs.js";
  * @property {(who: string) => void} [signedIn] whose session it is, "" being the owner's. In a browser `sw.js` sees
  *   to that too
  * @property {(with_: {signal: AbortSignal, read: (signal?: AbortSignal) => Promise<any[]>,
- *   show: (change: object) => void, again: () => void, wifi: () => void}) => Promise<(() => Promise<void>) | null>} settle
- *   drops what is not to be kept any more, and gives what fetches the rest if that is for the page to do.
+ *   show: (change: object) => void, again: () => void, wifi: () => void}) => Promise<((first: () => Promise<void>) => Promise<void>) | null>} settle
+ *   drops what is not to be kept any more, and gives what does `first` and fetches the rest, if that is for the page to do.
  *   `wifi` throws where there is only mobile data */
 
 /** @type {Store} */
@@ -127,8 +127,8 @@ export function createKeeper({ onState, onSaid, views }) {
       waiting = listsOwed(mark); // for Wi-Fi, though there is nothing to say about it
       return;
     }
-    await listAll(signal, mark);
-    await bring?.();
+    const lists = () => listAll(signal, mark);
+    await (bring ? bring(lists) : lists());
   }
 
   const listsFor = (mark) => `${mark} ${JSON.stringify(views().map((page) => page(null)))}`;

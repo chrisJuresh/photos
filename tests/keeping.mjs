@@ -17,7 +17,7 @@ const [way, origin, session, java, classes, folder] = process.argv.slice(2);
 const SITE = "https://gallery.test";
 const LIB = new URL("../ui/src/", import.meta.url);
 
-const net = { online: true, wifi: true, cookie: session };
+const net = { online: true, wifi: true, cookie: session, full: false, many: Infinity }; // how many /many until Wi-Fi goes
 const last = {}; // what the page was told
 let signedOut = false;
 
@@ -30,6 +30,7 @@ const nap = (ms) => new Promise((done) => setTimeout(done, ms));
 function server(request) {
   if (!net.online) throw new TypeError("Failed to fetch");
   const { pathname, search } = new URL(request.url);
+  if (pathname.startsWith("/many/") && --net.many <= 0) net.wifi = false;
   const headers = { ...Object.fromEntries(request.headers), Host: "gallery.test", Origin: SITE };
   if (net.cookie) headers.Cookie = `__Host-photos=${net.cookie}`;
   return new Promise((done, failed) => {
@@ -80,6 +81,7 @@ class Folder {
     return {
       getFile: async () => all.get(name),
       createWritable: async () => {
+        if (net.full) throw new Error("the phone is full");
         const parts = [];
         return { write: async (part) => parts.push(part), close: async () => all.set(name, new Blob(parts)) };
       },
@@ -117,7 +119,7 @@ const storage = { getDirectory: async () => root };
 
 // --- sw.js, by itself --------------------------------------------------------
 
-const heard = {}; // what it listens to
+let heard = {}; // what it listens to
 const toPage = new EventTarget();
 const page = { id: "page", postMessage: (data) => toPage.dispatchEvent(Object.assign(new Event("message"), { data })) };
 
@@ -141,6 +143,7 @@ function worker() {
     registration: { unregister: async () => {} },
     addEventListener: (type, answer) => (heard[type] = answer),
   };
+  heard = {};
   const script = `${module("kept")}\n${module("packs")}\n${inline(read("sw.js"))}`;
   new Function("self", "fetch", "caches", "navigator", script)(self, outside, caches, { storage });
 }
@@ -172,6 +175,7 @@ function startApp() {
   });
   const waiting = [];
   createInterface({ input: kept.stdout }).on("line", (line) => waiting.shift()(line.slice(2)));
+  kept.on("exit", () => process.exit(1)); // or its answer would be waited for for ever
   app.ask = (line) => new Promise((done) => (waiting.push(done), kept.stdin.write(`${line}\n`)));
 
   let told = { state: "", done: 0, total: 0 };
@@ -199,10 +203,13 @@ function startApp() {
     if (app.level === "0") return show("", 0, 0);
     if (!app.open()) return;
     show("working");
-    const requests = net.online && net.wifi ? 1e6 : 0;
+    const requests = net.online && net.wifi ? Math.min(net.many + 1, 1e6) : 0; // one is for what there is
     const cookie = net.cookie && `__Host-photos=${net.cookie}`;
-    const [end, done, total] = (await app.ask(`run ${app.level} ${2 ** 40} 0 ${requests} ${origin} ${cookie}`)).split(" ");
-    show(end.toLowerCase(), done, total);
+    const spare = net.full ? 2 ** 60 : 0;
+    const [end, done, total] = (await app.ask(`run ${app.level} ${2 ** 40} ${spare} ${requests} ${origin} ${cookie}`)).split(" ");
+    if (end === "WIFI") net.wifi = false;
+    if (total === "0") show(end.toLowerCase()); // it came to nothing, and as far as it was it still is
+    else show(end.toLowerCase(), done, total);
   };
   const next = (work) => (app.busy = app.busy.then(work));
   // A page that asks an older app for more than it has fails here.
@@ -219,6 +226,7 @@ function startApp() {
     over: () => {},
     ...(first ? {} : { version: () => 2 }),
   }));
+  root.all.set("pictures-160", new Folder()); // kept by the page before it knew of the app
 }
 
 // --- the page ----------------------------------------------------------------
@@ -238,35 +246,46 @@ has("localStorage", {
   setItem: (name, value) => settings.set(name, String(value)),
   removeItem: (name) => settings.delete(name),
 });
-const serviceWorker = Object.assign(new EventTarget(), {
-  controller: {
-    postMessage: (data, ports = []) => heard.message({ data, ports, source: page, waitUntil: (one) => one.catch(() => {}) }),
-  },
-  ready: Promise.resolve(),
-});
+const newWorker = () =>
+  Object.assign(new EventTarget(), {
+    controller: {
+      postMessage: (data, ports = []) => heard.message({ data, ports, source: page, waitUntil: (one) => one.catch(() => {}) }),
+    },
+    ready: Promise.resolve(),
+  });
+let serviceWorker = newWorker();
 toPage.addEventListener("message", ({ data }) => serviceWorker.dispatchEvent(Object.assign(new Event("message"), { data })));
 has("navigator", {
   storage,
-  serviceWorker,
+  get serviceWorker() { return serviceWorker; },
   locks: { request: (_, options, work) => work() },
   connection: { get type() { return net.wifi ? "wifi" : "cellular"; } },
   get onLine() { return net.online; },
 });
 
-worker();
 if (way !== "browser") startApp();
 const { canKeep, createKeeper } = await import(new URL("lib/keeper.js", LIB));
 const { STAY, edgeOf } = await import(new URL("lib/kept.js", LIB));
 if (!canKeep()) throw new Error("nothing can be kept");
-const keeper = createKeeper({
-  onState: (state) => Object.assign(last, state),
-  onSaid: (said) => (signedOut = Boolean(said.signedOut)),
-  views: () => [(cursor) => `/api/photos${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`],
-});
+
+let keeper;
+/** The page is opened, for the first time or again: it and `sw.js` know nothing but what they wrote down. */
+function open() {
+  worker();
+  serviceWorker = newWorker();
+  const mine = (keeper = createKeeper({
+    onState: (state) => mine === keeper && Object.assign(last, state),
+    onSaid: (said) => mine === keeper && (signedOut = Boolean(said.signedOut)),
+    views: () => [(cursor) => `/api/photos${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`],
+  }));
+  return keeper.start(false);
+}
 
 /** Once there is no more to do, or nothing that can be done. */
 async function settled() {
+  const since = Date.now();
   for (let still = 0; still < 3; ) {
+    if (Date.now() - since > 60_000) throw new Error(`still ${JSON.stringify(last)}`);
     await nap(15);
     await app.busy;
     still = last.state === "working" ? 0 : still + 1;
@@ -274,9 +293,9 @@ async function settled() {
 }
 
 const doing = {
-  start: () => keeper.start(false),
+  open,
   keep: ({ level }) => keeper.keep(edgeOf(level)),
-  /** The page is opened again, or come back to. */
+  /** The page is come back to. */
   look: () => keeper.resume(),
   /** The panel is opened. */
   offers: () => keeper.look(),
@@ -303,7 +322,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   const got = await doing[op](how);
   if (op !== "get" && op !== "net") await settled();
   const { offers, level, ...state } = last;
-  const said = { got: op === "get" ? got : undefined, signedOut, ...state };
+  const inPage = [...root.all.keys()].sort(); // in the browser's own storage
+  const said = { inPage, got: op === "get" ? got : undefined, signedOut, ...state };
   said.level = level === Infinity ? "full" : level;
   said.offers = offers?.map(({ edge, bytes }) => [edge === Infinity ? "full" : edge, bytes]);
   console.log(JSON.stringify(said));
