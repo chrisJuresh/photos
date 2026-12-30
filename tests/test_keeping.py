@@ -297,15 +297,28 @@ def test_nothing_on_the_phone_can_be_read_once_signed_out(phone, gallery):
     assert not re.search(rb"(?:\d+|full) of [0-9a-f]{16}", after)
 
 
-def test_the_password_page_locks_them_whatever_led_there(browser, gallery):
+@pytest.mark.parametrize("path", ["/login", "/as/0123456789abcdef/"])
+def test_the_password_page_locks_them_whatever_led_there(browser, gallery, path):
     browser.do("keep", level="384")
     key = sealed.phone_key(gallery.key, "").hex().encode()
     browser.do("navigate", path="/people")
     assert key in browser.written()
     gallery.ask("POST", "/logout", cookie=gallery.last, Origin=ORIGIN)
-    browser.do("navigate", path="/login")
+    browser.do("navigate", path=path)
     after = browser.written()
     assert key not in after and b'"photos":' not in after
+
+
+def test_what_the_owner_looks_at_as_an_account_is_never_answered_from_the_phone(browser, gallery):
+    browser.do("keep", level="384")
+    before = browser.here()
+    root = "/as/0123456789abcdef"  # no such account, so whatever is not a 404 came from here
+    browser.do("navigate", path=f"{root}/")
+    sha = sorted(before[384])[0]
+    assert browser.get(f"/p/384/{sha}") == f"384 of {sha}"
+    for path in (f"/p/384/{sha}", f"/cards/{sha}", "/api/facets", "/api/photos?limit=200"):
+        assert browser.get(root + path) == 404, path
+    assert browser.here() == before
 
 
 def test_a_session_that_ended_elsewhere_locks_them_too(phone, gallery):

@@ -9,6 +9,7 @@
 
 import { cards } from "./layout.js";
 import { LIGHTING, crop } from "./painter.js";
+import { root } from "./viewing.js";
 
 const ROOM = 8; // for shadows, round what is drawn of the cards
 const UNDER = 18; // how far it goes on below the top of the cover, whose corners are round
@@ -123,7 +124,7 @@ export function createDecks({ address, online, seen, most }) {
   function helper() {
     if (worker || broken || !online) return worker;
     try {
-      worker = new Worker("/cards.js");
+      worker = new Worker(`${root}/cards.js`, { name: root });
     } catch {
       broken = true;
       return null;

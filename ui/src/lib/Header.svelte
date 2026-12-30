@@ -17,6 +17,7 @@
   import StackPanel from "./StackPanel.svelte";
   import WhoMenu from "./WhoMenu.svelte";
   import ThemeButton from "./ThemeButton.svelte";
+  import { viewing } from "./viewing.js";
   import ZoomSlider from "./ZoomSlider.svelte";
 
   let {
@@ -277,6 +278,11 @@
           {/if}
         </div>
         <div class="app">
+          {#if viewing}
+            <button class="menu on viewing" title="Back to Accounts" onclick={() => onsignout()}>
+              <span>Viewing as {viewing}</span><svg class="x" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1 1 7" /></svg>
+            </button>
+          {/if}
           <ZoomSlider {size} {onzoom} />
           <ThemeButton />
           <!-- Two jobs done now and then, kept out of the row used every day. -->
@@ -369,7 +375,7 @@
               </button>
             {/if}
             <button class="item" data-item onclick={() => onsignout()}>
-              <span class="name">Sign out</span>
+              <span class="name">{viewing ? "Stop viewing" : "Sign out"}</span>
             </button>
           {:else}
             <button class="item" data-item onclick={() => location.assign("/add")}>
@@ -778,6 +784,27 @@
     font-weight: 400;
     background: color-mix(in srgb, var(--accent) 22%, var(--glass-ctl));
     border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+
+  .viewing {
+    gap: 8px;
+    max-width: 260px;
+  }
+
+  .viewing span {
+    overflow: hidden;
+    line-height: 1.5; /* room for the g */
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .viewing .x {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
   }
 
   .fchip .what {

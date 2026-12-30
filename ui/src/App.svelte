@@ -41,6 +41,7 @@
   import { params as stackParams, remember, restore, settle } from "./lib/stack.js";
   import Table from "./lib/Table.svelte";
   import Toast from "./lib/Toast.svelte";
+  import { viewing } from "./lib/viewing.js";
   import Tree from "./lib/Tree.svelte";
   import Tuner from "./lib/Tuner.svelte";
   import * as fixes from "./lib/fixes.js";
@@ -646,7 +647,7 @@
   // Only a phone gets it, but wherever it is, however wide the window is now, it needs looking after.
   const install = phone.current && matchMedia("(pointer: coarse) and (hover: none)").matches;
   const keeper =
-    hosted && canKeep() && (install || navigator.serviceWorker.controller)
+    hosted && !viewing && canKeep() && (install || navigator.serviceWorker.controller)
       ? createKeeper({ onState: (state) => (keeping = state), onSaid, views: viewsKept })
       : null;
 
@@ -700,6 +701,7 @@
   });
 
   async function signOut() {
+    if (viewing) return location.assign("/accounts");
     const stay = Boolean(keeper?.halt());
     if ((await guard(() => api.signOut(stay))) === null) keeper?.resume();
   }
@@ -1266,7 +1268,7 @@
       <h1>{nothingYet.text}</h1>
       <button class="go" onclick={retryStuck}>Try again</button>
     {/if}
-    <button class="out" onclick={signOut}>Sign out</button>
+    <button class="out" onclick={signOut}>{viewing ? "Stop viewing" : "Sign out"}</button>
   </main>
 {:else if mode === "grid"}
   <Chrome

@@ -163,7 +163,7 @@ function worker() {
     addEventListener: (type, answer) => (heard[type] = answer),
   };
   heard = {};
-  const script = `${module("kept")}\n${module("sealed")}\n${module("packs")}\n${inline(read("sw.js"))}`;
+  const script = `${module("kept")}\n${module("sealed")}\n${module("packs")}\n${module("viewing")}\n${inline(read("sw.js"))}`;
   new Function("self", "fetch", "caches", "navigator", script)(self, outside, caches, { storage });
 }
 
