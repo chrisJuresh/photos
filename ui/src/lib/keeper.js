@@ -266,7 +266,7 @@ export function createKeeper({ onState, onSaid, views }) {
      * they do if `sw.js` is there to lock them. */
     halt() {
       halt.abort();
-      native?.lock();
+      if (navigator.onLine) native?.lock(); // without a connection nobody is signed out
       return wanted() > 0 && Boolean(worker());
     },
   };

@@ -281,6 +281,22 @@ def test_a_server_that_fails_is_asked_again_and_then_left(phone, gallery, monkey
     assert bring(phone, gallery, level=384).startswith("OFFLINE")
 
 
+def test_one_that_is_not_to_be_had_does_not_keep_a_failing_server_being_asked(phone, gallery, monkeypatch):
+    (gallery.data / sealed.picture_name(gallery.key, gallery.photos[0], 160)).unlink()
+    cards, failed = hosted.HostedHandler._cards, []
+
+    def fails(handler, key, edge, shas, kept=True):
+        if edge == 160:
+            return cards(handler, key, edge, shas, kept)
+        failed.append(edge)
+        if len(failed) > 100:  # or this would never end
+            return cards(handler, key, edge, shas, kept)
+        return handler._fail(500, "damaged")
+
+    monkeypatch.setattr(hosted.HostedHandler, "_cards", fails)
+    assert bring(phone, gallery, level=384).startswith("OFFLINE")
+
+
 def test_an_answer_cut_short_is_not_taken_for_photographs_that_are_missing(phone, gallery, monkeypatch):
     def short(handler, key, edge, shas, kept=True):
         handler._respond(200, b"\0\0\0\2on\0\0\0\5th")

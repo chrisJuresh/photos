@@ -107,9 +107,9 @@ final class Keeper {
                             job = work.poll();
                         }
                         if (job == null) return;
-                        bring(job, site, halt);
+                        int came = bring(job, site, halt);
                         synchronized (here) {
-                            fetched[0]++;
+                            fetched[0] += came;
                             far.accept(here[0] += job.each * job.ids.size(), all);
                         }
                     }
@@ -139,7 +139,8 @@ final class Keeper {
         if (root.getUsableSpace() < spare) throw new Kept.NoRoom(null);
     }
 
-    private void bring(Job job, Site site, Halt halt) throws IOException {
+    /** How many came. */
+    private int bring(Job job, Site site, Halt halt) throws IOException {
         room();
         List<byte[]> came = site.many(job.edge, job.ids, halt);
         // One that is not to be had is asked for again next time: the next backup may bring it.
@@ -152,6 +153,7 @@ final class Keeper {
         }
         if (halt.halted()) throw new Halt.Halted();
         if (!ids.isEmpty()) kept.put(job.edge, ids, bodies);
+        return ids.size();
     }
 
     /** How many pictures to ask for at once, as `atOnce` in `ui/src/lib/kept.js`. */

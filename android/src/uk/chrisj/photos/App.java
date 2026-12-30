@@ -128,6 +128,12 @@ public final class App extends Application {
         }
     }
 
+    /** `lock`, by somebody who signs out: nothing is fetched, nor asked for, until they are back. */
+    void leave() {
+        lock();
+        jobs().cancelAll();
+    }
+
     private void unlock(int since) {
         synchronized (this) {
             if (since != locks || locked.isEmpty()) return;
@@ -152,13 +158,17 @@ public final class App extends Application {
     }
 
     void keep(int level) {
-        notes.edit().putInt("level", level).putString("state", "").commit();
+        notes.edit().putInt("level", level).putString("state", "").remove("told").commit();
         halt.now();
         jobs().cancel(DOWNLOAD);
         show(level == 0 ? "" : "working", 0, 0);
         aside.execute(() -> {
             running.lock(); // once the last one has stopped
-            running.unlock();
+            try {
+                kept().dropAbove(level()); // now, and not when there is Wi-Fi: it may be to free some space
+            } finally {
+                running.unlock();
+            }
             look();
         });
     }
@@ -203,7 +213,7 @@ public final class App extends Application {
             }
             return;
         }
-        Keeper.End end = run(network, HERE);
+        Keeper.End end = run(network, HERE, false);
         if (end == Keeper.End.MORE || end == Keeper.End.OFFLINE || end == Keeper.End.WIFI) later();
     }
 
@@ -235,18 +245,22 @@ public final class App extends Application {
                 && can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
     }
 
-    /** Fetches by this network, unless that is being done already, which is null. */
-    Keeper.End run(Network network, long most) {
+    /** Fetches by this network, unless that is being done already, which is null. `noticed` is that the
+     * notification says how far it is. */
+    Keeper.End run(Network network, long most, boolean noticed) {
         if (!running.tryLock()) return null;
         try {
-            if (level() == 0 || !open()) return Keeper.End.SIGNED_OUT;
+            if (level() == 0) return Keeper.End.HALTED;
+            if (!open()) return Keeper.End.SIGNED_OUT;
             Halt mine = halt = new Halt();
             lost = false;
             int locksBefore = locks;
             show("working", done, total);
             Keeper.End end = new Keeper(kept(), root, SPARE, PAUSE)
-                    .run(level(), most, site(network, true), App::read, mine, this::far);
+                    .run(level(), most, site(network, true), App::read, mine,
+                            (done, total) -> far(done, total, noticed && !mine.halted()));
             if (end == Keeper.End.SIGNED_OUT && locksBefore == locks) lock();
+            if (end == Keeper.End.KEPT) notes.edit().remove("told").apply();
             show(
                     switch (end) {
                         case KEPT -> "kept";
@@ -321,7 +335,7 @@ public final class App extends Application {
         }
     }
 
-    private void far(long done, long total) {
+    private void far(long done, long total, boolean noticed) {
         synchronized (this) {
             this.done = done;
             this.total = total;
@@ -330,7 +344,7 @@ public final class App extends Application {
             said = now;
         }
         show("working", done, total);
-        if (jobs().getPendingJob(DOWNLOAD) != null) notifications().notify(DOWNLOAD, progress());
+        if (noticed) notifications().notify(DOWNLOAD, progress());
     }
 
     private void show(String state, long done, long total) {
@@ -354,8 +368,10 @@ public final class App extends Application {
                 .build();
     }
 
-    /** What the owner has to see to, who may not have the app open. */
+    /** What the owner has to see to, who may not have the app open. Once, and not at every look. */
     void say(Keeper.End end) {
+        if (end.name().equals(notes.getString("told", ""))) return;
+        notes.edit().putString("told", end.name()).apply();
         String text = end == Keeper.End.FULL ? "This phone is full. Choose a smaller size to free some space." : "Sign in again to go on.";
         notifications().notify(TOLD, notification("Photos stopped downloading", text).setAutoCancel(true).build());
     }

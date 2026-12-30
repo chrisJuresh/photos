@@ -7923,7 +7923,7 @@ function Ym({ onState: n, onSaid: t, views: a }) {
     /** Before signing out, so that nothing is put back meanwhile. Whether pictures stay here, which
      * they do if `sw.js` is there to lock them. */
     halt() {
-      return s.abort(), Pn?.lock(), ms() > 0 && !!m();
+      return s.abort(), navigator.onLine && Pn?.lock(), ms() > 0 && !!m();
     }
   };
 }

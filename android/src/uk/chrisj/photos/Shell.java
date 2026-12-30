@@ -96,6 +96,9 @@ public final class Shell extends Activity {
         super.onStart();
         web.onResume();
         app.notifications().cancel(App.TOLD);
+        // The session ended meanwhile, which a page that was left open would not find out for minutes.
+        String url = web.getUrl();
+        if (url != null && !"/login".equals(Uri.parse(url).getPath()) && !app.open()) web.reload();
     }
 
     @Override
@@ -170,7 +173,7 @@ public final class Shell extends Activity {
         @Override
         public void onPageCommitVisible(WebView view, String url) {
             // The server shows it to nobody who is signed in.
-            if ("/login".equals(Uri.parse(url).getPath())) app.lock();
+            if ("/login".equals(Uri.parse(url).getPath())) app.leave();
         }
 
         @Override
@@ -212,7 +215,7 @@ public final class Shell extends Activity {
 
         @JavascriptInterface
         public void lock() {
-            app.lock();
+            app.leave();
         }
 
         /** How many things are open over the grid, which the back gesture closes before it leaves. */
