@@ -1,0 +1,369 @@
+"""The accounts of the hosted site: that each sees the photographs of its people and nothing else.
+
+The servers and the library are those of `test_hosted`, with faces in it.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import sqlite3
+
+import pytest
+from client_js import ROOT, call, needs_node
+from test_hosted import ORIGIN, PASSWORD, Site
+
+from photolib import accounts, browse, hosted, publish, sealed
+
+THEIRS = "kavu-mote-sipa-ruba"
+ANOTHER = "bilo-fane-duke-woma"
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    monkeypatch.setattr(sealed, "SCRYPT", {"n": 2**4, "r": 8, "p": 1})
+    made = Site(tmp_path)
+    shas = [row[1] for row in made.rows]
+    conn = sqlite3.connect(made.catalog, isolation_level=None)
+    conn.execute("ATTACH ? AS state", (str(made.state),))
+    made.ann, made.bob, made.eve = (conn.execute(
+        "INSERT INTO state.person (name, created_at) VALUES (?, 'now')", (name,)).lastrowid for name in ("Ann", "Bob", "Eve"))
+    conn.executemany(
+        "INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, person, sure)"
+        " VALUES (?, ?, .1, .1, .1, .1, 1, 20, x'0102', x'0304', ?, ?)", [
+            (shas[0], 1, made.ann, .6), (shas[1], 1, made.ann, .6), (shas[1], 2, made.eve, .6),
+            (shas[2], 1, made.ann, .3),  # hardly her
+            (shas[3], 1, made.bob, .6), (shas[4], 1, made.eve, .6)])
+    conn.close()
+    made.short = [sha[: publish.SHORT] for sha in shas]
+    for sha in made.short:
+        for edge in ("160", "384", "full"):
+            name = sealed.picture_name(made.key, sha, edge)
+            (made.data / name).parent.mkdir(parents=True, exist_ok=True)
+            (made.data / name).write_bytes(sealed.seal(made.key, name, f"{edge} of {sha}".encode()))
+    made.publish()
+    made.owner = made.cookie()
+    yield made
+    made.server.shutdown()
+    made.server.server_close()
+
+
+def change(site, cookie=None, **asked):
+    return site.ask("POST", "/api/accounts", cookie=cookie or site.owner, body=json.dumps(asked).encode(),
+                    Origin=ORIGIN, Content_Type="application/json")
+
+
+def add(site, *people, name="For them", unsure=False, password=THEIRS, **more):
+    answer = change(site, action="save", name=name, people=list(people), unsure=unsure, password=password, **more)
+    assert answer.status == 200, answer.body
+    return json.loads(answer.body)["accounts"][-1]
+
+
+def enter(site, password=THEIRS) -> str:
+    answer = site.sign_in(password)
+    assert (answer.status, answer.getheader("Location")) == (303, "/")
+    return answer.getheader("Set-Cookie").split(";")[0].partition("=")[2]
+
+
+def told(site, cookie, path):
+    answer = site.ask("GET", path, cookie=cookie, **{hosted.WHO: "1"})
+    assert answer.status == 200, (path, answer.body)
+    return json.loads(answer.body)
+
+
+def seen(site, cookie, query="") -> set[str]:
+    return {photo["s"] for photo in told(site, cookie, f"/api/photos?limit=1000{query}")["photos"]}
+
+
+def test_an_account_sees_the_photographs_of_its_people_and_no_other(site):
+    account = add(site, site.ann)
+    assert account["photos"] == 2
+    cookie = enter(site)
+    mine, others = site.short[:2], site.short[2:]
+    assert seen(site, cookie) == set(mine)
+    stacked = told(site, cookie, "/api/photos?limit=1000&stack=on")
+    assert {one["s"] for photo in stacked["photos"] for one in photo.get("m", [photo])} == set(mine)
+    assert told(site, cookie, "/api/pictures")["photos"] and set(told(site, cookie, "/api/pictures")["photos"]) == set(mine)
+    assert told(site, cookie, "/api/facets")["total"] == 2
+    for sha in mine:
+        assert site.ask("GET", f"/p/384/{sha}", cookie=cookie).body == f"384 of {sha}".encode()
+        assert site.ask("GET", f"/p/full/{sha}", cookie=cookie).status == 200
+    for sha in others:
+        for edge in ("160", "384", "full"):
+            assert site.ask("GET", f"/p/{edge}/{sha}", cookie=cookie).status == 404
+        for path in (f"/cards/{mine[0]},{sha}", f"/many/384/{mine[0]},{sha}", f"/many/full/{sha}"):
+            answer = site.ask("GET", path, cookie=cookie)
+            assert sha.encode() not in answer.body and answer.body.endswith(b"\0\0\0\0")
+            assert "no-store" in answer.getheader("Cache-Control")
+    # The same requests by the owner, so that it is the account that made the difference.
+    assert seen(site, site.owner) == set(site.short)
+    assert site.ask("GET", f"/p/384/{others[0]}", cookie=site.owner).status == 200
+
+
+def test_it_is_not_told_who_else_is_in_them(site):
+    add(site, site.ann)
+    cookie = enter(site)
+    facets = site.ask("GET", "/api/facets", cookie=cookie).body
+    assert b"Ann" in facets and b"Eve" not in facets and b"Bob" not in facets
+    assert seen(site, cookie, f"&person={site.eve}") == set()
+
+
+def test_the_people_of_an_account_are_any_of_them(site):
+    add(site, site.ann, site.bob)
+    assert seen(site, enter(site)) == {*site.short[:2], site.short[3]}
+
+
+def test_the_less_sure_ones_are_only_there_if_asked_for(site):
+    assert told(site, site.owner, f"/api/accounts/count?person={site.ann}") == {"sure": 2, "all": 3}
+    assert add(site, site.ann, unsure=True)["photos"] == 3
+    assert seen(site, enter(site)) == set(site.short[:3])
+
+
+def test_an_account_changes_nothing_and_does_not_see_the_accounts(site):
+    account = add(site, site.ann)
+    cookie = enter(site)
+    page = site.ask("GET", "/", cookie=cookie)
+    assert b'data-hosted=""' in page.body and b'data-hosted="out"' not in page.body
+    assert site.ask("GET", "/accounts", cookie=cookie).getheader("Location") == "/"
+    for path in ("/api/accounts", f"/api/accounts/count?person={site.bob}"):
+        assert site.ask("GET", path, cookie=cookie).status == 403
+    assert change(site, cookie, action="save", id=account["id"], name="x", people=[site.eve], unsure=True).status == 403
+    assert change(site, cookie, action="remove", id=account["id"]).status == 403
+    taken = site.ask("POST", "/api/take-out", cookie=cookie, body=json.dumps({"photos": site.short[:1], "out": True}).encode(),
+                     Origin=ORIGIN, Content_Type="application/json")
+    assert taken.status == 403
+    assert site.short[0] in seen(site, site.owner)
+    assert set(hosted.OWNERS) == {"/api/take-out", "/api/accounts"}  # whatever else can be sent is the owner's too
+
+
+def test_what_the_owner_takes_out_an_account_no_longer_sees(site):
+    add(site, site.ann)
+    cookie = enter(site)
+    site.ask("POST", "/api/take-out", cookie=site.owner, body=json.dumps({"photos": site.short[:1], "out": True}).encode(),
+             Origin=ORIGIN, Content_Type="application/json")
+    assert seen(site, cookie) == {site.short[1]} == seen(site, cookie, "&kind=image,raw_image,video,out")
+    assert site.ask("GET", f"/p/384/{site.short[0]}", cookie=cookie).status == 404
+
+
+def test_other_people_are_seen_at_once_and_a_phone_can_tell(site):
+    account = add(site, site.ann)
+    cookie = enter(site)
+    before = told(site, cookie, "/api/mark")
+    change(site, action="save", id=account["id"], name="For Bob", people=[site.bob], unsure=False)
+    assert seen(site, cookie) == {site.short[3]}
+    after = told(site, cookie, "/api/mark")
+    assert after["mark"] != before["mark"] and after["who"] == before["who"] == account["id"]
+    owners = told(site, site.owner, "/api/mark")
+    assert owners["who"] == "" and owners["build"] != after["build"] and owners["mark"] != after["mark"]
+
+
+def test_a_browser_never_takes_the_owners_page_for_its_own(site):
+    add(site, site.ann)
+    tag = site.ask("GET", "/", cookie=site.owner).getheader("ETag")
+    assert site.ask("GET", "/", cookie=site.owner, If_None_Match=tag).status == 304
+    assert site.ask("GET", "/", cookie=enter(site), If_None_Match=tag).status == 200
+
+
+def test_a_new_password_or_none_signs_them_out_and_nobody_else(site):
+    account, _ = add(site, site.ann), add(site, site.bob, password=ANOTHER)
+    cookie, bobs = enter(site), enter(site, ANOTHER)
+    change(site, action="save", id=account["id"], name="x", people=[site.ann], unsure=False, password="gipo-nake-tula-vowe")
+    assert site.ask("GET", "/api/photos", cookie=cookie).status == 401
+    assert site.sign_in(THEIRS).status == 403
+    cookie = enter(site, "gipo-nake-tula-vowe")
+    change(site, action="remove", id=account["id"])
+    assert site.ask("GET", "/api/photos", cookie=cookie).status == 401
+    assert site.ask("GET", f"/p/384/{site.short[0]}", cookie=cookie).status == 401
+    assert site.sign_in("gipo-nake-tula-vowe").status == 403
+    assert seen(site, bobs) == {site.short[3]} and seen(site, site.owner)
+
+
+def test_a_new_password_for_the_owner_leaves_the_accounts_as_they_are(site):
+    add(site, site.ann)
+    site.set_password("another long password")
+    assert seen(site, enter(site)) == set(site.short[:2])
+    assert site.ask("GET", "/api/photos", cookie=site.owner).status == 401
+
+
+def test_every_account_has_a_password_of_its_own(site):
+    account = add(site, site.ann)
+    asked = {"action": "save", "name": "x", "people": [site.bob], "unsure": False}
+    for password in (THEIRS, PASSWORD):
+        answer = change(site, **asked, password=password)
+        assert (answer.status, answer.body) == (409, b'{"error":"password"}')
+    for password in ("short", "x" * 40, 5, None, "a" * 2000):
+        assert change(site, **asked, password=password).status == 400
+    assert len(told(site, site.owner, "/api/accounts")["accounts"]) == 1
+    # Its own again is no clash.
+    assert change(site, **{**asked, "id": account["id"]}, password=THEIRS).status == 200
+
+
+@pytest.mark.parametrize("wrong", [
+    {"people": []}, {"people": [999]}, {"people": ["1"]}, {"people": [True]}, {"people": None}, {"name": " "}, {"name": "x" * 61},
+    {"unsure": 1}, {"action": "own"}, {"id": "nobody"}, {"id": ["x"]}])
+def test_a_strange_account_is_refused(site, wrong):
+    asked = {"action": "save", "name": "x", "people": [site.ann], "unsure": False, "password": THEIRS, **wrong}
+    answer = change(site, **asked)
+    assert (answer.status, json.loads(answer.body)["error"]) == (400, next(iter(wrong)))
+    assert told(site, site.owner, "/api/accounts")["accounts"] == []
+
+
+def test_only_the_site_itself_can_change_them(site):
+    body = json.dumps({"action": "save", "name": "x", "people": [site.ann], "unsure": False, "password": THEIRS}).encode()
+    for origin in ("https://evil.test", None):
+        sent = {"Content_Type": "application/json", **({"Origin": origin} if origin else {})}
+        assert site.ask("POST", "/api/accounts", cookie=site.owner, body=body, **sent).status == 403
+    assert site.ask("POST", "/api/accounts", body=body, Origin=ORIGIN, Content_Type="application/json").status == 401
+
+
+def test_the_servers_disk_says_nothing_of_them(site):
+    account = add(site, site.ann, name="Somebody dear")
+    enter(site)
+    for path in (path for root in (site.out, site.sessions) for path in root.rglob("*") if path.is_file()):
+        held = path.read_bytes()
+        for secret in (THEIRS.encode(), b"Somebody", b"Ann", site.key, site.key.hex().encode()):
+            assert secret not in held
+    assert account["name"] == "Somebody dear"
+
+
+def test_editing_the_files_makes_nobody_the_owner(site):
+    add(site, site.ann)
+    account = add(site, site.bob, password=ANOTHER)
+    cookie = enter(site)
+    path = site.sessions / sealed.Sessions._named(cookie)
+    held = json.loads(path.read_bytes())
+    for who in ("", account["id"], "nobody", 5, None):
+        path.write_text(json.dumps({**held, "who": who}))
+        assert site.ask("GET", "/api/photos", cookie=cookie).status == 401
+    path.write_text(json.dumps({name: value for name, value in held.items() if name != "who"}))
+    assert site.ask("GET", "/api/photos", cookie=cookie).status == 401
+    # Nor does giving one account what another may see.
+    path.write_text(json.dumps(held))
+    book = json.loads((site.out / accounts.FILE).read_bytes())
+    first, second = book["accounts"].values()
+    first["about"] = second["about"]
+    (site.out / accounts.FILE).write_text(json.dumps(book))
+    assert site.ask("GET", "/api/photos", cookie=cookie).status == 401
+    assert site.sign_in(THEIRS).status == 403
+
+
+def test_people_down_one_connection_each_get_their_own(site):
+    """As the tunnel sends them."""
+    add(site, site.ann)
+    cookie = enter(site)
+    conn = http.client.HTTPConnection("127.0.0.1", site.server.server_address[1], timeout=20)
+    for who, many in ((site.owner, 30), (cookie, 2), (site.owner, 30), (cookie, 2)):
+        conn.request("GET", "/api/photos?limit=1000", headers={"Host": "gallery.test", "Cookie": f"{hosted.COOKIE}={who}"})
+        assert len(json.loads(conn.getresponse().read())["photos"]) == many
+        conn.request("GET", f"/p/384/{site.short[9]}", headers={"Host": "gallery.test", "Cookie": f"{hosted.COOKIE}={who}"})
+        answer = conn.getresponse()
+        answer.read()
+        assert answer.status == (200 if who == site.owner else 404)
+    conn.close()
+
+
+def test_a_library_where_nobody_was_named_shows_an_account_nothing(site, monkeypatch):
+    add(site, site.ann)
+    cookie = enter(site)
+    monkeypatch.setattr(publish, "_TABLES", [one for one in publish._TABLES if one[0].split()[0] not in ("known", "person")])
+    site.publish()
+    assert seen(site, cookie) == set()
+    assert site.ask("GET", f"/p/384/{site.short[0]}", cookie=cookie).status == 404
+
+
+def test_what_is_published_later_is_not_seen_before_somebody_has_thought_about_it(site):
+    conn = sqlite3.connect(site.catalog)
+    conn.execute("ATTACH ? AS state", (str(site.state),))
+    opened = hosted.open_catalog(publish.catalogue(conn))
+    conn.close()
+    opened.execute("PRAGMA query_only = OFF")
+    opened.execute("CREATE TABLE main.diary (sha256 TEXT, words TEXT)")
+    opened.execute("INSERT INTO diary VALUES (?, 'private')", (site.short[0],))
+    assert accounts.only(opened, accounts.Account("a", "x", (site.ann,), False, "")) == set(site.short[:2])
+    assert not opened.execute("SELECT 1 FROM sqlite_master WHERE name = 'diary'").fetchone()
+    assert opened.execute("SELECT count(*) FROM origin").fetchone()[0] == 0
+    assert b"Eve" not in opened.serialize()
+    with pytest.raises(sqlite3.OperationalError):
+        opened.execute("DELETE FROM photo")
+
+
+def test_what_it_is_told_does_not_hint_at_the_others(site):
+    conn = sqlite3.connect(site.catalog)
+    conn.executemany("INSERT OR REPLACE INTO stack (level, sha256, stack, score) VALUES (?, ?, ?, 1)", [
+        (browse.DEFAULT_LEVEL, site.rows[at][1], site.rows[9][1]) for at in (0, 1, 9)])
+    conn.execute("INSERT INTO near_dup (sha256, group_id) VALUES (?, 'g')", (site.rows[0][1],))
+    conn.commit()
+    conn.close()
+    site.publish()
+    add(site, site.ann, unsure=True)
+    cookie = enter(site)
+    listed = told(site, cookie, "/api/photos?limit=1000&stack=on")
+    # The three of hers: two that are still one stack, by another name, and one alone.
+    assert sorted(photo["n"] for photo in listed["photos"]) == [1, 2]
+    assert not {photo["k"] for photo in listed["photos"]} & set(site.short)
+    plain = told(site, cookie, "/api/photos?limit=1000")["photos"]
+    assert [photo["id"] for photo in plain] == [3, 2, 1]
+    assert seen(site, cookie, "&dup=dup") == set()
+    everything = json.dumps([listed, plain, told(site, cookie, "/api/facets")])
+    assert not any(sha in everything for sha in site.short[3:])
+
+
+def test_it_cannot_tell_that_something_else_changed(site):
+    add(site, site.ann)
+    cookie = enter(site)
+
+    def take(sha, out):
+        answer = site.ask("POST", "/api/take-out", cookie=site.owner, body=json.dumps({"photos": [sha], "out": out}).encode(),
+                          Origin=ORIGIN, Content_Type="application/json")
+        assert answer.status == 204
+        return told(site, cookie, "/api/mark")["mark"]
+
+    before = told(site, cookie, "/api/mark")["mark"]
+    assert take(site.short[9], True) == before
+    assert take(site.short[0], True) != before
+
+
+def test_guessing_the_owners_password_is_not_started_again_by_signing_in(site):
+    add(site, site.ann)
+    for _ in range(hosted.TRIES - 1):
+        site.sign_in("wrong wrong wrong")
+    enter(site)
+    assert site.sign_in("wrong wrong wrong").status == 403
+    assert site.sign_in(PASSWORD).status == 429
+
+
+def test_an_accounts_password_never_becomes_the_owners(site):
+    add(site, site.ann)
+    site.set_password(THEIRS)
+    assert seen(site, enter(site)) == set(site.short[:2])
+
+
+def test_a_phone_that_does_not_mind_whose_it_is_gets_no_answer(site):
+    """`sw.js` of before there were accounts takes a 404 to mean that it is to go."""
+    add(site, site.ann)
+    cookie = enter(site)
+    assert site.ask("GET", "/api/mark", cookie=cookie).status == 404
+    assert site.ask("GET", "/api/mark", cookie=site.owner).status == 200
+
+
+def test_there_is_only_room_for_so_many(site, monkeypatch):
+    monkeypatch.setattr(accounts, "MAX_ACCOUNTS", 1)
+    add(site, site.ann)
+    answer = change(site, action="save", name="x", people=[site.bob], unsure=False, password=ANOTHER)
+    assert (answer.status, answer.body) == (409, b'{"error":"full"}')
+
+
+def test_the_client_asks_by_the_name_the_server_knows():
+    assert f'WHO = "{hosted.WHO}"' in (ROOT / "ui/src/lib/kept.js").read_text("utf-8")
+
+
+@needs_node
+def test_a_suggested_password_is_one_the_server_takes():
+    module = "ui/src/accounts/accounts.js"
+    first, second = call(module, "suggest"), call(module, "suggest")
+    assert first != second
+    for password in (first, second):
+        assert len(password) == 24
+    people = [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bob"}, {"id": 3, "name": "Eve"}]
+    assert [call(module, "namesOf", ids, people) for ids in ([], [2], [1, 2], [3, 2, 1], [9])] == [
+        "", "Bob", "Ann and Bob", "Ann, Bob and Eve", ""]

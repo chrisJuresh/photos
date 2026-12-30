@@ -11,8 +11,8 @@
 // it (`Clear-Site-Data`), this included. Where pictures are kept it all stays instead, locked:
 // everything is the server's to answer until it says that somebody is signed in.
 
-import { LISTED, SHELL, STAY, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
-import { openSize, sizesKept } from "./lib/packs.js";
+import { LISTED, SHELL, STAY, WHO, answersIn, edgeOf, instead, listsIn, places, shellIn } from "./lib/kept.js";
+import { dropSize, openSize, sizesKept } from "./lib/packs.js";
 
 const PICTURE = /^\/p\/(\d+|full)\/([0-9a-f]{16})$/;
 const CARDS = /^\/cards\/([0-9a-f,]+)$/;
@@ -22,7 +22,7 @@ const NOTES = "notes"; // the cache that remembers `known` between one start of 
 
 const sw = /** @type {any} */ (self);
 
-/** @type {Promise<{mark: string | null, before: string | null, build: string | null, locked: boolean}> | null} */
+/** @type {Promise<{mark: string | null, before: string | null, build: string | null, locked: boolean, who?: string}> | null} */
 let reading = null;
 /** @type {Promise<Map<number, any>> | null} the sizes that are kept, each read when it is first of use */
 let opening = null;
@@ -111,6 +111,17 @@ async function leave(request, but) {
     changes++; // a check that asked meanwhile has to ask again
     leaving--;
   }
+}
+
+/** Somebody else has signed in, who may not be allowed what the last one was: nothing of theirs stays.
+ * It is still locked, so none of it has been shown. */
+async function handOver(who) {
+  changes++;
+  await note({ locked: true, mark: null, before: null, build: null });
+  for (const prefix of ["shell-", "answers-", "lists-"]) await dropExcept(prefix, []);
+  for (const edge of await sizesKept()) await dropSize(edge); // or it stays locked, and is tried again
+  opening = null;
+  await note({ who });
 }
 
 /** From the server, which may say that the session has ended. */
@@ -207,7 +218,7 @@ const check = () => (checking ??= look().finally(() => (checking = null)));
 
 async function look() {
   const at = changes;
-  const got = await fetch("/api/mark", { cache: "no-store" });
+  const got = await fetch("/api/mark", { cache: "no-store", headers: { [WHO]: "1" } });
   if (got.status === 401) {
     await lock();
     return { signedOut: true };
@@ -220,8 +231,12 @@ async function look() {
     return {};
   }
   if (!got.ok) return {};
-  const { mark, build } = await got.json();
+  const { mark, build, who = "" } = await got.json();
   if (at !== changes) return look(); // it may be from before
+  if (who !== ((await known()).who ?? "")) {
+    await handOver(who);
+    return look();
+  }
   const { mark: was, build: had, locked } = await known();
   if (locked && leaving) return {}; // that will say
   if (locked) await note({ locked: false });

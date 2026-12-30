@@ -134,6 +134,11 @@ export const api = {
   // The hosted site's: leave these photographs out of everything, or put them back.
   takeOut: (photos, out) => post("/api/take-out", { photos, out }),
 
+  // The hosted site's: who else may see some of it, how many photographs some people are in, and a change.
+  accounts: () => get("/api/accounts"),
+  accountPhotos: (person) => get("/api/accounts/count", { person }),
+  account: (change) => post("/api/accounts", change),
+
   // The hosted site's. Its answer has the browser drop every picture it has. On a phone that keeps
   // some they stay, and `sw.js` locks them.
   /** @param {boolean} stay */

@@ -248,7 +248,7 @@ def apply(state: sqlite3.Connection, catalog: sqlite3.Connection, payload: dict)
         raise BadName("action")
     now = datetime.now(UTC).isoformat(timespec="seconds")
     person = _id(payload, "person") if action in ("yes", "not", "rename", "forget") else None
-    name = _name(payload.get("name")) if action in ("name", "rename") else None
+    name = tidy(payload.get("name")) if action in ("name", "rename") else None
     whole = action in ("name", "nobody") and "grp" in payload
     spots = _spots(catalog, payload, whole) if action not in ("rename", "forget") else []
 
@@ -389,7 +389,7 @@ def _id(payload: dict, field: str) -> int:
     return value
 
 
-def _name(value) -> str:
+def tidy(value) -> str:
     if not isinstance(value, str):
         raise BadName("name")
     name = " ".join(value.split())

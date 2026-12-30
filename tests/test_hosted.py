@@ -87,7 +87,7 @@ def everything(site) -> list[str]:
         "/bundle.js", "/bundle.css", "/api/photos", "/api/photos?stack=on", "/api/facets",
         "/api/day?day=2024-01-01", f"/p/384/{site.sha}", f"/p/full/{site.sha}", "/index.html", "/data/key.json",
         "/cards.js", f"/cards/{site.sha}", "/sw.js", f"/many/384/{site.sha}", f"/many/full/{site.sha}",
-        "/api/pictures", "/api/mark",
+        "/api/pictures", "/api/mark", "/api/accounts", "/api/accounts/count?person=1",
     ]
 
 
@@ -101,7 +101,7 @@ def test_without_the_password_there_is_only_the_sign_in_page(site):
             assert answer.body == b'{"error":"session"}'
     page = site.ask("GET", "/login")
     assert page.status == 200 and b"password" in page.body
-    assert site.server._conn is None  # nothing has been decrypted for any of that
+    assert not site.server.libraries  # nothing has been decrypted for any of that
 
 
 def test_nothing_on_the_servers_disk_can_be_read(site):
@@ -275,6 +275,20 @@ def test_wrong_passwords_are_refused_and_then_not_even_tried(site, monkeypatch):
     monkeypatch.undo()
 
 
+def test_an_address_out_of_tries_is_not_waited_for(site):
+    for _ in range(hosted.TRIES):
+        site.sign_in("wrong wrong wrong")
+    head = (b"POST /login HTTP/1.1\r\nHost: gallery.test\r\nOrigin: https://gallery.test\r\n"
+            b"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 500\r\n\r\npass")
+    started = time.monotonic()
+    assert raw(site, head).startswith(b"HTTP/1.1 429")
+    assert time.monotonic() - started < hosted.FORM_SECONDS / 2
+
+
+def test_a_session_that_ran_out_leaves_no_picture_in_the_browser(site):
+    assert site.ask("GET", "/login").getheader("Clear-Site-Data") == '"cache"'
+
+
 def test_one_address_does_not_lock_out_another(site):
     for _ in range(hosted.TRIES):
         site.server.tries.missed({"2001:db8:0:1::/64": hosted.TRIES})
@@ -334,9 +348,9 @@ def test_the_decrypted_catalogue_is_dropped_when_nobody_is_there(site):
     cookie = site.cookie()
     site.ask("GET", "/api/facets", cookie=cookie)
     site.server.forget()
-    assert site.server._conn is not None
+    assert site.server.libraries
     site.server.forget(idle=0)
-    assert site.server._conn is None and site.server._facets is None
+    assert not site.server.libraries
     assert site.ask("GET", "/api/facets", cookie=cookie).status == 200
 
 
@@ -376,6 +390,7 @@ def raw(site, data: bytes, wait: float = 5) -> bytes:
     b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nContent-Length: 0\r\nContent-Length: %d\r\n\r\n",
     b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nTransfer-Encoding: chunked\r\nX: %d\r\n\r\n",
     b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nnonsense\r\nContent-Length: %d\r\n\r\n",
+    b"GET /login HTTP/1.1\r\nHost: gallery.test\r\nX: a\r\r\nContent-Length: %d\r\n\r\n",
     b"POST /logout HTTP/1.1\r\nHost: gallery.test\r\nOrigin: https://gallery.test\r\nContent-Length: %d\r\n\r\n",
 ])
 def test_a_request_cannot_hide_another_inside_it(site, how):
@@ -522,7 +537,7 @@ def test_without_a_place_to_keep_it_nothing_can_be_taken_out(site):
     cookie = site.cookie()
     assert b'data-hosted="out"' in site.ask("GET", "/", cookie=cookie).body
     without = hosted.HostedServer(("127.0.0.1", 0), site.data, site.sessions, [ORIGIN])
-    assert b'data-hosted=""' in without.assets["/"][0]
+    assert b'data-hosted=""' in without.page
     without.server_close()
     site.server.out = None
     assert take_out(site, cookie, [site.sha]).status == 404
