@@ -72,6 +72,31 @@ def test_the_server_ends_with_exactly_the_gallery_and_all_of_it_sealed(library, 
     assert pictures(target) == left == publish._held(hosted_root(config.catalog_db))
 
 
+def test_the_faces_go_too_sealed_and_go_with_their_photograph(library, tmp_path, capsys):
+    config, shas = library
+    conn = db.connect(config.catalog_db, config.state_db)
+    conn.executemany("INSERT INTO face (sha256, spot, x, y, w, h, score, clear, vector, crop, grp)"
+                     " VALUES (?, ?, .1, .1, .1, .1, 1, 20, x'', ?, 1)",
+                     [(shas[0], 1, b"one"), (shas[1], 1, b"two"), (shas[1], 2, b"two"), ("f" * 64, 1, b"not here"),
+                      (shas[2], 1, b"nobody"), (shas[2], 2, b"too vague")])
+    conn.execute("INSERT INTO state.face_said VALUES (?, 1, NULL, 1, 'now')", (shas[2],))
+    conn.execute("UPDATE face SET grp = NULL WHERE crop = ?", (b"too vague",))
+    target = LocalTarget(tmp_path / "data")
+    assert publish.run(config, target) == []
+    key = publish.library_key(hosted_root(config.catalog_db))
+    one, two = (sealed.picture_name(key, publish.crop_name(crop), publish.CROP) for crop in (b"one", b"two"))
+    assert len(pictures(target)) == len(shas) * len(EDGES) + 2 and {one, two} <= pictures(target)
+    assert sealed.unseal(key, one, target.read(one)) == b"one"
+    capsys.readouterr()
+    publish.run(config, target, dry_run=True)
+    assert "and 0 faces" in capsys.readouterr().out
+    conn.execute("UPDATE face SET crop = ? WHERE crop = ?", (b"again", b"two"))
+    conn.execute("DELETE FROM photo WHERE rep_sha256 = ?", (shas[0],))
+    conn.close()
+    publish.run(config, target)
+    assert not {one, two} & pictures(target) and len(pictures(target)) == 2 * len(EDGES) + 1
+
+
 def test_a_second_run_makes_and_sends_nothing(library, tmp_path, capsys):
     config, _ = library
     target = LocalTarget(tmp_path / "data")
@@ -252,7 +277,7 @@ def test_the_site_has_the_sliders_and_one_published_before_them_does_without(lib
     assert browse.facets(open_catalog(before))["mix"] is None
 
 
-def test_the_site_filters_by_who_is_named_as_home_does_and_is_sent_no_face(library, monkeypatch):
+def test_the_site_filters_by_who_is_named_as_home_does_and_is_sent_nobody_it_should_not(library, monkeypatch):
     config, shas = library
     conn = db.connect(config.catalog_db, config.state_db)
     ann, bob, cat, gone = (conn.execute(
@@ -298,9 +323,10 @@ def test_the_site_filters_by_who_is_named_as_home_does_and_is_sent_no_face(libra
     assert [tuple(row) for row in site.execute(levels)] == [(ann, names.SURE), (bob, names.SURE), (cat, None)]
 
     columns = [row[1] for row in site.execute("PRAGMA main.table_info(face)")]
-    assert columns == ["id", "sha256", "spot", "person", "sure", "friend", "animal"]
-    assert site.execute("SELECT count(*) FROM main.face").fetchone()[0] == 4  # no stranger, nobody or `gone`
-    assert site.execute("SELECT count(spot) FROM main.face").fetchone()[0] == 0  # it says where the face is
+    # Not what a face is recognised by.
+    assert columns == [
+        "id", "sha256", "spot", "person", "sure", "friend", "animal", "grp", "clear", "shows", "crop"]
+    assert site.execute("SELECT count(*) FROM main.face").fetchone()[0] == 5  # no nobody or `gone`
     assert b"Nowhere" not in database
 
     # A site published before there were names offers none, and still opens.
