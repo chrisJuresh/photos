@@ -46,11 +46,11 @@ def parts() -> str:
 def record(folder: Path) -> None:
     """Phones take nothing but a later version, so once one was signed whatever changes has to be the next."""
     now = {"version": VERSION, "parts": parts()}
-    if json.loads(MADE.read_text("utf-8")) == now:
-        return
-    if (folder / f"photos-{VERSION}.apk").exists():
+    signed, of = folder / f"photos-{VERSION}.apk", folder / f"photos-{VERSION}.parts"
+    if signed.exists() and not (of.exists() and of.read_text("utf-8") == now["parts"]):
         sys.exit(f"The app has changed since version {VERSION} was made: raise VERSION in android/build.py")
-    MADE.write_text(json.dumps(now, indent=2) + "\n", "utf-8")
+    if json.loads(MADE.read_text("utf-8")) != now:
+        MADE.write_text(json.dumps(now, indent=2) + "\n", "utf-8")
 
 
 def run(*command: object) -> None:
@@ -110,7 +110,10 @@ def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None,
         apk.write(work / "classes.dex", "classes.dex")
     run(tools / "zipalign", "-f", 4, work / "bare.apk", work / "aligned.apk")
     run(TOOLS / "jdk/bin/java", "-jar", tools / "lib/apksigner.jar", "sign", "--ks", key, "--ks-key-alias", ALIAS,
-        "--ks-pass", f"file:{password}", "--v4-signing-enabled", "false", "--out", out, work / "aligned.apk")
+        "--ks-pass", f"file:{password}", "--v4-signing-enabled", "false", "--out", work / "signed.apk", work / "aligned.apk")
+    part = out.with_suffix(".part")  # or half of one, if this is stopped, would pass for one that was signed
+    shutil.copyfile(work / "signed.apk", part)
+    part.replace(out)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -143,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     args.out = args.out or args.key / f"photos-{VERSION}.apk"  # where `photolib.publish` looks for it
     args.out.parent.mkdir(parents=True, exist_ok=True)
     key, password = signing_key(args.key)
+    if not args.trust:
+        args.out.with_suffix(".parts").write_text(parts(), "utf-8")  # for `record` and `photolib.publish`
     with tempfile.TemporaryDirectory() as work:
         build(args.out, key, password, args.origin or ORIGIN, args.trust, args.version, Path(work))
     print(args.out)

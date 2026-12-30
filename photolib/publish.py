@@ -382,7 +382,7 @@ def run(config: Config, target=None, *, dry_run: bool = False, sleep=time.sleep)
         f"{target}: {len(shas):,} photographs, {sent:,} pictures sent, {len(gone):,} taken off.",
         flush=True,
     )
-    if send_app(config, target, make=False) is None:
+    if _retry(lambda: send_app(config, target, make=False), sleep) is None:
         print(f"Version {app_file(config)[0]} of the app is not made yet: `python -m photolib.publish app`.", flush=True)
     if KEY_FILE not in remote:
         print("No password yet: `python -m photolib.publish password` sets one.", flush=True)
@@ -449,28 +449,33 @@ def _ask_password(config: Config) -> None:
 # --- the Android app ---------------------------------------------------------
 
 
-def app_file(config: Config) -> tuple[int, Path]:
-    """The version of the app that this checkout has the source of, and where it is once it was signed."""
-    version = json.loads((ANDROID / "made.json").read_text("utf-8"))["version"]
-    return version, hosted_root(config.catalog_db).parent / "android" / f"photos-{version}.apk"
+def app_file(config: Config) -> tuple[int, Path, bool]:
+    """The version of the app that this checkout has the source of, where it is once it was signed, and whether it was,
+    of that source: another branch may have had a version by the same number."""
+    made = json.loads((ANDROID / "made.json").read_text("utf-8"))
+    path = hosted_root(config.catalog_db).parent / "android" / f"photos-{made['version']}.apk"
+    of = path.with_suffix(".parts")
+    return made["version"], path, path.exists() and of.exists() and of.read_text("utf-8") == made["parts"]
 
 
 def send_app(config: Config, target=None, *, make: bool = True) -> int | None:
     """The version that is on the site then, which the phones that have an earlier one install themselves. It is in front of
     the file. None is that this checkout's was never signed, which `make` has done now."""
     key = library_key(hosted_root(config.catalog_db))
-    version, path = app_file(config)
-    if not path.exists():
+    version, path, signed = app_file(config)
+    if not signed:
         if not make:
             return None
-        if subprocess.run([sys.executable, ANDROID / "build.py"], check=False).returncode or not path.exists():
+        if subprocess.run([sys.executable, ANDROID / "build.py"], check=False).returncode or not app_file(config)[2]:
             raise PublishRefused("the app was not built")
     target = target or open_target(config.hosted_target)
     target.init()
-    try:
-        there = int.from_bytes(sealed.unseal(key, APP_FILE, target.read(APP_FILE))[:4], "big")
-    except (TargetError, InvalidTag, ValueError):
-        there = 0  # there is none, or none that can be read
+    there = 0
+    if APP_FILE in target.list():
+        try:
+            there = int.from_bytes(sealed.unseal(key, APP_FILE, target.read(APP_FILE))[:4], "big")
+        except (InvalidTag, ValueError):
+            pass  # no phone can have it either
     if there >= version:  # an older checkout than the one that sent it
         return there
     target.publish(APP_FILE, sealed.seal(key, APP_FILE, version.to_bytes(4, "big") + path.read_bytes()))

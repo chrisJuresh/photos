@@ -58,6 +58,7 @@ public final class App extends Application {
 
     private final ExecutorService aside = Executors.newSingleThreadExecutor();
     private final ReentrantLock running = new ReentrantLock();
+    private final ReentrantLock updating = new ReentrantLock(); // taken before `running`
     private FutureTask<Kept> reading;
     private File root;
     private SharedPreferences notes;
@@ -417,38 +418,45 @@ public final class App extends Application {
     /** Fetches one, if the server has it, and installs it, unless the app is in use. The server gives it to nobody but
      * the owner. */
     void update(Network network) {
-        if (shown || !open() && mind() != null) return;
-        Update later = new Update(this);
+        if (shown || !open() && mind() != null || !updating.tryLock()) return;
         try {
+            Update later = new Update(this);
             if (!later.take(site(network, true, this::session).get("/app", new Halt()))) return;
+            if (!running.tryLock()) {
+                soon(); // photographs are being fetched, or only looked for
+                return;
+            }
+            try {
+                if (later.install(() -> !shown && open()) != null) notifications().notify(LATER, newer());
+            } finally {
+                running.unlock();
+            }
         } catch (IOException none) {
-            return; // there is none, or no Wi-Fi: it is looked for again
-        }
-        if (!running.tryLock()) return; // a download, after which it is looked for again
-        try {
-            if (shown || !open()) return;
-            if (later.install() != null) notifications().notify(LATER, newer());
-        } catch (IOException refused) {
-            Log.w("photos", refused);
+            Log.i("photos", "no update: " + none); // or no Wi-Fi, or Android refused it: it is looked for again
         } finally {
-            running.unlock();
+            updating.unlock();
         }
     }
 
     /** Installs the one that is here, as the owner has asked for it. What it gives is Android's own question. */
     void install(Consumer<Intent> ask) {
         new Thread(() -> {
-            Update later = new Update(this);
-            if (!later.here()) return;
-            stop(false);
-            running.lock();
+            updating.lock();
             try {
-                Intent question = later.install();
-                if (question != null) ask.accept(question);
+                Update later = new Update(this);
+                if (!later.here()) return;
+                stop(false);
+                running.lock();
+                try {
+                    Intent question = later.install(() -> true);
+                    if (question != null) ask.accept(question);
+                } finally {
+                    running.unlock();
+                }
             } catch (IOException refused) {
                 Log.w("photos", refused);
             } finally {
-                running.unlock();
+                updating.unlock();
             }
             sync();
         }, "install").start();

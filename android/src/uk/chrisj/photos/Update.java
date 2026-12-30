@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /** A later version of this app, and putting it in the place of this one. */
 final class Update {
@@ -61,9 +62,9 @@ final class Update {
         file.delete();
     }
 
-    /** Has Android put it in the place of this one, which ends this process. If it comes back, it gives what asks
-     * the owner about it, as Android wants that, or throws. */
-    Intent install() throws IOException {
+    /** Has Android put it in the place of this one, which ends this process, if `still` at the last moment. If it comes
+     * back, it gives what asks the owner about it, as Android wants that, or null, or throws. */
+    Intent install(BooleanSupplier still) throws IOException {
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         for (PackageInstaller.SessionInfo last : installer.getMySessions()) installer.abandonSession(last.getSessionId());
         PackageInstaller.SessionParams asked = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -74,7 +75,8 @@ final class Update {
         BroadcastReceiver hears = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                said.offer(intent);
+                // The last one says too that it is over, which may be only now.
+                if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) == id) said.offer(intent);
             }
         };
         context.registerReceiver(hears, new IntentFilter(SAID), Context.RECEIVER_NOT_EXPORTED);
@@ -82,6 +84,10 @@ final class Update {
             try (OutputStream out = session.openWrite("app", 0, file.length())) {
                 Files.copy(file.toPath(), out);
                 session.fsync(out);
+            }
+            if (!still.getAsBoolean()) {
+                session.abandon();
+                return null;
             }
             // Android writes its answer into this, so it has to be one that can be changed.
             session.commit(PendingIntent.getBroadcast(context, id, new Intent(SAID).setPackage(context.getPackageName()),

@@ -49,7 +49,8 @@ is only here:
 1. Raise `VERSION` in `build.py` and run `python android/build.py --record`, which writes in `made.json` what that version is
    made of. `tests/test_publish.py` fails while that is not so. Until a version is signed it can take in more: record it again.
 2. Try it (below), and land it.
-3. Once it has landed, from an up-to-date checkout, build, sign and send it:
+3. Once the release is on the site, as a phone may have the app minutes later and it may ask for what is new there, build,
+   sign and send it from an up-to-date checkout:
 
 ```powershell
 python -m photolib.publish app
