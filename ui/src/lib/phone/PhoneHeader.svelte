@@ -59,7 +59,6 @@
     keeping = null, // what is kept on this phone, where it can be: see `keeper.js`
     onkeep = () => {},
     onlookkeep = () => {},
-    onallow = () => {}, // the app is to be let update itself
     onupdate = () => {}, // or to do it now
   } = $props();
 
@@ -347,7 +346,7 @@
 {:else if menu === "keep" && keeping}
   <PhonePanel label="Keep on this phone" {from}>
     <div class="head"><h2>Keep on this phone</h2></div>
-    <PhoneKeep {keeping} {onkeep} onlook={onlookkeep} {onallow} {onupdate} />
+    <PhoneKeep {keeping} {onkeep} onlook={onlookkeep} {onupdate} />
   </PhonePanel>
 {:else if menu === "who" && who.all.length}
   <PhonePanel label="Who is not in these photos" {from}>

@@ -105,22 +105,24 @@ def test_an_account_sees_the_photographs_of_its_people_and_no_other(site):
 def test_the_app_is_for_the_owner(site):
     add(site, site.ann)
     cookie = enter(site)
-    assert site.ask("GET", "/app", cookie=site.owner).status == 404
+    assert site.ask("GET", "/app/latest", cookie=site.owner).status == 404
     assert "app" not in told(site, site.owner, "/api/pictures")
     for unreadable in (b"", sealed.seal(sealed.new_key(), "app", b"\0\0\0\x02PK")):
         (site.data / "app").write_bytes(unreadable)
-        assert site.ask("GET", "/app", cookie=site.owner).status == 404
+        assert site.ask("GET", "/app/latest", cookie=site.owner).status == 404
         assert "app" not in told(site, site.owner, "/api/pictures")
     (site.data / "app").write_bytes(sealed.seal(site.key, "app", b"\0\0\0\x03PK and so on"))
-    answer = site.ask("GET", "/app", cookie=site.owner)
+    # Where versions 3 to 5 look by themselves, and would have Android ask about it over whatever is on the screen.
+    assert site.ask("GET", "/app", cookie=site.owner).status == 404
+    answer = site.ask("GET", "/app/latest", cookie=site.owner)
     assert (answer.status, answer.body) == (200, b"PK and so on")
     assert answer.getheader("Content-Type") == "application/vnd.android.package-archive"
     assert answer.getheader("Content-Disposition") == 'attachment; filename="photos-3.apk"'
     assert "no-store" in answer.getheader("Cache-Control")
     assert told(site, site.owner, "/api/pictures")["app"] == {"version": 3, "bytes": 12}
     assert told(site, site.owner, "/api/mark")["app"] == 3
-    assert site.ask("GET", "/app").status == 401  # and not the sign-in page, which was once saved as the app
-    assert site.ask("GET", "/app", cookie=cookie).status == 403
+    assert site.ask("GET", "/app/latest").status == 401  # and not the sign-in page, which was once saved as the app
+    assert site.ask("GET", "/app/latest", cookie=cookie).status == 403
     assert "app" not in told(site, cookie, "/api/pictures")
     assert "app" not in json.loads(site.ask("GET", "/api/mark", cookie=cookie, X_Who="1").body)
 
@@ -444,7 +446,7 @@ def test_nobody_else_looks_as_anybody(site):
 def test_there_is_nothing_of_the_owners_where_they_look_as_an_account(site):
     account = add(site, site.ann)
     root = f"/as/{account['id']}"
-    for path in ("/people", "/accounts", "/app", "/api/app", "/api/accounts", f"/api/accounts/count?person={site.bob}", "/api/people",
+    for path in ("/people", "/accounts", "/app/latest", "/api/app", "/api/accounts", f"/api/accounts/count?person={site.bob}", "/api/people",
                  f"/api/people/faces?person={site.ann}", "/f/1", "/api/key", "/api/mark", "/api/pictures", "/api/here",
                  "/login", "/sw.js", f"{root}/", f"{root}/api/photos"):
         assert site.ask("GET", root + path, cookie=site.owner).status == 404, path

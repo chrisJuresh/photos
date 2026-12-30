@@ -539,8 +539,8 @@ def test_both_offer_the_same(phone, gallery):
 
 def test_a_newer_app_is_offered_to_whoever_has_none_or_an_older_one(phone, gallery):
     assert phone.do("offers")["app"] == 0
-    has = {"browser": 0, "app-1": 1, "app": 3}[phone.way]
-    for version in (1, 2, 3, 4):
+    has = {"browser": 0, "app-1": 1, "app": 6}[phone.way]
+    for version in (1, 2, 6, 7):
         (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", version.to_bytes(4, "big") + b"PK"))
         phone.do("open")
         assert phone.do("offers")["app"] == (version if version > has else 0)
@@ -549,17 +549,17 @@ def test_a_newer_app_is_offered_to_whoever_has_none_or_an_older_one(phone, galle
 
 def test_a_newer_app_is_noticed_by_a_page_that_was_open_already(phone, gallery):
     assert phone.do("offers")["app"] == 0
-    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x03PK"))
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x06PK"))
     is_it = phone.way == "app"
     said = phone.do("offers")
-    assert (said["app"], said["latest"]) == ((0, 3) if is_it else (3, 0))
-    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x04PK"))
+    assert (said["app"], said["latest"]) == ((0, 6) if is_it else (6, 0))
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x07PK"))
     said = phone.do("offers")
-    assert (said["app"], said["latest"]) == (4, 0)
+    assert (said["app"], said["latest"]) == (7, 0)
 
 
 def test_the_app_is_updated_when_asked(phone, gallery):
-    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x04PK"))
+    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x07PK"))
     phone.do("open")
     assert phone.do("offers")["byItself"] is (phone.way == "app")
     said = phone.do("update")
@@ -575,38 +575,6 @@ def test_the_app_is_updated_when_asked(phone, gallery):
     assert (said["got"], said["updating"]) == (None, "failed")
 
 
-def test_an_app_that_can_is_let_update_itself(phone, gallery):
-    assert phone.do("offers")["updates"] is None  # an account, which the server has no app for
-    (gallery.data / "app").write_bytes(sealed.seal(gallery.key, "app", b"\0\0\0\x03PK"))
-    phone.do("open")
-    can = phone.way == "app"
-    assert phone.do("offers")["updates"] is (False if can else None)
-    assert phone.do("allow")["updates"] is (True if can else None)
-
-
-def test_the_owner_is_asked_once_to_let_the_app_update_itself(phone, gallery):
-    can = phone.way == "app"
-    assert phone.said["asks"] is can
-    phone.do("open")
-    assert phone.said["asks"] is can  # it was closed with no answer
-    assert phone.do("away")["asks"] is False
-    phone.do("open")
-    assert phone.said["asks"] is can  # nor is a press beside it one
-    assert phone.do("notNow")["asks"] is False
-    assert phone.do("open")["asks"] is False and phone.do("look")["asks"] is False
-
-
-def test_an_account_is_not_asked(phone, gallery):
-    phone.do("signOut")
-    phone.do("signIn", cookie=them(gallery))
-    assert phone.do("open")["asks"] is False and not phone.said["signedOut"]
-
-
-def test_an_app_that_is_let_update_itself_does_not_ask(phone, gallery):
-    phone.do("allow")
-    assert phone.said["asks"] is False and phone.do("open")["asks"] is False
-
-
 # --- one client ----------------------------------------------------------------
 
 
@@ -617,6 +585,14 @@ def test_only_the_app_s_own_modules_know_of_the_app():
         if re.search(r"photosApp\b|from \"[./\w]*/native\.js\"", path.read_text("utf-8"))
     }
     assert knows == {"native.js", "inapp.js", "back.js", "keeper.js"}
+
+
+def test_the_app_is_updated_by_nothing_but_a_press():
+    """Android may put its question about it over whatever is on the screen, so the owner wants none of it by itself."""
+    java = {path.stem: path.read_text("utf-8") for path in (ROOT / "android/src/uk/chrisj/photos").glob("*.java")}
+    assert {name for name, text in java.items() if ".install(" in text} == {"App", "Shell"}
+    assert java["Shell"].count("app.install(") == java["App"].count("later.install(") == 1
+    assert re.search(r"@JavascriptInterface\s+public void update\(\) \{\s+app\.install\(", java["Shell"])
 
 
 def test_the_app_offers_what_the_page_asks_of_it():
