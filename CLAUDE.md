@@ -83,7 +83,7 @@ read or to write.
 - The sign-in page there is `photolib/static/login.html`: one still photograph to the edges, another only when the page is
   loaded again, with the name and the password on a bar of the header's glass at its foot, and a button of the photograph's own main
   colour (`tint.js`). The owner chose it over showing the app there: it is to be a sign-in page in the app's style.
-  `ui/src/login/`, built to `login.js` and `login.css`, shows the photograph and signs in without leaving the page; the form
+  `ui/src/login/`, built to `login.js` and to `login.css`, which `hosted.py` puts into the page, shows the photograph and signs in without leaving the page; the form
   works without it. The photographs are lent for one load by the owner's landing page (`C:\Users\Chris\Desktop\landing`). That
   project alone decides which may be seen without a password, and marks, scrambles and encrypts each copy. None is kept or
   served here, and `photos.js` must not weaken what it does to them.

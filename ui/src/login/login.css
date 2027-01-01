@@ -49,14 +49,6 @@ main {
   box-sizing: border-box;
   min-height: 100dvh;
   padding: 24px max(16px, env(safe-area-inset-left, 0px)) max(5.5dvh, 14px, env(safe-area-inset-bottom, 0px));
-  animation: arrive 900ms var(--settle) backwards;
-}
-
-@keyframes arrive {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
 }
 
 h1 {
@@ -282,7 +274,6 @@ form [role="alert"]:not(:empty) + .caps {
 .open main {
   opacity: 0;
   transition: opacity 260ms var(--ease);
-  animation: none;
 }
 
 .open .photos {
@@ -302,7 +293,6 @@ form [role="alert"]:not(:empty) + .caps {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  main,
   .photo,
   .bar.no {
     animation: none;

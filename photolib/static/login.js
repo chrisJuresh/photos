@@ -347,7 +347,8 @@ const B = document.documentElement, T = (
 ), C = (
   /** @type {HTMLInputElement} */
   R.querySelector("[type=password]")
-), Y = R.querySelector("button"), j = R.querySelector("[role=alert]");
+), Y = R.querySelector("button"), j = R.querySelector("[role=alert]"), vt = fetch("/forget").catch(() => {
+});
 rt();
 dt(q, !0);
 St();
@@ -357,7 +358,7 @@ function _() {
 }
 _();
 addEventListener("resize", _);
-async function vt() {
+async function Lt() {
   const t = Math.min(devicePixelRatio, 2), e = (
     /** @type {[number, number]} */
     [innerWidth * t, N * t]
@@ -372,19 +373,20 @@ async function vt() {
   const g = V(d.canvas);
   g.className = "photo sharper", c.replaceWith(g);
 }
-vt().catch((t) => {
+Lt().catch((t) => {
   console.warn("No photograph this time:", t), B.classList.add("alone");
 });
 function z(t) {
   R.classList.toggle("busy", t), Y.disabled = t, C.readOnly = t;
 }
-function Lt(t) {
+function Rt(t) {
   z(!1), j.textContent = t, C.value = "", C.focus(), q.classList.remove("no"), q.getBoundingClientRect(), q.classList.add("no");
 }
 R.addEventListener("submit", async (t) => {
   if (t.preventDefault(), Y.disabled) return;
   z(!0), j.textContent = "";
   let e;
+  await vt;
   try {
     e = await fetch(R.action, { method: "POST", body: new URLSearchParams(
       /** @type {any} */
@@ -396,7 +398,7 @@ R.addEventListener("submit", async (t) => {
   if (e.type === "opaqueredirect")
     return B.classList.add("open"), location.replace("/");
   const a = new DOMParser().parseFromString(await e.text(), "text/html");
-  Lt(a.querySelector("[role=alert]")?.textContent.trim() || "That did not work. Try again.");
+  Rt(a.querySelector("[role=alert]")?.textContent.trim() || "That did not work. Try again.");
 });
 C.addEventListener("input", () => j.textContent = "");
 for (const t of ["keydown", "keyup"])

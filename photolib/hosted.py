@@ -3,6 +3,8 @@
     python -m photolib.hosted --data DIR --sessions DIR --out DIR --origin https://gallery.example
 
     GET  /login               the sign-in page, the only thing anybody else can see
+    GET  /forget              nothing, and has a browser that is not signed in forget what it was given: the
+                              sign-in page asks, so that nobody waits for that to see it
     POST /login               the password, which is what decrypts the library: `photolib.sealed`
     POST /logout              end this session and have the browser forget the photographs, or with
                               `X-Stay` all but what a phone keeps, which `ui/src/sw.js` locks away
@@ -47,6 +49,7 @@ it: whoever is on the server, or in another container, meets this same sign-in.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import ctypes
 import gzip
@@ -152,17 +155,21 @@ HEADERS = (
 # some of it, and where its files are. `login.html` has the first of them too.
 LANDING = ("https://chrisj.uk", "https://landing-store.vercel.app")
 # `same-origin` and not grid's `no-referrer`, under which a browser posts a form with
-# `Origin: null`; and the form is allowed to post.
+# `Origin: null`; and the form is allowed to post. The styles are in the page, known by their hash.
 LOGIN_HEADERS = (
     ("Content-Type", "text/html; charset=utf-8"),
     ("Referrer-Policy", "same-origin"),
     (
         "Content-Security-Policy",
-        "default-src 'none'; script-src 'self'; style-src 'self'; form-action 'self'; "
+        "default-src 'none'; script-src 'self'; style-src 'sha256-%s'; form-action 'self'; "
         f"img-src 'self' data: {LANDING[1]}; connect-src 'self' {LANDING[0]}; "
         "frame-ancestors 'none'; base-uri 'none'",
     ),
 )
+
+
+FORGET = ("Clear-Site-Data", '"cache"')
+NO_COOKIE = ("Set-Cookie", f"{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
 
 
 def _mark(*parts: bytes) -> str:
@@ -279,8 +286,13 @@ class HostedServer(grid.GridServer):
         for route, (name, content_type) in ASSETS.items():
             self.assets[route] = ((static / name).read_bytes(), content_type)
         self.public = {route: ((static / name).read_bytes(), kind) for route, (name, kind) in PUBLIC.items()}
-        self.login_page = (static / "login.html").read_text("utf-8")
-        self.login_css = (static / "login.css").read_bytes()
+        # With its styles in it, or it would stay blank for as long again while they are fetched.
+        css = (static / "login.css").read_text("utf-8")
+        self.login_page = (static / "login.html").read_text("utf-8").replace(
+            '<link rel="stylesheet" href="/login.css">', f"<style>{css}</style>")
+        digest = base64.b64encode(hashlib.sha256(css.encode()).digest()).decode()
+        self.login_headers = tuple(
+            (name, value % digest if name == "Content-Security-Policy" else value) for name, value in LOGIN_HEADERS)
         # A page of photographs is only as good as the client and the code that shaped it.
         self.build = _mark(
             self.page,
@@ -662,9 +674,6 @@ class HostedHandler(grid.GridHandler):
         if self.headers.get("X-Forwarded-Proto") == "http":
             self._go(f"{self._origin()}{path if LINK.fullmatch(path) else "/"}")  # before a password can be typed into it
             return
-        if path == "/login.css":
-            self._kept(_mark(self.server.login_css), "text/css; charset=utf-8", lambda: self.server.login_css)
-            return
         if path in self.server.public:
             body, content_type = self.server.public[path]
             self._kept(_mark(body), content_type, lambda: body)
@@ -675,6 +684,9 @@ class HostedHandler(grid.GridHandler):
         visitor, viewed = self.server.visitor(self._token()), AS.fullmatch(path)
         if path == "/login":
             self._go("/") if visitor else self._login()
+            return
+        if path == "/forget":
+            self._respond(204, b"", () if visitor else (FORGET,))
             return
         # Everything below is for somebody who is signed in.
         if visitor is None:
@@ -890,8 +902,10 @@ class HostedHandler(grid.GridHandler):
         if not said and self.server.lock_document() is None:
             said = "No password has been set for this site yet."
         page = self.server.login_page.replace("<!-- said -->", said)
-        # A session that ran out, or was ended from elsewhere, leaves the browser every picture it was given.
-        self._respond(status, page.encode(), (*LOGIN_HEADERS, ("Clear-Site-Data", '"cache"')))
+        # A session that was ended from elsewhere leaves the browser every picture it was given. They go before
+        # anything is shown, which can take the browser seconds, so where there was none the page asks for it.
+        ended = (FORGET, NO_COOKIE) if self.command == "GET" and self._token() else ()
+        self._respond(status, page.encode(), (*self.server.login_headers, *ended))
 
     def do_POST(self) -> None:
         if not self._host_ok() or not self._own_origin():
@@ -907,8 +921,8 @@ class HostedHandler(grid.GridHandler):
             if token := self._token():
                 self.server.sessions.end(token)
             self._respond(204, b"", (
-                ("Set-Cookie", f"{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"),
-                ("Clear-Site-Data", '"cache"' if "X-Stay" in self.headers else '"cache", "storage"'),
+                NO_COOKIE,
+                FORGET if "X-Stay" in self.headers else ("Clear-Site-Data", '"cache", "storage"'),
             ))
         else:
             self._refuse_body()
