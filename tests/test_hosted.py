@@ -105,6 +105,18 @@ def test_without_the_password_there_is_only_the_sign_in_page(site):
     assert not site.server.libraries  # nothing has been decrypted for any of that
 
 
+def test_the_sign_in_page_gets_its_photographs_elsewhere_and_holds_none(site):
+    page = site.ask("GET", "/login")
+    policy = page.getheader("Content-Security-Policy")
+    assert "script-src 'self';" in policy and "unsafe" not in policy and b"<script>" not in page.body
+    lender, store = hosted.LANDING
+    assert f"connect-src 'self' {lender};" in policy and f"img-src 'self' data: {store};" in policy
+    assert f'data-from="{lender}"'.encode() in page.body
+    for path in ("/login.js", "/login.css"):
+        assert site.ask("GET", path).status == 200
+    assert not site.server.libraries
+
+
 def test_nothing_on_the_servers_disk_can_be_read(site):
     site.ask("GET", "/api/photos", cookie=site.cookie())
     held = [path for root in (site.data, site.sessions) for path in root.rglob("*") if path.is_file()]
