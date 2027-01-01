@@ -80,21 +80,21 @@ function at(t, e, a) {
     const g = c / i * (Math.PI / 2);
     u.push([l * Math.cos(g) ** (2 / n), l * Math.sin(g) ** (2 / n)]);
   }
-  const p = [], m = (c, g, d, f) => {
+  const f = [], m = (c, g, d, p) => {
     let y = Math.atan2(c, -g);
     y < 0 && (y += Math.PI * 2);
-    let M = Math.atan2(f, d);
+    let M = Math.atan2(p, d);
     M < 0 && (M += Math.PI * 2);
     const x = w(K(M, a), 3);
-    p.push(`rgba(255, 255, 255, ${x}) ${w(y / (Math.PI * 2) * 100, 2)}%`);
+    f.push(`rgba(255, 255, 255, ${x}) ${w(y / (Math.PI * 2) * 100, 2)}%`);
   };
   m(0, -o, 0, 1);
   for (const [c, g, d] of et)
-    for (let f = 0; f <= i; f++) {
-      const [y, M] = u[d ? i - f : f];
+    for (let p = 0; p <= i; p++) {
+      const [y, M] = u[d ? i - p : p];
       m(c * (h + y), g * (s + M), c * y ** (n - 1), -g * M ** (n - 1));
     }
-  return p.push(`rgba(255, 255, 255, ${w(K(Math.PI / 2, a), 3)}) 100%`), `conic-gradient(${p.join(", ")})`;
+  return f.push(`rgba(255, 255, 255, ${w(K(Math.PI / 2, a), 3)}) 100%`), `conic-gradient(${f.join(", ")})`;
 }
 function nt() {
   const t = E, e = document.documentElement.style, a = W(t.refFresnelRange, t.refFresnelHardness), n = W(t.glareRange, t.glareHardness);
@@ -118,17 +118,17 @@ function rt(t, e, a, n, r, o) {
 }
 const st = 0.75;
 function ot(t, e, a) {
-  const n = t / 2, r = e / 2, o = P(a.shapeRoundness, 2, 7), l = Math.min(a.shapeRadius, Math.min(t, e) / 2), h = Math.max(1, Math.min(a.refThickness, Math.min(t, e) / 2.5)), s = Math.max(1.0001, a.refFactor), i = (m, c) => rt(m - n, c - r, n, r, l, o), u = 256, p = new Float32Array(u + 1);
+  const n = t / 2, r = e / 2, o = P(a.shapeRoundness, 2, 7), l = Math.min(a.shapeRadius, Math.min(t, e) / 2), h = Math.max(1, Math.min(a.refThickness, Math.min(t, e) / 2.5)), s = Math.max(1.0001, a.refFactor), i = (m, c) => rt(m - n, c - r, n, r, l, o), u = 256, f = new Float32Array(u + 1);
   for (let m = 0; m <= u; m++) {
     const c = 1 - m / u, g = Math.asin(P(c * c, 0, 1)), d = Math.asin(P(Math.sin(g) / s, 0, 1));
-    p[m] = Math.tan(g - d) * h;
+    f[m] = Math.tan(g - d) * h;
   }
   return (m, c) => {
     const g = Math.max(-i(m, c), st);
     if (g >= h) return null;
-    const d = p[Math.round(g / h * u)];
+    const d = f[Math.round(g / h * u)];
     if (d === 0) return null;
-    const f = 0.75, y = i(m + f, c) - i(m - f, c), M = i(m, c + f) - i(m, c - f), x = Math.hypot(y, M);
+    const p = 0.75, y = i(m + p, c) - i(m - p, c), M = i(m, c + p) - i(m, c - p), x = Math.hypot(y, M);
     if (x === 0) return null;
     const $ = -d / x;
     return { dx: y * $, dy: M * $ };
@@ -137,21 +137,21 @@ function ot(t, e, a) {
 function ct(t, e, a, n) {
   const r = Math.round(t * a), o = Math.round(e * a), l = document.createElement("canvas");
   l.width = r, l.height = o;
-  const h = l.getContext("2d", { willReadFrequently: !0 }), s = h.createImageData(r, o), i = s.data, u = r * o, p = new Float32Array(u), m = new Float32Array(u);
+  const h = l.getContext("2d", { willReadFrequently: !0 }), s = h.createImageData(r, o), i = s.data, u = r * o, f = new Float32Array(u), m = new Float32Array(u);
   let c = 0;
   for (let d = 0; d < o; d++)
-    for (let f = 0; f < r; f++) {
-      const y = n((f + 0.5) / a, (d + 0.5) / a);
+    for (let p = 0; p < r; p++) {
+      const y = n((p + 0.5) / a, (d + 0.5) / a);
       if (!y) continue;
-      const M = d * r + f;
-      p[M] = y.dx, m[M] = y.dy;
+      const M = d * r + p;
+      f[M] = y.dx, m[M] = y.dy;
       const x = Math.hypot(y.dx, y.dy);
       x > c && (c = x);
     }
   const g = c > 0 ? 127 / c : 0;
   for (let d = 0; d < u; d++) {
-    const f = d * 4;
-    i[f] = 128 + P(Math.round(p[d] * g), -127, 127), i[f + 1] = 128 + P(Math.round(m[d] * g), -127, 127), i[f + 2] = 128, i[f + 3] = 255;
+    const p = d * 4;
+    i[p] = 128 + P(Math.round(f[d] * g), -127, 127), i[p + 1] = 128 + P(Math.round(m[d] * g), -127, 127), i[p + 2] = 128, i[p + 3] = 255;
   }
   return h.putImageData(s, 0, 0), { url: l.toDataURL(), scale: c * 2 };
 }
@@ -175,10 +175,10 @@ function ut(t, e = !1) {
   n.setAttribute("color-interpolation-filters", "sRGB"), n.setAttribute("filterUnits", "userSpaceOnUse"), ht().appendChild(n);
   let r = 0, o = 0, l = 1, h = 0, s = 0;
   const i = ["refThickness", "refFactor", "refDispersion", "shapeRadius", "shapeRoundness"];
-  let u = null, p = "";
+  let u = null, f = "";
   const m = !/Chrome\//.test(navigator.userAgent) || !e && matchMedia("(pointer: coarse)").matches;
   function c() {
-    t.style.setProperty("--glass-pre", E.blurEdge ? "" : p), t.style.setProperty("--glass-post", E.blurEdge ? p : "");
+    t.style.setProperty("--glass-pre", E.blurEdge ? "" : f), t.style.setProperty("--glass-post", E.blurEdge ? f : "");
   }
   function g() {
     const v = getComputedStyle(t), L = v.borderTopLeftRadius, k = Number.parseFloat(v.getPropertyValue("--glass-roundness"));
@@ -191,16 +191,16 @@ function ut(t, e = !1) {
   function d() {
     r < 2 || o < 2 || t.style.setProperty("--glass-glare", at(r, o, g()));
   }
-  function f() {
+  function p() {
     if (r < 2 || o < 2) return;
     const v = g(), L = ct(r, o, l, ot(r, o, v)), k = v.refDispersion * 2 / 100;
-    n.setAttribute("x", "0"), n.setAttribute("y", "0"), n.setAttribute("width", String(r)), n.setAttribute("height", String(o)), n.innerHTML = `<feImage x="0" y="0" width="${r}" height="${o}" preserveAspectRatio="none" href="${L.url}" result="map"/>` + N(L.scale * (1 + k), H[0], "r") + N(L.scale, H[1], "g") + N(L.scale * (1 - k), H[2], "b") + '<feBlend in="r" in2="g" mode="screen"/><feBlend in2="b" mode="screen"/>', n.id = `${a}-${++h}`, p = `url(#${n.id})`, c();
+    n.setAttribute("x", "0"), n.setAttribute("y", "0"), n.setAttribute("width", String(r)), n.setAttribute("height", String(o)), n.innerHTML = `<feImage x="0" y="0" width="${r}" height="${o}" preserveAspectRatio="none" href="${L.url}" result="map"/>` + N(L.scale * (1 + k), H[0], "r") + N(L.scale, H[1], "g") + N(L.scale * (1 - k), H[2], "b") + '<feBlend in="r" in2="g" mode="screen"/><feBlend in2="b" mode="screen"/>', n.id = `${a}-${++h}`, f = `url(#${n.id})`, c();
     const z = getComputedStyle(t).backdropFilter.includes("url(");
-    z || (p = "", c()), t.classList.toggle("bends", z), u = i.map((_) => E[_]).join(" ");
+    z || (f = "", c()), t.classList.toggle("bends", z), u = i.map((_) => E[_]).join(" ");
   }
   function y() {
     m || s || (s = requestAnimationFrame(() => {
-      s = 0, f();
+      s = 0, p();
     }));
   }
   const M = new ResizeObserver(([v]) => {
@@ -213,34 +213,34 @@ function ut(t, e = !1) {
     x?.removeEventListener("change", $), l = devicePixelRatio, x = matchMedia(`(resolution: ${l}dppx)`), x.addEventListener("change", $), y();
   }
   $();
-  const C = tt(() => {
+  const I = tt(() => {
     d(), i.map((v) => E[v]).join(" ") !== u ? y() : c();
   });
   return {
     destroy() {
-      s && cancelAnimationFrame(s), C(), M.disconnect(), x.removeEventListener("change", $), n.remove(), t.classList.remove("bends"), t.style.removeProperty("--glass-pre"), t.style.removeProperty("--glass-post"), t.style.removeProperty("--glass-glare");
+      s && cancelAnimationFrame(s), I(), M.disconnect(), x.removeEventListener("change", $), n.remove(), t.classList.remove("bends"), t.style.removeProperty("--glass-pre"), t.style.removeProperty("--glass-post"), t.style.removeProperty("--glass-glare");
     }
   };
 }
 const A = 10;
 function dt(t, e, a) {
-  const [n, r, o] = [t, e, a].map((p) => (p /= 255) <= 0.04045 ? p / 12.92 : ((p + 0.055) / 1.055) ** 2.4), l = Math.cbrt(0.4122214708 * n + 0.5363325363 * r + 0.0514459929 * o), h = Math.cbrt(0.2119034982 * n + 0.6806995451 * r + 0.1073969566 * o), s = Math.cbrt(0.0883024619 * n + 0.2817188376 * r + 0.6299787005 * o), i = 1.9779984951 * l - 2.428592205 * h + 0.4505937099 * s, u = 0.0259040371 * l + 0.7827717662 * h - 0.808675766 * s;
+  const [n, r, o] = [t, e, a].map((f) => (f /= 255) <= 0.04045 ? f / 12.92 : ((f + 0.055) / 1.055) ** 2.4), l = Math.cbrt(0.4122214708 * n + 0.5363325363 * r + 0.0514459929 * o), h = Math.cbrt(0.2119034982 * n + 0.6806995451 * r + 0.1073969566 * o), s = Math.cbrt(0.0883024619 * n + 0.2817188376 * r + 0.6299787005 * o), i = 1.9779984951 * l - 2.428592205 * h + 0.4505937099 * s, u = 0.0259040371 * l + 0.7827717662 * h - 0.808675766 * s;
   return [0.2104542553 * l + 0.793617785 * h - 0.0040720468 * s, Math.hypot(i, u), (Math.atan2(u, i) * 180 / Math.PI + 360) % 360];
 }
 function gt(t) {
   const e = [], a = new Float64Array(360 / A);
   for (let c = 0; c < t.length; c += 4) {
-    const [g, d, f] = dt(t[c], t[c + 1], t[c + 2]);
+    const [g, d, p] = dt(t[c], t[c + 1], t[c + 2]);
     if (g < 0.2 || g > 0.97) continue;
     const y = d * d;
-    a[Math.floor(f / A) % a.length] += y, e.push([d, f, y]);
+    a[Math.floor(p / A) % a.length] += y, e.push([d, p, y]);
   }
   const n = a.map((c, g) => c + a.at(g - 1) + a[(g + 1) % a.length]), r = (n.indexOf(Math.max(...n)) + 0.5) * A;
   let [o, l, h, s] = [0, 0, 0, 0];
   for (const [c, g, d] of e)
     Math.abs((g - r + 540) % 360 - 180) > 1.5 * A || (o += d * Math.cos(g * Math.PI / 180), l += d * Math.sin(g * Math.PI / 180), h += d * c, s += d);
-  const i = s ? h / s : 0, u = Math.min(0.13, Math.max(i, Math.min(0.075, i * 2))), p = 0.94 - 0.1 * Math.min(1, u / 0.075), m = (Math.atan2(l, o) * 180 / Math.PI + 360) % 360;
-  return `oklch(${p.toFixed(3)} ${u.toFixed(3)} ${m.toFixed(1)})`;
+  const i = s ? h / s : 0, u = Math.min(0.13, Math.max(i, Math.min(0.075, i * 2))), f = 0.94 - 0.1 * Math.min(1, u / 0.075), m = (Math.atan2(l, o) * 180 / Math.PI + 360) % 360;
+  return `oklch(${f.toFixed(3)} ${u.toFixed(3)} ${m.toFixed(1)})`;
 }
 const b = 64;
 function pt(t, e) {
@@ -281,8 +281,8 @@ function yt(t, e, a) {
   return e.forEach((s, i) => {
     if (a[i] & 4)
       for (const u of [0, 1, h, h + 1]) {
-        const p = (Math.floor(s / n) * 2 * h + s % n * 2 + u) * 4;
-        for (const m of [p, p + 1, p + 2]) l[m] = 255 - l[m];
+        const f = (Math.floor(s / n) * 2 * h + s % n * 2 + u) * 4;
+        for (const m of [f, f + 1, f + 2]) l[m] = 255 - l[m];
       }
   }), gt(l);
 }
@@ -291,12 +291,17 @@ async function wt(t, e, a) {
   i.width = r, i.height = o;
   const u = i.getContext("2d", { alpha: !1 });
   u.drawImage(a, 0, 0), u.imageSmoothingEnabled = !1;
-  const p = Math.ceil(r / b), { place: m, turn: c } = pt(e, p * Math.ceil(o / b)), g = new Path2D();
-  m.forEach((f, y) => {
-    const [M, x] = [y % p * b, Math.floor(y / p) * b], [$, C] = [c[y] & 1, c[y] & 2];
-    u.setTransform($ ? -1 : 1, 0, 0, C ? -1 : 1, $ ? M + b : M, C ? x + b : x), u.drawImage(s, f % p * b, Math.floor(f / p) * b, b, b, 0, 0, b, b), c[y] & 4 && g.rect(M, x, b, b);
+  const f = Math.ceil(r / b), { place: m, turn: c } = pt(e, f * Math.ceil(o / b)), g = new Path2D();
+  m.forEach((p, y) => {
+    const [M, x] = [y % f * b, Math.floor(y / f) * b], [$, I] = [c[y] & 1, c[y] & 2];
+    u.setTransform($ ? -1 : 1, 0, 0, I ? -1 : 1, $ ? M + b : M, I ? x + b : x), u.drawImage(s, p % f * b, Math.floor(p / f) * b, b, b, 0, 0, b, b), c[y] & 4 && g.rect(M, x, b, b);
   }), u.resetTransform(), u.globalCompositeOperation = "difference", u.fillStyle = "#fff", u.fill(g);
-  const d = yt(s, m, c);
+  let d = "";
+  try {
+    d = yt(s, m, c);
+  } catch (p) {
+    console.warn("No colour for the button:", p);
+  }
   return s.close(), { canvas: i, tint: d };
 }
 function Mt(t) {
@@ -336,7 +341,7 @@ const Pt = 2560, j = document.documentElement, T = (
 ), R = document.querySelector("form"), q = (
   /** @type {HTMLElement} */
   R.querySelector(".bar")
-), I = (
+), C = (
   /** @type {HTMLInputElement} */
   R.querySelector("[type=password]")
 ), Y = R.querySelector("button"), B = R.querySelector("[role=alert]");
@@ -353,16 +358,16 @@ async function St() {
   const { w: t, h: e, colour: a, draw: n } = await bt(T.dataset.from, innerWidth > innerHeight ? "wide" : "upright");
   T.style.setProperty("--colour", a);
   const r = Math.max(innerWidth, D * t / e) * Math.min(devicePixelRatio, 2), { canvas: o, tint: l } = await n(Math.min(Pt, Math.round(r))), h = Mt(o);
-  h.className = "photo", R.style.setProperty("--tint", l), T.append(h);
+  h.className = "photo", CSS.supports("color", l) && R.style.setProperty("--tint", l), T.append(h);
 }
 St().catch((t) => {
   console.warn("No photograph this time:", t), j.classList.add("alone");
 });
 function G(t) {
-  R.classList.toggle("busy", t), Y.disabled = t, I.readOnly = t;
+  R.classList.toggle("busy", t), Y.disabled = t, C.readOnly = t;
 }
 function vt(t) {
-  G(!1), B.textContent = t, I.value = "", I.focus(), q.classList.remove("no"), q.getBoundingClientRect(), q.classList.add("no");
+  G(!1), B.textContent = t, C.value = "", C.focus(), q.classList.remove("no"), q.getBoundingClientRect(), q.classList.add("no");
 }
 R.addEventListener("submit", async (t) => {
   if (t.preventDefault(), Y.disabled) return;
@@ -381,12 +386,12 @@ R.addEventListener("submit", async (t) => {
   const a = new DOMParser().parseFromString(await e.text(), "text/html");
   vt(a.querySelector("[role=alert]")?.textContent.trim() || "That did not work. Try again.");
 });
-I.addEventListener("input", () => B.textContent = "");
+C.addEventListener("input", () => B.textContent = "");
 for (const t of ["keydown", "keyup"])
-  I.addEventListener(t, (e) => {
+  C.addEventListener(t, (e) => {
     R.querySelector(".caps").hidden = !/** @type {KeyboardEvent} */
     e.getModifierState?.("CapsLock");
   });
 addEventListener("pageshow", (t) => {
-  t.persisted && (j.classList.remove("open"), I.value = "", G(!1));
+  t.persisted && (j.classList.remove("open"), C.value = "", G(!1));
 });

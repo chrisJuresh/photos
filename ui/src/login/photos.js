@@ -71,7 +71,7 @@ function coloured(mixed, place, turn) {
   return tint(data);
 }
 
-/** @returns {Promise<{ canvas: HTMLCanvasElement, tint: string }>} */
+/** @returns {Promise<{ canvas: HTMLCanvasElement, tint: string }>} the tint empty if the browser would not say */
 async function assembled(answer, seed, dot) {
   const sealed = new Uint8Array(await answer.arrayBuffer());
   const [w, h] = answer.headers.get("x-size").split("x").map(Number);
@@ -98,7 +98,12 @@ async function assembled(answer, seed, dot) {
   at.globalCompositeOperation = "difference"; // white less a negative is the picture
   at.fillStyle = "#fff";
   at.fill(negative);
-  const own = coloured(mixed, place, turn);
+  let own = "";
+  try {
+    own = coloured(mixed, place, turn);
+  } catch (error) {
+    console.warn("No colour for the button:", error);
+  }
   mixed.close();
   return { canvas, tint: own };
 }

@@ -39,7 +39,7 @@ async function show() {
   const { canvas, tint } = await draw(Math.min(MOST, Math.round(width)));
   const layer = framed(canvas);
   layer.className = "photo";
-  form.style.setProperty("--tint", tint);
+  if (CSS.supports("color", tint)) form.style.setProperty("--tint", tint);
   stage.append(layer);
 }
 
