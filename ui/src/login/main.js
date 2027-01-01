@@ -3,7 +3,7 @@
 import "../app.css";
 import "./login.css";
 import { apply, refract } from "../lib/glass.js";
-import { deter, framed, load, widths } from "./photos.js";
+import { deter, framed, load, sharper } from "./photos.js";
 
 const root = document.documentElement;
 const stage = /** @type {HTMLElement} */ (document.querySelector(".photos"));
@@ -31,19 +31,21 @@ measure();
 addEventListener("resize", measure);
 
 async function show() {
-  const { w, h, colour, draw } = await load(stage.dataset.from, innerWidth > innerHeight ? "wide" : "upright");
+  const dots = Math.min(devicePixelRatio, 2);
+  const size = /** @type {[number, number]} */ ([innerWidth * dots, high * dots]);
+  const { w, h, colour, first, again } = await load(stage.dataset.from, ...size);
   stage.style.setProperty("--colour", colour);
-  const [quick, sharp] = widths(w, h, innerWidth, high, devicePixelRatio);
-  const { canvas, tint } = await draw(quick);
+  const { canvas, tint } = await first();
   const layer = framed(canvas);
   layer.className = "photo";
   if (CSS.supports("color", tint)) form.style.setProperty("--tint", tint);
   stage.append(layer);
-  if (!sharp || !matchMedia("(pointer: fine)").matches) return; // nobody can tell on a phone, and it is their data
+  const width = sharper(w, h, ...size, canvas.width);
+  if (!width || !matchMedia("(pointer: fine)").matches) return; // nobody can tell on a phone, and it is their data
   // The same one again, as sharp as the screen, in its place. Without it, it stays as it is.
-  const sharper = await draw(sharp).catch(() => null);
-  if (!sharper) return;
-  const over = framed(sharper.canvas);
+  const better = await again(width).catch(() => null);
+  if (!better) return;
+  const over = framed(better.canvas);
   over.className = "photo sharper";
   layer.replaceWith(over);
 }

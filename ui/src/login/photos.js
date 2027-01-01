@@ -6,10 +6,7 @@
 import { tint } from "./tint.js";
 
 const TILE = 64;
-// The landing page keeps two copies of each, and one made from the smaller, which goes to this on its
-// longer side, is here in a third of the time.
-const QUICK = 1600;
-const MOST = 2560; // as large as one is lent
+const MOST = 2560; // pixels across, which is as large as one is lent
 
 /** The page's half of the landing page's `shuffle.mjs`, which has to agree with it.
  * @param {Uint8Array} seed @param {number} tiles */
@@ -36,11 +33,10 @@ export function plan(seed, tiles) {
 
 const unpacked = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
+/** Sent as the text it is: before it sends JSON to another site a browser asks for leave, which is a
+ * journey of its own. */
 async function ask(url, what) {
-  const answer = await fetch(url, {
-    method: "POST", credentials: "omit",
-    headers: { "content-type": "application/json" }, body: JSON.stringify(what),
-  });
+  const answer = await fetch(url, { method: "POST", credentials: "omit", body: JSON.stringify(what) });
   if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
   return answer;
 }
@@ -121,27 +117,29 @@ export function framed(canvas) {
   return layer;
 }
 
-/** How wide to ask for one that fills the window: first what comes quickly, and then, where that is
- * not as sharp as the screen, what is.
- * @param {number} w @param {number} h the photograph's own @param {number} across @param {number} high the window's
- * @param {number} dots the screen's to a pixel
- * @returns {[number, number | null]} */
-export function widths(w, h, across, high, dots) {
-  const sharp = Math.min(MOST, Math.round(Math.max(across, (high * w) / h) * Math.min(dots, 2)));
-  const quick = Math.floor(QUICK / Math.max(1, h / w));
-  return sharp > quick * 1.04 ? [quick, sharp] : [Math.min(sharp, quick), null];
+/** How wide a copy would be as sharp as the screen, or null where the one that is here is, or so nearly
+ * that nobody would see it.
+ * @param {number} w @param {number} h the photograph's own @param {number} across @param {number} high
+ * the window's, in the screen's pixels @param {number} here how wide the one that is here is
+ * @returns {number | null} */
+export function sharper(w, h, across, high, here) {
+  const width = Math.min(MOST, Math.round(Math.max(across, (high * w) / h)));
+  return width > here * 1.04 ? width : null;
 }
 
-/** One photograph, chosen anew each time, and fetched when it is asked for.
- * @param {string} site @param {"wide" | "upright"} shape
- * @returns {Promise<{ w: number, h: number, colour: string, draw: (width: number) => Promise<{ canvas: HTMLCanvasElement, tint: string }> }>} */
-export async function load(site, shape) {
-  const { seed, other, photos } = await (await ask(`${site}/api/views`, { [shape]: 1 })).json();
-  const [{ view, w, h, colour }] = photos;
+/** One photograph to fill a window of this many of its screen's pixels, chosen anew each time. What is
+ * said of it is here before it is. It is of the size that the landing page can make quickly, and
+ * `again` is the same one at another width.
+ * @param {string} site @param {number} across @param {number} high */
+export async function load(site, across, high) {
+  const answer = await ask(`${site}/api/photo`, { fill: [across, high] });
+  const { w, h, colour, view, seed, other } = JSON.parse(answer.headers.get("x-load"));
   const dotted = stain(other);
+  const made = async (from) => assembled(from, unpacked(seed), await dotted);
   return {
-    w, h, colour,
-    draw: async (width) => assembled(await ask(`${site}/api/photo`, { view, width }), unpacked(seed), await dotted),
+    w, h, colour: /** @type {string} */ (colour),
+    first: () => made(answer),
+    again: async (/** @type {number} */ width) => made(await ask(`${site}/api/photo`, { view, width })),
   };
 }
 
