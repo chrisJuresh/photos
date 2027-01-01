@@ -6,6 +6,10 @@
 import { tint } from "./tint.js";
 
 const TILE = 64;
+// The landing page keeps two copies of each, and one made from the smaller, which goes to this on its
+// longer side, is here in a third of the time.
+const QUICK = 1600;
+const MOST = 2560; // as large as one is lent
 
 /** The page's half of the landing page's `shuffle.mjs`, which has to agree with it.
  * @param {Uint8Array} seed @param {number} tiles */
@@ -115,6 +119,17 @@ export function framed(canvas) {
   canvas.style.cssText = "display:block;width:100%;height:100%;object-fit:cover";
   layer.attachShadow({ mode: "closed" }).append(canvas);
   return layer;
+}
+
+/** How wide to ask for one that fills the window: first what comes quickly, and then, where that is
+ * not as sharp as the screen, what is.
+ * @param {number} w @param {number} h the photograph's own @param {number} across @param {number} high the window's
+ * @param {number} dots the screen's to a pixel
+ * @returns {[number, number | null]} */
+export function widths(w, h, across, high, dots) {
+  const sharp = Math.min(MOST, Math.round(Math.max(across, (high * w) / h) * Math.min(dots, 2)));
+  const quick = Math.floor(QUICK / Math.max(1, h / w));
+  return sharp > quick * 1.04 ? [quick, sharp] : [Math.min(sharp, quick), null];
 }
 
 /** One photograph, chosen anew each time, and fetched when it is asked for.
