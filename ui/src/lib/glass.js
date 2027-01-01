@@ -36,9 +36,9 @@
 //   inside it is a data: URI, which `img-src data:` does allow.
 // * Chromium is the only engine that runs `url()` in a backdrop filter today.
 //   The blur, tint, rings and shadow are the whole material on their own, and
-//   the refraction only ever adds to them: the custom property is set, the
-//   computed value is read back, and if the declaration did not survive it is
-//   removed and the pane stays frosted.
+//   the refraction only ever adds to them. Safari takes the declaration and then
+//   draws none of it, the blur included, so reading the value back is not enough
+//   to go by: only Chromium is given it, and only if it is then there.
 //
 // What does not survive the reduction, and is marked as such on `/tune`:
 // upstream's shape controls belong to its own demo blob rather than to a bar
@@ -671,9 +671,9 @@ export function refract(node, still = false) {
   let drawn = null;
   let url = "";
   // On a phone the map is a tenth of a second to work out, for every pane of a stack as it opens,
-  // and bending what is behind the bar halves how many frames a scroll gets. An iPhone would not
-  // draw it at all. The blur, the tint and the rim stay.
-  const touch = !still && matchMedia("(pointer: coarse)").matches;
+  // and bending what is behind the bar halves how many frames a scroll gets. Safari, and every
+  // browser on an iPhone, would not draw it at all. The blur, the tint and the rim stay.
+  const flat = !/Chrome\//.test(navigator.userAgent) || (!still && matchMedia("(pointer: coarse)").matches);
 
   // Where the refraction sits in the node's own backdrop filter, which is what
   // is left of upstream's `blurEdge` once there is one filter chain rather than
@@ -750,7 +750,7 @@ export function refract(node, still = false) {
   // Coalesced, because a slider drag fires a change per pointer move and each
   // redraw is a canvas the size of the pane plus a PNG encode of it.
   function schedule() {
-    if (touch) return;
+    if (flat) return;
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;

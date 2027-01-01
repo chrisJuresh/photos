@@ -137,9 +137,11 @@ label {
   }
 }
 
-/* Where the glass cannot bend it cannot shade a white sky behind the words either (app.css). */
+/* Where the glass cannot bend it cannot shade a white sky behind the words either (app.css), so
+   there it is darker, and frosted. */
 .bar.glass:not(.bends) {
-  --glass-tint: rgba(0, 0, 0, 0.3);
+  --glass-tint: rgba(0, 0, 0, 0.38);
+  --glass-blur: 9px;
 }
 
 .bar button,

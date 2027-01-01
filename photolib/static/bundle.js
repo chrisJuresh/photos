@@ -3651,7 +3651,7 @@ function Ln(n, t = !1) {
   let s = 0, o = 0, l = 1, i = 0, u = 0;
   const c = ["refThickness", "refFactor", "refDispersion", "shapeRadius", "shapeRoundness"];
   let d = null, p = "";
-  const g = !t && matchMedia("(pointer: coarse)").matches;
+  const g = !/Chrome\//.test(navigator.userAgent) || !t && matchMedia("(pointer: coarse)").matches;
   function m() {
     n.style.setProperty("--glass-pre", La.blurEdge ? "" : p), n.style.setProperty("--glass-post", La.blurEdge ? p : "");
   }

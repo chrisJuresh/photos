@@ -176,15 +176,15 @@ function ht(t, e = !1) {
   let n = 0, s = 0, d = 1, p = 0, o = 0;
   const i = ["refThickness", "refFactor", "refDispersion", "shapeRadius", "shapeRoundness"];
   let h = null, w = "";
-  const f = !e && matchMedia("(pointer: coarse)").matches;
+  const f = !/Chrome\//.test(navigator.userAgent) || !e && matchMedia("(pointer: coarse)").matches;
   function c() {
     t.style.setProperty("--glass-pre", E.blurEdge ? "" : w), t.style.setProperty("--glass-post", E.blurEdge ? w : "");
   }
   function m() {
-    const L = getComputedStyle(t), v = L.borderTopLeftRadius, $ = Number.parseFloat(L.getPropertyValue("--glass-roundness"));
+    const v = getComputedStyle(t), L = v.borderTopLeftRadius, $ = Number.parseFloat(v.getPropertyValue("--glass-roundness"));
     return {
       ...E,
-      shapeRadius: v.endsWith("px") ? Number.parseFloat(v) : E.shapeRadius,
+      shapeRadius: L.endsWith("px") ? Number.parseFloat(L) : E.shapeRadius,
       shapeRoundness: $ ? 2 ** $ : E.shapeRoundness
     };
   }
@@ -193,8 +193,8 @@ function ht(t, e = !1) {
   }
   function l() {
     if (n < 2 || s < 2) return;
-    const L = m(), v = ot(n, s, d, st(n, s, L)), $ = L.refDispersion * 2 / 100;
-    r.setAttribute("x", "0"), r.setAttribute("y", "0"), r.setAttribute("width", String(n)), r.setAttribute("height", String(s)), r.innerHTML = `<feImage x="0" y="0" width="${n}" height="${s}" preserveAspectRatio="none" href="${v.url}" result="map"/>` + H(v.scale * (1 + $), q[0], "r") + H(v.scale, q[1], "g") + H(v.scale * (1 - $), q[2], "b") + '<feBlend in="r" in2="g" mode="screen"/><feBlend in2="b" mode="screen"/>', r.id = `${a}-${++p}`, w = `url(#${r.id})`, c();
+    const v = m(), L = ot(n, s, d, st(n, s, v)), $ = v.refDispersion * 2 / 100;
+    r.setAttribute("x", "0"), r.setAttribute("y", "0"), r.setAttribute("width", String(n)), r.setAttribute("height", String(s)), r.innerHTML = `<feImage x="0" y="0" width="${n}" height="${s}" preserveAspectRatio="none" href="${L.url}" result="map"/>` + H(L.scale * (1 + $), q[0], "r") + H(L.scale, q[1], "g") + H(L.scale * (1 - $), q[2], "b") + '<feBlend in="r" in2="g" mode="screen"/><feBlend in2="b" mode="screen"/>', r.id = `${a}-${++p}`, w = `url(#${r.id})`, c();
     const B = getComputedStyle(t).backdropFilter.includes("url(");
     B || (w = "", c()), t.classList.toggle("bends", B), h = i.map((J) => E[J]).join(" ");
   }
@@ -203,8 +203,8 @@ function ht(t, e = !1) {
       o = 0, l();
     }));
   }
-  const b = new ResizeObserver(([L]) => {
-    const v = L.borderBoxSize?.[0], $ = v ? { w: Math.round(v.inlineSize), h: Math.round(v.blockSize) } : { w: Math.round(L.contentRect.width), h: Math.round(L.contentRect.height) };
+  const b = new ResizeObserver(([v]) => {
+    const L = v.borderBoxSize?.[0], $ = L ? { w: Math.round(L.inlineSize), h: Math.round(L.blockSize) } : { w: Math.round(v.contentRect.width), h: Math.round(v.contentRect.height) };
     $.w === n && $.h === s || (n = $.w, s = $.h, u(), g());
   });
   b.observe(t);
@@ -214,7 +214,7 @@ function ht(t, e = !1) {
   }
   R();
   const Y = Z(() => {
-    u(), i.map((L) => E[L]).join(" ") !== h ? g() : c();
+    u(), i.map((v) => E[v]).join(" ") !== h ? g() : c();
   });
   return {
     destroy() {
