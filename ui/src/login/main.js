@@ -13,6 +13,9 @@ const password = /** @type {HTMLInputElement} */ (form.querySelector("[type=pass
 const button = form.querySelector("button");
 const alert = form.querySelector("[role=alert]");
 
+// What a session that ran out left in the browser goes, before somebody else can be let in.
+const forgotten = fetch("/forget").catch(() => {});
+
 apply();
 refract(bar, true);
 deter();
@@ -79,6 +82,7 @@ form.addEventListener("submit", async (event) => {
   busy(true);
   alert.textContent = "";
   let answer;
+  await forgotten;
   try {
     answer = await fetch(form.action, { method: "POST", body: new URLSearchParams(/** @type {any} */ (new FormData(form))), redirect: "manual" });
   } catch {
