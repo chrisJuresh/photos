@@ -36,8 +36,10 @@ async function show() {
   const { w, h, colour, draw } = await load(stage.dataset.from, innerWidth > innerHeight ? "wide" : "upright");
   stage.style.setProperty("--colour", colour);
   const width = Math.max(innerWidth, (high * w) / h) * Math.min(devicePixelRatio, 2);
-  const layer = framed(await draw(Math.min(MOST, Math.round(width))));
+  const { canvas, tint } = await draw(Math.min(MOST, Math.round(width)));
+  const layer = framed(canvas);
   layer.className = "photo";
+  form.style.setProperty("--tint", tint);
   stage.append(layer);
 }
 

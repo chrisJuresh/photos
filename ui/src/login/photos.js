@@ -3,6 +3,8 @@
 // scrambled and encrypted. Nothing of them is on this site. What is done here is what its own page
 // does with one: put it together on a canvas that no script can read back or find.
 
+import { tint } from "./tint.js";
+
 const TILE = 64;
 
 /** The page's half of the landing page's `shuffle.mjs`, which has to agree with it.
@@ -47,7 +49,29 @@ const stain = (url) => new Promise((done, failed) => {
   image.src = url;
 });
 
-/** @returns {Promise<HTMLCanvasElement>} */
+/** What colour the photograph is, from a scrap of it that is thrown away: two pixels across each tile,
+ * still scrambled.
+ * @param {ImageBitmap} mixed @param {number[]} place @param {number[]} turn */
+function coloured(mixed, place, turn) {
+  const across = Math.ceil(mixed.width / TILE);
+  const scrap = document.createElement("canvas");
+  scrap.width = across * 2;
+  scrap.height = Math.ceil(mixed.height / TILE) * 2;
+  const at = scrap.getContext("2d", { willReadFrequently: true });
+  at.imageSmoothingQuality = "high";
+  at.drawImage(mixed, 0, 0, mixed.width / (TILE / 2), mixed.height / (TILE / 2));
+  const { data, width } = at.getImageData(0, 0, scrap.width, scrap.height);
+  place.forEach((to, tile) => {
+    if (!(turn[tile] & 4)) return;
+    for (const pixel of [0, 1, width, width + 1]) {
+      const i = (Math.floor(to / across) * 2 * width + (to % across) * 2 + pixel) * 4;
+      for (const k of [i, i + 1, i + 2]) data[k] = 255 - data[k];
+    }
+  });
+  return tint(data);
+}
+
+/** @returns {Promise<{ canvas: HTMLCanvasElement, tint: string }>} */
 async function assembled(answer, seed, dot) {
   const sealed = new Uint8Array(await answer.arrayBuffer());
   const [w, h] = answer.headers.get("x-size").split("x").map(Number);
@@ -74,8 +98,9 @@ async function assembled(answer, seed, dot) {
   at.globalCompositeOperation = "difference"; // white less a negative is the picture
   at.fillStyle = "#fff";
   at.fill(negative);
+  const own = coloured(mixed, place, turn);
   mixed.close();
-  return canvas;
+  return { canvas, tint: own };
 }
 
 /** An element with one photograph in it, where nothing on the page can find the canvas.
@@ -89,7 +114,7 @@ export function framed(canvas) {
 
 /** One photograph, chosen anew each time, and fetched when it is asked for.
  * @param {string} site @param {"wide" | "upright"} shape
- * @returns {Promise<{ w: number, h: number, colour: string, draw: (width: number) => Promise<HTMLCanvasElement> }>} */
+ * @returns {Promise<{ w: number, h: number, colour: string, draw: (width: number) => Promise<{ canvas: HTMLCanvasElement, tint: string }> }>} */
 export async function load(site, shape) {
   const { seed, other, photos } = await (await ask(`${site}/api/views`, { [shape]: 1 })).json();
   const [{ view, w, h, colour }] = photos;

@@ -65,8 +65,17 @@ h1 {
   text-shadow: 0 0 2px rgba(0, 0, 0, 0.3), 0 2px 14px rgba(0, 0, 0, 0.4), 0 4px 44px rgba(0, 0, 0, 0.5);
 }
 
+/* The button's colour and the caret's: the photograph's own main one (tint.js), which comes with it. */
+@property --tint {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #e8ecf2;
+}
+
 form {
+  --tint-ink: #0b0f16;
   width: min(100%, 460px);
+  transition: --tint 900ms cubic-bezier(0.4, 0, 0.3, 1);
 }
 
 /* Said to a screen reader. To anybody else it is in the field. */
@@ -107,7 +116,7 @@ label {
   text-shadow: 0 0 5px var(--glass-halo), 0 0 1.5px var(--glass-halo); /* as the header's words have */
   background: none;
   outline: none;
-  caret-color: var(--accent);
+  caret-color: var(--tint);
 }
 
 .bar input::placeholder {
@@ -151,13 +160,13 @@ label {
   flex: none;
   padding: 0 28px;
   font-weight: 650;
-  color: var(--accent-ink);
-  background: var(--accent);
+  color: var(--tint-ink);
+  background: var(--tint);
   opacity: 1;
 }
 
 .bar button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 82%, #fff);
+  background: color-mix(in srgb, var(--tint) 70%, #fff);
 }
 
 .bar button:active:not(:disabled) {
@@ -205,8 +214,8 @@ label {
   width: 20px;
   height: 20px;
   margin: auto;
-  border: 2.5px solid color-mix(in srgb, var(--accent-ink) 25%, transparent);
-  border-top-color: var(--accent-ink);
+  border: 2.5px solid color-mix(in srgb, var(--tint-ink) 25%, transparent);
+  border-top-color: var(--tint-ink);
   border-radius: 50%;
   box-sizing: border-box;
   animation: turn 700ms linear infinite;
