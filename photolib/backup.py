@@ -796,6 +796,7 @@ def _publish(config: Config) -> None:
     try:
         for problem in publish.run(config):
             _say(f"  not on the website: {problem}")
+        publish.update_landing(config)
     except (publish.PublishRefused, TargetError, OSError, ValueError, sqlite3.Error) as exc:
         _say(f"The website was not brought up to date: {exc}")
 

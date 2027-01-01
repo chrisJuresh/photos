@@ -35,6 +35,10 @@ backup_target = 'a3server:/mnt/bay6/photolib-sealed'
 # has to end in /data: the site's code and its sign-ins are beside that, and it runs there.
 hosted_target = 'a3server:/home/chris/gallery/data'
 
+# The front page of https://chrisj.uk, a project of its own that shows some of the gallery. `photolib.publish` ends
+# by having it bring itself up to date. Nothing happens if it is not there.
+landing_root = 'C:\Users\Chris\Desktop\landing'
+
 # catalog is regenerable; state holds the triage decisions and is not.
 catalog_db = 'E:\photolib\catalog.sqlite3'
 state_db   = 'E:\photolib\state.sqlite3'

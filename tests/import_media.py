@@ -24,6 +24,7 @@ def config_in(root: Path) -> Config:
         meta_root=vault / "meta", thumb_root=fast / "thumb", substrate_root=fast / "substrate",
         full_root=root / "full",
         days_root=root / "library" / "by day", backup_target=str(root / "backup"), hosted_target=str(root / "data"),
+        landing_root=root / "landing",
         catalog_db=fast / "catalog.sqlite3", state_db=fast / "state.sqlite3",
         backup_root=root / "backups", reveal_root=vault,
     )
