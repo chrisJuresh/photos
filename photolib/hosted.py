@@ -129,6 +129,8 @@ PEOPLE = re.compile(r"[0-9]{1,18}(?:,[0-9]{1,18}){0,%d}" % (accounts.MAX_PEOPLE 
 PUBLIC = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     **{f"/icon-{name}.png": (f"icon-{name}.png", "image/png") for name in ("192", "512", "maskable")},
+    # What the sign-in page has besides its form. Its photographs come from `LANDING`, and none is here.
+    "/login.js": ("login.js", "text/javascript; charset=utf-8"),
 }
 IN_HEAD = b"""<meta name="theme-color" content="#000000">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -146,6 +148,9 @@ HEADERS = (
     ("CDN-Cache-Control", "no-store"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
 )
+# The owner's landing page, which decides what may be seen without a password and lends the sign-in page
+# some of it, and where its files are. `login.html` has the first of them too.
+LANDING = ("https://chrisj.uk", "https://landing-store.vercel.app")
 # `same-origin` and not grid's `no-referrer`, under which a browser posts a form with
 # `Origin: null`; and the form is allowed to post.
 LOGIN_HEADERS = (
@@ -153,7 +158,8 @@ LOGIN_HEADERS = (
     ("Referrer-Policy", "same-origin"),
     (
         "Content-Security-Policy",
-        "default-src 'none'; style-src 'self'; img-src data:; form-action 'self'; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; form-action 'self'; "
+        f"img-src 'self' data: {LANDING[1]}; connect-src 'self' {LANDING[0]}; "
         "frame-ancestors 'none'; base-uri 'none'",
     ),
 )
