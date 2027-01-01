@@ -80,9 +80,10 @@ read or to write.
   The page also lists who is signed in on which device, the owner too, and ends any of it from there. Each is a file of
   `sealed.Sessions`, and what it says of the device is encrypted. An open page asks `/api/here` each minute (`ui/src/lib/ended.js`),
   so that one signed out from elsewhere locks what the phone keeps.
-- The sign-in page there is `photolib/static/login.html`: one photograph to the edges, with the name and the password on a bar
-  of the app's glass at its foot. The owner chose it over showing the app there: it is to be a sign-in page in the app's style.
-  `ui/src/login/`, built to `login.js` and `login.css`, changes the photograph and signs in without leaving the page; the form
+- The sign-in page there is `photolib/static/login.html`: one still photograph to the edges, another only when the page is
+  loaded again, with the name and the password on a bar of the header's glass at its foot. The owner chose it over showing
+  the app there: it is to be a sign-in page in the app's style.
+  `ui/src/login/`, built to `login.js` and `login.css`, shows the photograph and signs in without leaving the page; the form
   works without it. The photographs are lent for one load by the owner's landing page (`C:\Users\Chris\Desktop\landing`). That
   project alone decides which may be seen without a password, and marks, scrambles and encrypts each copy. None is kept or
   served here, and `photos.js` must not weaken what it does to them.

@@ -1,4 +1,4 @@
-// The photographs behind the sign-in form, from the owner's landing page, whose checks decide which
+// The photograph behind the sign-in form, from the owner's landing page, whose checks decide which
 // may be seen without a password and whose server makes every copy for one page load: marked,
 // scrambled and encrypted. Nothing of them is on this site. What is done here is what its own page
 // does with one: put it together on a canvas that no script can read back or find.
@@ -87,17 +87,17 @@ export function framed(canvas) {
   return layer;
 }
 
-/** A few photographs, chosen anew each time, and each fetched when it is asked for.
- * @param {string} site @param {"wide" | "upright"} shape @param {number} count
- * @returns {Promise<{ w: number, h: number, colour: string, draw: (width: number) => Promise<HTMLCanvasElement> }[]>} */
-export async function load(site, shape, count) {
-  const { seed, other, photos } = await (await ask(`${site}/api/views`, { [shape]: count })).json();
-  const bytes = unpacked(seed);
+/** One photograph, chosen anew each time, and fetched when it is asked for.
+ * @param {string} site @param {"wide" | "upright"} shape
+ * @returns {Promise<{ w: number, h: number, colour: string, draw: (width: number) => Promise<HTMLCanvasElement> }>} */
+export async function load(site, shape) {
+  const { seed, other, photos } = await (await ask(`${site}/api/views`, { [shape]: 1 })).json();
+  const [{ view, w, h, colour }] = photos;
   const dotted = stain(other);
-  return photos.map(({ view, w, h, colour }) => ({
+  return {
     w, h, colour,
-    draw: async (width) => assembled(await ask(`${site}/api/photo`, { view, width }), bytes, await dotted),
-  }));
+    draw: async (width) => assembled(await ask(`${site}/api/photo`, { view, width }), unpacked(seed), await dotted),
+  };
 }
 
 /** What makes taking one a nuisance, for what it is worth: the marks in it are what counts. */
