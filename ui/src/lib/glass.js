@@ -650,8 +650,9 @@ function container() {
  * coalesced.
  *
  * @param {HTMLElement} node
+ * @param {boolean} [still] nothing scrolls behind it, so it bends on a phone too
  */
-export function refract(node) {
+export function refract(node, still = false) {
   const base = `glass-refract-${++seq}`;
   const filter = document.createElementNS(SVG_NS, "filter");
   filter.setAttribute("color-interpolation-filters", "sRGB");
@@ -672,7 +673,7 @@ export function refract(node) {
   // On a phone the map is a tenth of a second to work out, for every pane of a stack as it opens,
   // and bending what is behind the bar halves how many frames a scroll gets. An iPhone would not
   // draw it at all. The blur, the tint and the rim stay.
-  const touch = matchMedia("(pointer: coarse)").matches;
+  const touch = !still && matchMedia("(pointer: coarse)").matches;
 
   // Where the refraction sits in the node's own backdrop filter, which is what
   // is left of upstream's `blurEdge` once there is one filter chain rather than
