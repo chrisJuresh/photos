@@ -663,7 +663,7 @@ class HostedHandler(grid.GridHandler):
             self._go(f"{self._origin()}{path if LINK.fullmatch(path) else "/"}")  # before a password can be typed into it
             return
         if path == "/login.css":
-            self._kept(self.server.build, "text/css; charset=utf-8", lambda: self.server.login_css)
+            self._kept(_mark(self.server.login_css), "text/css; charset=utf-8", lambda: self.server.login_css)
             return
         if path in self.server.public:
             body, content_type = self.server.public[path]

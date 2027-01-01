@@ -1,4 +1,4 @@
-const O = "http://www.w3.org/2000/svg", Q = {
+const D = "http://www.w3.org/2000/svg", _ = {
   refThickness: 20,
   refFactor: 1.4,
   refDispersion: 7,
@@ -21,8 +21,8 @@ const O = "http://www.w3.org/2000/svg", Q = {
   shadowY: -10,
   shapeRadius: 80,
   shapeRoundness: 5
-}, Z = {
-  ...Q,
+}, Q = {
+  ..._,
   refFactor: 2,
   refFresnelRange: 0,
   glareRange: 14,
@@ -48,10 +48,10 @@ const O = "http://www.w3.org/2000/svg", Q = {
   headerTop: 14,
   headerSide: 650,
   pageTop: 14
-}, U = /* @__PURE__ */ new Set();
-let E = { ...Z };
-function tt(t) {
-  return U.add(t), () => U.delete(t);
+}, G = /* @__PURE__ */ new Set();
+let E = { ...Q };
+function Z(t) {
+  return G.add(t), () => G.delete(t);
 }
 function S({ r: t, g: e, b: a, a: r }) {
   return `rgba(${Math.round(t)}, ${Math.round(e)}, ${Math.round(a)}, ${y(r, 3)})`;
@@ -60,44 +60,44 @@ function y(t, e = 2) {
   const a = 10 ** e;
   return Math.round(t * a) / a;
 }
-function W(t, e) {
+function U(t, e) {
   const a = 0.4 + P(t, 0, 100) / 100 * 5;
   return { width: a, blur: a * (1 - P(e, 0, 100) / 100) };
 }
-function z(t, e) {
-  const a = (t - Math.PI / 4 + e.glareAngle * (Math.PI / 180)) * 2, n = 1.2 * (a > Math.PI * 1.5 && a < Math.PI * 3.5 || a < Math.PI * -0.5 ? P(e.glareOppositeFactor, 0, 100) / 100 : 1), c = (0.5 + Math.sin(a) * 0.5) * n * Math.max(e.glareFactor, 0) / 100;
-  return P(c ** (0.1 + P(e.glareConvergence, 0, 100) / 100 * 2), 0, 1);
+function W(t, e) {
+  const a = (t - Math.PI / 4 + e.glareAngle * (Math.PI / 180)) * 2, n = 1.2 * (a > Math.PI * 1.5 && a < Math.PI * 3.5 || a < Math.PI * -0.5 ? P(e.glareOppositeFactor, 0, 100) / 100 : 1), s = (0.5 + Math.sin(a) * 0.5) * n * Math.max(e.glareFactor, 0) / 100;
+  return P(s ** (0.1 + P(e.glareConvergence, 0, 100) / 100 * 2), 0, 1);
 }
-const et = [
+const tt = [
   [1, -1, !0],
   [1, 1, !1],
   [-1, 1, !0],
   [-1, -1, !1]
 ];
-function at(t, e, a) {
-  const r = P(a.shapeRoundness, 2, 7), n = t / 2, c = e / 2, u = Math.min(a.shapeRadius, n, c), d = n - u, s = c - u, o = 8, i = [];
-  for (let l = 0; l <= o; l++) {
-    const f = l / o * (Math.PI / 2);
-    i.push([u * Math.cos(f) ** (2 / r), u * Math.sin(f) ** (2 / r)]);
+function et(t, e, a) {
+  const r = P(a.shapeRoundness, 2, 7), n = t / 2, s = e / 2, d = Math.min(a.shapeRadius, n, s), p = n - d, o = s - d, i = 8, h = [];
+  for (let c = 0; c <= i; c++) {
+    const m = c / i * (Math.PI / 2);
+    h.push([d * Math.cos(m) ** (2 / r), d * Math.sin(m) ** (2 / r)]);
   }
-  const w = [], p = (l, f, g, h) => {
-    let m = Math.atan2(l, -f);
-    m < 0 && (m += Math.PI * 2);
-    let b = Math.atan2(h, g);
+  const w = [], f = (c, m, u, l) => {
+    let g = Math.atan2(c, -m);
+    g < 0 && (g += Math.PI * 2);
+    let b = Math.atan2(l, u);
     b < 0 && (b += Math.PI * 2);
-    const M = y(z(b, a), 3);
-    w.push(`rgba(255, 255, 255, ${M}) ${y(m / (Math.PI * 2) * 100, 2)}%`);
+    const M = y(W(b, a), 3);
+    w.push(`rgba(255, 255, 255, ${M}) ${y(g / (Math.PI * 2) * 100, 2)}%`);
   };
-  p(0, -c, 0, 1);
-  for (const [l, f, g] of et)
-    for (let h = 0; h <= o; h++) {
-      const [m, b] = i[g ? o - h : h];
-      p(l * (d + m), f * (s + b), l * m ** (r - 1), -f * b ** (r - 1));
+  f(0, -s, 0, 1);
+  for (const [c, m, u] of tt)
+    for (let l = 0; l <= i; l++) {
+      const [g, b] = h[u ? i - l : l];
+      f(c * (p + g), m * (o + b), c * g ** (r - 1), -m * b ** (r - 1));
     }
-  return w.push(`rgba(255, 255, 255, ${y(z(Math.PI / 2, a), 3)}) 100%`), `conic-gradient(${w.join(", ")})`;
+  return w.push(`rgba(255, 255, 255, ${y(W(Math.PI / 2, a), 3)}) 100%`), `conic-gradient(${w.join(", ")})`;
 }
-function rt() {
-  const t = E, e = document.documentElement.style, a = W(t.refFresnelRange, t.refFresnelHardness), r = W(t.glareRange, t.glareHardness);
+function at() {
+  const t = E, e = document.documentElement.style, a = U(t.refFresnelRange, t.refFresnelHardness), r = U(t.glareRange, t.glareHardness);
   e.setProperty("--glass-blur", `${y(t.blurRadius)}px`), e.setProperty("--glass-saturate", `${y(Math.max(t.saturation, 0))}%`), e.setProperty("--glass-tint-dark", S(t.tint)), e.setProperty("--glass-tint-light", S(t.tintLight)), e.setProperty("--glass-tint-sheet-dark", S(t.sheet)), e.setProperty("--glass-tint-sheet-light", S(t.sheetLight)), e.setProperty("--glass-ctl-dark", S(t.control)), e.setProperty("--glass-ctl-light", S(t.controlLight)), e.setProperty("--glass-text-dark", S(t.ink)), e.setProperty("--glass-text-light", S(t.inkLight)), e.setProperty("--glass-tint-tally-dark", S(t.tally)), e.setProperty("--glass-tint-tally-light", S(t.tallyLight)), e.setProperty("--glass-text-tally-dark", S(t.tallyInk)), e.setProperty("--glass-text-tally-light", S(t.tallyInkLight)), e.setProperty("--glass-tally-h", `${y(Math.max(t.tallyHeight, 0))}px`), e.setProperty("--header-top", `${y(Math.max(t.headerTop, 0))}px`), e.setProperty("--header-side", `${y(Math.max(t.headerSide, 0))}px`), e.setProperty("--page-top", `${y(Math.max(t.pageTop, 0))}px`), e.setProperty(
     "--glass-shadow-geometry",
     `${y(t.shadowX)}px ${y(-t.shadowY)}px ${y(t.shadowExpand)}px`
@@ -112,133 +112,133 @@ function rt() {
 function P(t, e, a) {
   return t < e ? e : t > a ? a : t;
 }
-function nt(t, e, a, r, n, c) {
-  const u = Math.abs(t) - a + n, d = Math.abs(e) - r + n, s = Math.max(u, 0), o = Math.max(d, 0), i = c === 2 ? Math.hypot(s, o) : (s ** c + o ** c) ** (1 / c);
-  return Math.min(Math.max(u, d), 0) + i - n;
+function rt(t, e, a, r, n, s) {
+  const d = Math.abs(t) - a + n, p = Math.abs(e) - r + n, o = Math.max(d, 0), i = Math.max(p, 0), h = s === 2 ? Math.hypot(o, i) : (o ** s + i ** s) ** (1 / s);
+  return Math.min(Math.max(d, p), 0) + h - n;
 }
-const st = 0.75;
-function ot(t, e, a) {
-  const r = t / 2, n = e / 2, c = P(a.shapeRoundness, 2, 7), u = Math.min(a.shapeRadius, Math.min(t, e) / 2), d = Math.max(1, Math.min(a.refThickness, Math.min(t, e) / 2.5)), s = Math.max(1.0001, a.refFactor), o = (p, l) => nt(p - r, l - n, r, n, u, c), i = 256, w = new Float32Array(i + 1);
-  for (let p = 0; p <= i; p++) {
-    const l = 1 - p / i, f = Math.asin(P(l * l, 0, 1)), g = Math.asin(P(Math.sin(f) / s, 0, 1));
-    w[p] = Math.tan(f - g) * d;
+const nt = 0.75;
+function st(t, e, a) {
+  const r = t / 2, n = e / 2, s = P(a.shapeRoundness, 2, 7), d = Math.min(a.shapeRadius, Math.min(t, e) / 2), p = Math.max(1, Math.min(a.refThickness, Math.min(t, e) / 2.5)), o = Math.max(1.0001, a.refFactor), i = (f, c) => rt(f - r, c - n, r, n, d, s), h = 256, w = new Float32Array(h + 1);
+  for (let f = 0; f <= h; f++) {
+    const c = 1 - f / h, m = Math.asin(P(c * c, 0, 1)), u = Math.asin(P(Math.sin(m) / o, 0, 1));
+    w[f] = Math.tan(m - u) * p;
   }
-  return (p, l) => {
-    const f = Math.max(-o(p, l), st);
-    if (f >= d) return null;
-    const g = w[Math.round(f / d * i)];
-    if (g === 0) return null;
-    const h = 0.75, m = o(p + h, l) - o(p - h, l), b = o(p, l + h) - o(p, l - h), M = Math.hypot(m, b);
+  return (f, c) => {
+    const m = Math.max(-i(f, c), nt);
+    if (m >= p) return null;
+    const u = w[Math.round(m / p * h)];
+    if (u === 0) return null;
+    const l = 0.75, g = i(f + l, c) - i(f - l, c), b = i(f, c + l) - i(f, c - l), M = Math.hypot(g, b);
     if (M === 0) return null;
-    const k = -g / M;
-    return { dx: m * k, dy: b * k };
+    const R = -u / M;
+    return { dx: g * R, dy: b * R };
   };
 }
-function it(t, e, a, r) {
-  const n = Math.round(t * a), c = Math.round(e * a), u = document.createElement("canvas");
-  u.width = n, u.height = c;
-  const d = u.getContext("2d", { willReadFrequently: !0 }), s = d.createImageData(n, c), o = s.data, i = n * c, w = new Float32Array(i), p = new Float32Array(i);
-  let l = 0;
-  for (let g = 0; g < c; g++)
-    for (let h = 0; h < n; h++) {
-      const m = r((h + 0.5) / a, (g + 0.5) / a);
-      if (!m) continue;
-      const b = g * n + h;
-      w[b] = m.dx, p[b] = m.dy;
-      const M = Math.hypot(m.dx, m.dy);
-      M > l && (l = M);
+function ot(t, e, a, r) {
+  const n = Math.round(t * a), s = Math.round(e * a), d = document.createElement("canvas");
+  d.width = n, d.height = s;
+  const p = d.getContext("2d", { willReadFrequently: !0 }), o = p.createImageData(n, s), i = o.data, h = n * s, w = new Float32Array(h), f = new Float32Array(h);
+  let c = 0;
+  for (let u = 0; u < s; u++)
+    for (let l = 0; l < n; l++) {
+      const g = r((l + 0.5) / a, (u + 0.5) / a);
+      if (!g) continue;
+      const b = u * n + l;
+      w[b] = g.dx, f[b] = g.dy;
+      const M = Math.hypot(g.dx, g.dy);
+      M > c && (c = M);
     }
-  const f = l > 0 ? 127 / l : 0;
-  for (let g = 0; g < i; g++) {
-    const h = g * 4;
-    o[h] = 128 + P(Math.round(w[g] * f), -127, 127), o[h + 1] = 128 + P(Math.round(p[g] * f), -127, 127), o[h + 2] = 128, o[h + 3] = 255;
+  const m = c > 0 ? 127 / c : 0;
+  for (let u = 0; u < h; u++) {
+    const l = u * 4;
+    i[l] = 128 + P(Math.round(w[u] * m), -127, 127), i[l + 1] = 128 + P(Math.round(f[u] * m), -127, 127), i[l + 2] = 128, i[l + 3] = 255;
   }
-  return d.putImageData(s, 0, 0), { url: u.toDataURL(), scale: l * 2 };
+  return p.putImageData(o, 0, 0), { url: d.toDataURL(), scale: c * 2 };
 }
-const H = [
+const q = [
   "1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0",
   "0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0",
   "0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
 ];
-function q(t, e, a) {
+function H(t, e, a) {
   return `<feDisplacementMap in="SourceGraphic" in2="map" scale="${y(t, 3)}" xChannelSelector="R" yChannelSelector="G"/><feColorMatrix type="matrix" values="${e}" result="${a}"/>`;
 }
-const ct = "0 0 0 0 0 0 .04 .16 .3 .37 .4";
-let C = null, lt = 0;
-function ht() {
-  if (C) return C;
-  const t = document.createElementNS(O, "svg");
-  return t.setAttribute("aria-hidden", "true"), t.setAttribute("width", "0"), t.setAttribute("height", "0"), t.classList.add("glass-defs"), C = document.createElementNS(O, "defs"), t.appendChild(C), document.body.appendChild(t), C.innerHTML = `<filter id="glass-shade" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .2126 .7152 .0722 0 0"/><feComponentTransfer result="shade"><feFuncA type="table" tableValues="${ct}"/></feComponentTransfer><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shade"/></feMerge></filter>`, C;
+const it = "0 0 0 0 0 0 .04 .16 .3 .37 .4";
+let F = null, ct = 0;
+function lt() {
+  if (F) return F;
+  const t = document.createElementNS(D, "svg");
+  return t.setAttribute("aria-hidden", "true"), t.setAttribute("width", "0"), t.setAttribute("height", "0"), t.classList.add("glass-defs"), F = document.createElementNS(D, "defs"), t.appendChild(F), document.body.appendChild(t), F.innerHTML = `<filter id="glass-shade" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .2126 .7152 .0722 0 0"/><feComponentTransfer result="shade"><feFuncA type="table" tableValues="${it}"/></feComponentTransfer><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shade"/></feMerge></filter>`, F;
 }
-function dt(t) {
-  const e = `glass-refract-${++lt}`, a = document.createElementNS(O, "filter");
-  a.setAttribute("color-interpolation-filters", "sRGB"), a.setAttribute("filterUnits", "userSpaceOnUse"), ht().appendChild(a);
-  let r = 0, n = 0, c = 1, u = 0, d = 0;
-  const s = ["refThickness", "refFactor", "refDispersion", "shapeRadius", "shapeRoundness"];
-  let o = null, i = "";
-  const w = matchMedia("(pointer: coarse)").matches;
-  function p() {
-    t.style.setProperty("--glass-pre", E.blurEdge ? "" : i), t.style.setProperty("--glass-post", E.blurEdge ? i : "");
+function ht(t, e = !1) {
+  const a = `glass-refract-${++ct}`, r = document.createElementNS(D, "filter");
+  r.setAttribute("color-interpolation-filters", "sRGB"), r.setAttribute("filterUnits", "userSpaceOnUse"), lt().appendChild(r);
+  let n = 0, s = 0, d = 1, p = 0, o = 0;
+  const i = ["refThickness", "refFactor", "refDispersion", "shapeRadius", "shapeRoundness"];
+  let h = null, w = "";
+  const f = !/Chrome\//.test(navigator.userAgent) || !e && matchMedia("(pointer: coarse)").matches;
+  function c() {
+    t.style.setProperty("--glass-pre", E.blurEdge ? "" : w), t.style.setProperty("--glass-post", E.blurEdge ? w : "");
   }
-  function l() {
-    const v = getComputedStyle(t), L = v.borderTopLeftRadius, R = Number.parseFloat(v.getPropertyValue("--glass-roundness"));
+  function m() {
+    const v = getComputedStyle(t), L = v.borderTopLeftRadius, $ = Number.parseFloat(v.getPropertyValue("--glass-roundness"));
     return {
       ...E,
       shapeRadius: L.endsWith("px") ? Number.parseFloat(L) : E.shapeRadius,
-      shapeRoundness: R ? 2 ** R : E.shapeRoundness
+      shapeRoundness: $ ? 2 ** $ : E.shapeRoundness
     };
   }
-  function f() {
-    r < 2 || n < 2 || t.style.setProperty("--glass-glare", at(r, n, l()));
+  function u() {
+    n < 2 || s < 2 || t.style.setProperty("--glass-glare", et(n, s, m()));
+  }
+  function l() {
+    if (n < 2 || s < 2) return;
+    const v = m(), L = ot(n, s, d, st(n, s, v)), $ = v.refDispersion * 2 / 100;
+    r.setAttribute("x", "0"), r.setAttribute("y", "0"), r.setAttribute("width", String(n)), r.setAttribute("height", String(s)), r.innerHTML = `<feImage x="0" y="0" width="${n}" height="${s}" preserveAspectRatio="none" href="${L.url}" result="map"/>` + H(L.scale * (1 + $), q[0], "r") + H(L.scale, q[1], "g") + H(L.scale * (1 - $), q[2], "b") + '<feBlend in="r" in2="g" mode="screen"/><feBlend in2="b" mode="screen"/>', r.id = `${a}-${++p}`, w = `url(#${r.id})`, c();
+    const B = getComputedStyle(t).backdropFilter.includes("url(");
+    B || (w = "", c()), t.classList.toggle("bends", B), h = i.map((J) => E[J]).join(" ");
   }
   function g() {
-    if (r < 2 || n < 2) return;
-    const v = l(), L = it(r, n, c, ot(r, n, v)), R = v.refDispersion * 2 / 100;
-    a.setAttribute("x", "0"), a.setAttribute("y", "0"), a.setAttribute("width", String(r)), a.setAttribute("height", String(n)), a.innerHTML = `<feImage x="0" y="0" width="${r}" height="${n}" preserveAspectRatio="none" href="${L.url}" result="map"/>` + q(L.scale * (1 + R), H[0], "r") + q(L.scale, H[1], "g") + q(L.scale * (1 - R), H[2], "b") + '<feBlend in="r" in2="g" mode="screen"/><feBlend in2="b" mode="screen"/>', a.id = `${e}-${++u}`, i = `url(#${a.id})`, p();
-    const G = getComputedStyle(t).backdropFilter.includes("url(");
-    G || (i = "", p()), t.classList.toggle("bends", G), o = s.map((_) => E[_]).join(" ");
-  }
-  function h() {
-    w || d || (d = requestAnimationFrame(() => {
-      d = 0, g();
+    f || o || (o = requestAnimationFrame(() => {
+      o = 0, l();
     }));
   }
-  const m = new ResizeObserver(([v]) => {
-    const L = v.borderBoxSize?.[0], R = L ? { w: Math.round(L.inlineSize), h: Math.round(L.blockSize) } : { w: Math.round(v.contentRect.width), h: Math.round(v.contentRect.height) };
-    R.w === r && R.h === n || (r = R.w, n = R.h, f(), h());
+  const b = new ResizeObserver(([v]) => {
+    const L = v.borderBoxSize?.[0], $ = L ? { w: Math.round(L.inlineSize), h: Math.round(L.blockSize) } : { w: Math.round(v.contentRect.width), h: Math.round(v.contentRect.height) };
+    $.w === n && $.h === s || (n = $.w, s = $.h, u(), g());
   });
-  m.observe(t);
-  let b = null;
-  function M() {
-    b?.removeEventListener("change", M), c = devicePixelRatio, b = matchMedia(`(resolution: ${c}dppx)`), b.addEventListener("change", M), h();
+  b.observe(t);
+  let M = null;
+  function R() {
+    M?.removeEventListener("change", R), d = devicePixelRatio, M = matchMedia(`(resolution: ${d}dppx)`), M.addEventListener("change", R), g();
   }
-  M();
-  const k = tt(() => {
-    f(), s.map((v) => E[v]).join(" ") !== o ? h() : p();
+  R();
+  const Y = Z(() => {
+    u(), i.map((v) => E[v]).join(" ") !== h ? g() : c();
   });
   return {
     destroy() {
-      d && cancelAnimationFrame(d), k(), m.disconnect(), b.removeEventListener("change", M), a.remove(), t.classList.remove("bends"), t.style.removeProperty("--glass-pre"), t.style.removeProperty("--glass-post"), t.style.removeProperty("--glass-glare");
+      o && cancelAnimationFrame(o), Y(), b.disconnect(), M.removeEventListener("change", R), r.remove(), t.classList.remove("bends"), t.style.removeProperty("--glass-pre"), t.style.removeProperty("--glass-post"), t.style.removeProperty("--glass-glare");
     }
   };
 }
 const x = 64;
-function ut(t, e) {
-  let [a, r, n, c] = [0, 4, 8, 12].map((s) => t[s] | t[s + 1] << 8 | t[s + 2] << 16 | t[s + 3] << 24);
-  const u = () => {
-    const s = (a + r | 0) + c | 0;
-    return c = c + 1 | 0, a = r ^ r >>> 9, r = n + (n << 3) | 0, n = n << 21 | n >>> 11, n = n + s | 0, s >>> 0;
+function dt(t, e) {
+  let [a, r, n, s] = [0, 4, 8, 12].map((o) => t[o] | t[o + 1] << 8 | t[o + 2] << 16 | t[o + 3] << 24);
+  const d = () => {
+    const o = (a + r | 0) + s | 0;
+    return s = s + 1 | 0, a = r ^ r >>> 9, r = n + (n << 3) | 0, n = n << 21 | n >>> 11, n = n + o | 0, o >>> 0;
   };
-  for (let s = 0; s < 16; s++) u();
-  const d = Array.from({ length: e }, (s, o) => o);
-  for (let s = e - 1; s > 0; s--) {
-    const o = u() % (s + 1);
-    [d[s], d[o]] = [d[o], d[s]];
+  for (let o = 0; o < 16; o++) d();
+  const p = Array.from({ length: e }, (o, i) => i);
+  for (let o = e - 1; o > 0; o--) {
+    const i = d() % (o + 1);
+    [p[o], p[i]] = [p[i], p[o]];
   }
-  return { place: d, turn: Array.from({ length: e }, () => u() & 7) };
+  return { place: p, turn: Array.from({ length: e }, () => d() & 7) };
 }
-const pt = (t) => Uint8Array.from(atob(t), (e) => e.charCodeAt(0));
-async function K(t, e) {
+const ut = (t) => Uint8Array.from(atob(t), (e) => e.charCodeAt(0));
+async function z(t, e) {
   const a = await fetch(t, {
     method: "POST",
     credentials: "omit",
@@ -248,35 +248,35 @@ async function K(t, e) {
   if (!a.ok) throw new Error(`${t}: ${a.status}`);
   return a;
 }
-const gt = (t) => new Promise((e, a) => {
+const pt = (t) => new Promise((e, a) => {
   const r = new Image();
   r.onload = () => e(r), r.onerror = a, r.src = t;
 });
-async function ft(t, e, a) {
-  const r = new Uint8Array(await t.arrayBuffer()), [n, c] = t.headers.get("x-size").split("x").map(Number), u = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", e), "AES-GCM", !1, ["decrypt"]), d = await crypto.subtle.decrypt({ name: "AES-GCM", iv: r.subarray(0, 12) }, u, r.subarray(12)), s = await createImageBitmap(new Blob([d], { type: "image/jpeg" })), o = document.createElement("canvas");
-  o.width = n, o.height = c;
-  const i = o.getContext("2d", { alpha: !1 });
-  i.drawImage(a, 0, 0), i.imageSmoothingEnabled = !1;
-  const w = Math.ceil(n / x), { place: p, turn: l } = ut(e, w * Math.ceil(c / x)), f = new Path2D();
-  return p.forEach((g, h) => {
-    const [m, b] = [h % w * x, Math.floor(h / w) * x], [M, k] = [l[h] & 1, l[h] & 2];
-    i.setTransform(M ? -1 : 1, 0, 0, k ? -1 : 1, M ? m + x : m, k ? b + x : b), i.drawImage(s, g % w * x, Math.floor(g / w) * x, x, x, 0, 0, x, x), l[h] & 4 && f.rect(m, b, x, x);
-  }), i.resetTransform(), i.globalCompositeOperation = "difference", i.fillStyle = "#fff", i.fill(f), s.close(), o;
+async function gt(t, e, a) {
+  const r = new Uint8Array(await t.arrayBuffer()), [n, s] = t.headers.get("x-size").split("x").map(Number), d = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", e), "AES-GCM", !1, ["decrypt"]), p = await crypto.subtle.decrypt({ name: "AES-GCM", iv: r.subarray(0, 12) }, d, r.subarray(12)), o = await createImageBitmap(new Blob([p], { type: "image/jpeg" })), i = document.createElement("canvas");
+  i.width = n, i.height = s;
+  const h = i.getContext("2d", { alpha: !1 });
+  h.drawImage(a, 0, 0), h.imageSmoothingEnabled = !1;
+  const w = Math.ceil(n / x), { place: f, turn: c } = dt(e, w * Math.ceil(s / x)), m = new Path2D();
+  return f.forEach((u, l) => {
+    const [g, b] = [l % w * x, Math.floor(l / w) * x], [M, R] = [c[l] & 1, c[l] & 2];
+    h.setTransform(M ? -1 : 1, 0, 0, R ? -1 : 1, M ? g + x : g, R ? b + x : b), h.drawImage(o, u % w * x, Math.floor(u / w) * x, x, x, 0, 0, x, x), c[l] & 4 && m.rect(g, b, x, x);
+  }), h.resetTransform(), h.globalCompositeOperation = "difference", h.fillStyle = "#fff", h.fill(m), o.close(), i;
 }
-function mt(t) {
+function ft(t) {
   const e = document.createElement("div");
   return t.style.cssText = "display:block;width:100%;height:100%;object-fit:cover", e.attachShadow({ mode: "closed" }).append(t), e;
 }
-async function yt(t, e, a) {
-  const { seed: r, other: n, photos: c } = await (await K(`${t}/api/views`, { [e]: a })).json(), u = pt(r), d = gt(n);
-  return c.map(({ view: s, w: o, h: i, colour: w }) => ({
-    w: o,
-    h: i,
-    colour: w,
-    draw: async (p) => ft(await K(`${t}/api/photo`, { view: s, width: p }), u, await d)
-  }));
+async function mt(t, e) {
+  const { seed: a, other: r, photos: n } = await (await z(`${t}/api/views`, { [e]: 1 })).json(), [{ view: s, w: d, h: p, colour: o }] = n, i = pt(r);
+  return {
+    w: d,
+    h: p,
+    colour: o,
+    draw: async (h) => gt(await z(`${t}/api/photo`, { view: s, width: h }), ut(a), await i)
+  };
 }
-function wt() {
+function yt() {
   const t = document.documentElement;
   for (const r of ["contextmenu", "dragstart"])
     document.addEventListener(r, (n) => {
@@ -294,74 +294,63 @@ function wt() {
     }));
   }, !0);
 }
-const bt = 1e4, V = 2e3, Mt = 2560, D = document.documentElement, A = (
+const wt = 2560, N = document.documentElement, A = (
   /** @type {HTMLElement} */
   document.querySelector(".photos")
-), $ = document.querySelector("form"), I = (
+), k = document.querySelector("form"), I = (
   /** @type {HTMLElement} */
-  $.querySelector(".bar")
-), F = (
+  k.querySelector(".bar")
+), C = (
   /** @type {HTMLInputElement} */
-  $.querySelector("[type=password]")
-), Y = $.querySelector("button"), j = $.querySelector("[role=alert]"), N = (t) => new Promise((e) => setTimeout(e, t));
-rt();
-dt(I);
-wt();
-let X = 0, T = 0;
-function J() {
-  T = innerWidth === X ? Math.max(T, innerHeight) : innerHeight, X = innerWidth, A.style.setProperty("--high", `${T}px`);
+  k.querySelector("[type=password]")
+), V = k.querySelector("button"), O = k.querySelector("[role=alert]");
+at();
+ht(I, !0);
+yt();
+let K = 0, T = 0;
+function X() {
+  T = innerWidth === K ? Math.max(T, innerHeight) : innerHeight, K = innerWidth, A.style.setProperty("--high", `${T}px`);
 }
-J();
-addEventListener("resize", J);
-const xt = (t) => [1, 3, 5].reduce((e, a, r) => e + parseInt(t.slice(a, a + 2), 16) * [0.3, 0.59, 0.11][r], 0) / 255;
-async function Pt() {
-  const { saveData: t = !1, type: e = "" } = (
-    /** @type {any} */
-    navigator.connection ?? {}
-  ), r = t || matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : e === "cellular" ? 3 : 6, n = await yt(A.dataset.from, innerWidth > innerHeight ? "wide" : "upright", r), c = [], u = async (s) => {
-    const { w: o, h: i } = n[s], w = Math.max(innerWidth, T * o / i) * Math.min(devicePixelRatio, 2);
-    return c[s] ??= await n[s].draw(Math.min(Mt, Math.round(w)));
-  };
-  A.style.setProperty("--colour", n[0].colour);
-  let d;
-  for (let s = 0; ; s++) {
-    const o = s % n.length, i = mt(await u(o));
-    if (i.className = s % 2 ? "photo back" : "photo", A.append(i), i.getBoundingClientRect(), i.classList.add("in"), D.style.setProperty("--light", xt(n[o].colour).toFixed(3)), await N(V), d?.remove(), d = i, n.length < 2) return;
-    for (await Promise.all([N(bt - V), u((s + 1) % n.length)]); document.hidden || F.value; ) await N(300);
-  }
+X();
+addEventListener("resize", X);
+async function bt() {
+  const { w: t, h: e, colour: a, draw: r } = await mt(A.dataset.from, innerWidth > innerHeight ? "wide" : "upright");
+  A.style.setProperty("--colour", a);
+  const n = Math.max(innerWidth, T * t / e) * Math.min(devicePixelRatio, 2), s = ft(await r(Math.min(wt, Math.round(n))));
+  s.className = "photo", A.append(s);
 }
-Pt().catch((t) => {
-  console.warn("No more photographs this time:", t), D.classList.toggle("alone", !A.firstChild);
+bt().catch((t) => {
+  console.warn("No photograph this time:", t), N.classList.add("alone");
 });
-function B(t) {
-  $.classList.toggle("busy", t), Y.disabled = t, F.readOnly = t;
+function j(t) {
+  k.classList.toggle("busy", t), V.disabled = t, C.readOnly = t;
 }
-function St(t) {
-  B(!1), j.textContent = t, F.value = "", F.focus(), I.classList.remove("no"), I.getBoundingClientRect(), I.classList.add("no");
+function Mt(t) {
+  j(!1), O.textContent = t, C.value = "", C.focus(), I.classList.remove("no"), I.getBoundingClientRect(), I.classList.add("no");
 }
-$.addEventListener("submit", async (t) => {
-  if (t.preventDefault(), Y.disabled) return;
-  B(!0), j.textContent = "";
+k.addEventListener("submit", async (t) => {
+  if (t.preventDefault(), V.disabled) return;
+  j(!0), O.textContent = "";
   let e;
   try {
-    e = await fetch($.action, { method: "POST", body: new URLSearchParams(
+    e = await fetch(k.action, { method: "POST", body: new URLSearchParams(
       /** @type {any} */
-      new FormData($)
+      new FormData(k)
     ), redirect: "manual" });
   } catch {
-    return $.submit();
+    return k.submit();
   }
   if (e.type === "opaqueredirect")
-    return D.classList.add("open"), location.replace("/");
+    return N.classList.add("open"), location.replace("/");
   const a = new DOMParser().parseFromString(await e.text(), "text/html");
-  St(a.querySelector("[role=alert]")?.textContent.trim() || "That did not work. Try again.");
+  Mt(a.querySelector("[role=alert]")?.textContent.trim() || "That did not work. Try again.");
 });
-F.addEventListener("input", () => j.textContent = "");
+C.addEventListener("input", () => O.textContent = "");
 for (const t of ["keydown", "keyup"])
-  F.addEventListener(t, (e) => {
-    $.querySelector(".caps").hidden = !/** @type {KeyboardEvent} */
+  C.addEventListener(t, (e) => {
+    k.querySelector(".caps").hidden = !/** @type {KeyboardEvent} */
     e.getModifierState?.("CapsLock");
   });
 addEventListener("pageshow", (t) => {
-  t.persisted && (D.classList.remove("open"), F.value = "", B(!1));
+  t.persisted && (N.classList.remove("open"), C.value = "", j(!1));
 });
