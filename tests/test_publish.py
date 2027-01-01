@@ -50,10 +50,11 @@ def test_the_front_page_is_told_after_a_publish_and_not_after_a_dry_run(library,
     monkeypatch.setattr(publish, "run", lambda config, dry_run: [])
     told = []
 
-    class Done:
-        returncode = 1
+    def refuse(command, *, cwd, check):
+        told.append((command, cwd))
+        raise OSError("no such thing")
 
-    monkeypatch.setattr(publish.subprocess, "run", lambda command, **how: told.append((command, how["cwd"])) or Done)
+    monkeypatch.setattr(publish.subprocess, "run", refuse)
     assert publish.main([]) == 0
     assert told == []  # it is not on this computer
 

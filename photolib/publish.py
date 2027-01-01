@@ -412,9 +412,10 @@ def update_landing(config: Config) -> None:
     if not python.exists():
         return
     print("Bringing chrisj.uk up to date.", flush=True)
-    done = subprocess.run([python, "-W", "ignore", "pipeline/sync.py"], cwd=config.landing_root, check=False)
-    if done.returncode:
-        print("chrisj.uk was not brought up to date; the next publish tries again.", flush=True)
+    try:
+        subprocess.run([python, "-W", "ignore", "pipeline/sync.py"], cwd=config.landing_root, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"chrisj.uk was not brought up to date, and the next publish tries again: {exc}", flush=True)
 
 
 def _cannot_make_full(config: Config, target, count: int) -> str | None:
