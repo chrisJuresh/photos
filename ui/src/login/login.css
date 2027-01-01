@@ -1,0 +1,315 @@
+/* The sign-in page, over the app's own styles: one photograph to the edges of the window, and at its
+   foot the name and the way in, on the glass the app's header is made of. Always dark, as what it
+   stands on is a photograph whichever way the app is set. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden auto; /* the app always keeps room for its scrollbar */
+  background: #000;
+  scrollbar-width: none;
+}
+
+.photos {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--high, 100lvh);
+  overflow: hidden;
+  background: linear-gradient(color-mix(in srgb, var(--colour, #000) 70%, #000), #000);
+}
+
+.photo {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 2000ms cubic-bezier(0.4, 0, 0.3, 1);
+  animation: nearer 15s cubic-bezier(0.25, 0.35, 0.45, 1) both;
+}
+
+.photo.in {
+  opacity: 1;
+}
+
+/* The first has nothing to come in over, and nobody should wait for it. */
+.photo:first-child {
+  transition-duration: 900ms;
+}
+
+.photo.back {
+  animation-direction: reverse;
+  animation-timing-function: cubic-bezier(0.55, 0, 0.75, 0.65);
+}
+
+@keyframes nearer {
+  from {
+    transform: scale(1.001);
+  }
+  to {
+    transform: scale(1.07);
+  }
+}
+
+.away .photo {
+  visibility: hidden;
+}
+
+/* The shade the words stand on, deeper under a light photograph. Its steps are an eased curve: a
+   straight one shows where it begins. It keeps to the window, so that it stays behind the words when a
+   keyboard has lifted them. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: calc(0.72 + var(--light, 0.3) * 0.4);
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.86),
+    rgba(0, 0, 0, 0.78) 12%,
+    rgba(0, 0, 0, 0.58) 26%,
+    rgba(0, 0, 0, 0.32) 40%,
+    rgba(0, 0, 0, 0.12) 53%,
+    rgba(0, 0, 0, 0.03) 63%,
+    transparent 72%
+  );
+  transition: opacity 2000ms linear;
+}
+
+main {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: 24px max(16px, env(safe-area-inset-left, 0px)) max(5.5dvh, 14px, env(safe-area-inset-bottom, 0px));
+  animation: arrive 900ms var(--settle) both;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+h1 {
+  margin: 0 0 clamp(14px, 3dvh, 30px);
+  font-size: clamp(48px, min(20vw, 13.7dvh), 200px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 2px 50px rgba(0, 0, 0, 0.35);
+}
+
+form {
+  width: min(100%, 460px);
+}
+
+/* Said to a screen reader. To anybody else it is in the field. */
+label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.bar.glass {
+  --glass-radius: 999px;
+  --glass-reach: 1;
+  --glass-roundness: 1;
+  --glass-tint: rgba(30, 30, 36, 0.38);
+  --glass-blur: 9px;
+  --glass-rim: 1;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 66px;
+  padding: 7px;
+}
+
+/* 16px or more, or an iPhone zooms the page in when it is tapped. */
+.bar input,
+.bar button {
+  height: 100%;
+  border: 0;
+  border-radius: 999px;
+  font-size: 18px;
+}
+
+.bar input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px 0 21px;
+  color: #fff;
+  background: none;
+  outline: none;
+  caret-color: var(--accent);
+}
+
+.bar input::placeholder {
+  color: rgba(255, 255, 255, 0.82);
+  opacity: 1;
+}
+
+/* A browser that fills it in would paint it pale blue, over the glass. */
+.bar input:autofill {
+  -webkit-text-fill-color: #fff;
+  transition: background-color 1s 1e6s;
+}
+
+.bar:focus-within {
+  outline: 1.5px solid rgba(255, 255, 255, 0.6);
+  outline-offset: 0;
+}
+
+.bar button,
+.bar button:hover:not(:disabled),
+.bar button:disabled {
+  position: relative;
+  flex: none;
+  padding: 0 28px;
+  font-weight: 650;
+  color: var(--accent-ink);
+  background: var(--accent);
+  opacity: 1;
+}
+
+.bar button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 82%, #fff);
+}
+
+.bar button:active:not(:disabled) {
+  scale: 0.97;
+}
+
+.bar button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+@media (min-width: 2200px) and (min-height: 1200px) {
+  form {
+    width: 640px;
+  }
+
+  .bar.glass {
+    height: 82px;
+    padding: 9px;
+  }
+
+  .bar input,
+  .bar button {
+    font-size: 22px;
+  }
+
+  .bar input {
+    padding-left: 27px;
+  }
+
+  .bar button {
+    padding: 0 36px;
+  }
+}
+
+/* While it is being looked at: a ring that turns, in the words' place. */
+.busy button span {
+  visibility: hidden;
+}
+
+.busy button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 20px;
+  height: 20px;
+  margin: auto;
+  border: 2.5px solid color-mix(in srgb, var(--accent-ink) 25%, transparent);
+  border-top-color: var(--accent-ink);
+  border-radius: 50%;
+  box-sizing: border-box;
+  animation: turn 700ms linear infinite;
+}
+
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+.bar.no {
+  animation: no 420ms ease-out;
+}
+
+@keyframes no {
+  15% { transform: translateX(-11px); }
+  35% { transform: translateX(9px); }
+  55% { transform: translateX(-6px); }
+  75% { transform: translateX(3px); }
+}
+
+/* There is always room for a line, so that one coming moves nothing. */
+form p {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 550;
+  line-height: 22px;
+  text-align: center;
+  text-shadow: 0 0 10px rgba(0, 0, 0, 0.7);
+}
+
+form [role="alert"] {
+  min-height: calc(12px + 1lh);
+  padding-top: 12px;
+  color: #ffd3cd;
+}
+
+form .caps {
+  margin-top: -1lh;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+form [role="alert"]:not(:empty) + .caps {
+  display: none;
+}
+
+/* Let in: the words go, and the photograph goes dark for the app to open on. */
+.open main {
+  opacity: 0;
+  transition: opacity 260ms var(--ease);
+  animation: none;
+}
+
+.open .photos {
+  opacity: 0;
+  transition: opacity 500ms var(--ease);
+}
+
+/* No photograph: the form in the middle of the page. */
+.alone main {
+  justify-content: center;
+}
+
+@media (scripting: none) {
+  main {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  main,
+  .photo,
+  .bar.no {
+    animation: none;
+  }
+}
+
+@media print {
+  .photos {
+    display: none;
+  }
+}

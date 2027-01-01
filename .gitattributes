@@ -3,6 +3,8 @@
 photolib/static/bundle.js text eol=lf
 photolib/static/bundle.css text eol=lf
 photolib/static/cards.js text eol=lf
+photolib/static/login.js text eol=lf
+photolib/static/login.css text eol=lf
 
 # These run on the server, where a CR at the end of a line is part of the line.
 deploy/hosted/* text eol=lf
