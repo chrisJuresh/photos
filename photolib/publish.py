@@ -12,6 +12,7 @@ at its own size, to zoom into, made from its original by `photolib.fullsize`. Th
 of the people and pets the owner named, whose each face is, where in its photograph and roughly how
 sure that is, for the People page. What does not go: an original, a path, a place, what a face is recognised by, or anything of a
 photograph that was triaged out. One triaged out later is taken off the server by the next run.
+Last, the front page of chrisj.uk is brought up to date with it (`update_landing`).
 
 Each file is encrypted here (`photolib.sealed`) before it is sent, and kept beside the
 catalog in `hosted`, or in `full_root`, so a run makes only what is new. Those at their own size
@@ -404,6 +405,18 @@ def run(config: Config, target=None, *, dry_run: bool = False, sleep=time.sleep)
     return problems
 
 
+def update_landing(config: Config) -> None:
+    """Has the front page of chrisj.uk, a project of its own, take up what the gallery has now. It
+    decides for itself what may be shown there; whatever becomes of it, what was published stands."""
+    python = config.landing_root / "private/venv/Scripts/python.exe"
+    if not python.exists():
+        return
+    print("Bringing chrisj.uk up to date.", flush=True)
+    done = subprocess.run([python, "-W", "ignore", "pipeline/sync.py"], cwd=config.landing_root, check=False)
+    if done.returncode:
+        print("chrisj.uk was not brought up to date; the next publish tries again.", flush=True)
+
+
 def _cannot_make_full(config: Config, target, count: int) -> str | None:
     if not config.vault_root.is_dir():
         return f"{config.vault_root} is not there"
@@ -548,6 +561,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Version {send_app(config)} of the app is on the site. Phones that have an earlier one offer it in their menu.")
             return 0
         problems = run(config, dry_run=args.dry_run)
+        if not args.dry_run:
+            update_landing(config)
     except (PublishRefused, TargetError, OSError, ValueError, sqlite3.Error) as exc:
         print(f"Stopped: {exc}", file=sys.stderr)
         return 2

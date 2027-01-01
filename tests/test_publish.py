@@ -44,6 +44,29 @@ def library(tmp_path, monkeypatch):
     return config, [row[1] for row in rows]
 
 
+def test_the_front_page_is_told_after_a_publish_and_not_after_a_dry_run(library, monkeypatch, capsys):
+    config, _ = library
+    monkeypatch.setattr(publish, "load", lambda: config)
+    monkeypatch.setattr(publish, "run", lambda config, dry_run: [])
+    told = []
+
+    class Done:
+        returncode = 1
+
+    monkeypatch.setattr(publish.subprocess, "run", lambda command, **how: told.append((command, how["cwd"])) or Done)
+    assert publish.main([]) == 0
+    assert told == []  # it is not on this computer
+
+    python = config.landing_root / "private/venv/Scripts/python.exe"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    assert publish.main(["--dry-run"]) == 0
+    assert told == []
+    assert publish.main([]) == 0  # what was published stands
+    assert told == [([python, "-W", "ignore", "pipeline/sync.py"], config.landing_root)]
+    assert "chrisj.uk was not brought up to date" in capsys.readouterr().out
+
+
 def pictures(target: LocalTarget) -> set[str]:
     return {rel for rel in target.list() if rel.startswith("p/")}
 

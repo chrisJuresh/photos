@@ -125,7 +125,7 @@ python -m photolib.taken_out            # bring home what was taken out and answ
 python -m photolib.days --dry-run       # `G:\Photos by day`, hardlinks named as the camera did
 python -m photolib.backup --dry-run     # everything the site needs, to `backup_target` over ssh
 python -m photolib.volume lock          # closes the volume of the older backup, if a restore or a check left it open
-python -m photolib.publish --dry-run    # the website on the server; a backup ends by doing it. `site` sends compose.yml and update.sh
+python -m photolib.publish --dry-run    # the website on the server; a backup ends by doing it, and it ends by updating chrisj.uk (`landing_root`). `site` sends compose.yml and update.sh
 python -m photolib.restore_state --list # roll triage back to a snapshot
 ```
 

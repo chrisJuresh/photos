@@ -73,6 +73,7 @@ def config(tmp_path: Path, migrated: tuple[Path, Path]) -> Config:
         days_root=tmp_path / "days",
         backup_target="unused:/backup",
         hosted_target="unused:/hosted/data",
+        landing_root=tmp_path / "landing",
         catalog_db=migrated[0],
         state_db=migrated[1],
         backup_root=tmp_path / "backups",
