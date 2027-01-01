@@ -5,7 +5,9 @@ Every server here is on port 0 over a library published from a synthetic one.
 
 from __future__ import annotations
 
+import base64
 import gzip
+import hashlib
 import http.client
 import json
 import re
@@ -112,8 +114,11 @@ def test_the_sign_in_page_gets_its_photographs_elsewhere_and_holds_none(site):
     lender, store = hosted.LANDING
     assert f"connect-src 'self' {lender};" in policy and f"img-src 'self' data: {store};" in policy
     assert f'data-from="{lender}"'.encode() in page.body
-    for path in ("/login.js", "/login.css"):
-        assert site.ask("GET", path).status == 200
+    assert site.ask("GET", "/login.js").status == 200
+    # Its styles are in it, and only those may be.
+    styles = re.search(rb"<style>(.*?)</style>", page.body, re.S)[1]
+    digest = base64.b64encode(hashlib.sha256(styles).digest()).decode()
+    assert b".photos" in styles and f"style-src 'sha256-{digest}';" in policy and b"stylesheet" not in page.body
     assert not site.server.libraries
 
 
@@ -298,8 +303,18 @@ def test_an_address_out_of_tries_is_not_waited_for(site):
     assert time.monotonic() - started < hosted.FORM_SECONDS / 2
 
 
-def test_a_session_that_ran_out_leaves_no_picture_in_the_browser(site):
-    assert site.ask("GET", "/login").getheader("Clear-Site-Data") == '"cache"'
+def test_a_session_that_ended_leaves_no_picture_in_the_browser(site):
+    # One that ran out took its cookie along. The page asks, and shows itself meanwhile.
+    assert site.ask("GET", "/login").getheader("Clear-Site-Data") is None
+    answer = site.ask("GET", "/forget")
+    assert (answer.status, answer.getheader("Clear-Site-Data")) == (204, '"cache"')
+    # One that was ended from elsewhere still has it. There the page waits, once.
+    cookie = site.cookie()
+    assert site.ask("GET", "/forget", cookie=cookie).getheader("Clear-Site-Data") is None
+    site.server.sessions.end(cookie)
+    answer = site.ask("GET", "/login", cookie=cookie)
+    assert answer.status == 200 and answer.getheader("Clear-Site-Data") == '"cache"'
+    assert answer.getheader("Set-Cookie").startswith(f"{hosted.COOKIE}=;") and "Max-Age=0" in answer.getheader("Set-Cookie")
 
 
 def test_one_address_does_not_lock_out_another(site):
