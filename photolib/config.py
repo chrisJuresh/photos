@@ -32,6 +32,7 @@ class Config:
     days_root: Path
     backup_target: str
     hosted_target: str
+    landing_root: Path
     catalog_db: Path
     state_db: Path
     backup_root: Path
