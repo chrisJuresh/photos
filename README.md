@@ -27,13 +27,10 @@ There are no photographs, databases or trained models in this repository, only t
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["<b>1,374,328</b><br>files in old<br>backups"] -->|"hash"| B["<b>146,034</b><br>different photos<br>and videos"]
-    B -->|"triage"| C["<b>38,376</b><br>kept, RAW<br>files included"]
-    C -->|"join RAW<br>and JPEG"| D["<b>23,512</b><br>photographs"]
-    D -->|"stack"| E["<b>5,263</b><br>things to<br>look at"]
-```
+| Files in old backups | Different photos and videos | Kept, RAW files included | Photographs | Things to look at |
+|:-:|:-:|:-:|:-:|:-:|
+| **1,374,328** | **146,034** | **38,376** | **23,512** | **5,263** |
+| | compared by hash | sorted by rules and by hand | RAW and JPEG joined | similar shots stacked |
 
 ### Deciding what belongs together
 
