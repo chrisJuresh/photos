@@ -28,23 +28,17 @@ There are no photographs, databases or trained models in this repository, only t
 ## How it works
 
 ```mermaid
-flowchart TD
-    A["Old backups<br>1,374,328 files"] -->|"SHA-256"| B["146,034 different<br>photos and videos"]
-    B -->|"triage by rules<br>and by hand"| C["Vault<br>38,376 files, never changed"]
-    C -->|"RAW and JPEG joined,<br>a few more taken out"| D["23,512 photographs<br>and 164 videos"]
-    D --> E["Compare every two<br>from the same day"]
-    E -->|"close calls"| F["Vision model<br>Same subject?"]
-    E --> G["Stacks"]
-    F --> G
-    G --> H["Two models<br>choose the cover"]
-    H --> I["The grid, on this computer"]
-    H -->|"encrypted first"| J["The server and phone"]
+flowchart LR
+    A["<b>1,374,328</b><br>files in old<br>backups"] -->|"hash"| B["<b>146,034</b><br>different photos<br>and videos"]
+    B -->|"triage"| C["<b>38,376</b><br>kept, RAW<br>files included"]
+    C -->|"join RAW<br>and JPEG"| D["<b>23,512</b><br>photographs"]
+    D -->|"stack"| E["<b>5,263</b><br>things to<br>look at"]
 ```
 
 ### Deciding what belongs together
 
 Time alone doesn't work, because one burst can run straight into another of something else. Likeness alone doesn't
-either: two animals of one kind can look more alike than one flower from both sides.
+either: two ducks can look more alike than one flower photographed from both sides.
 
 So every two photographs of a day are measured in several ways: two DINO networks compare them whole, another looks for
 parts of one inside the other, and colour, layout and the time between them count too. Small logistic regressions turn
