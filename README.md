@@ -12,8 +12,8 @@ building again and again. I wanted to see each thing once, at its best.
 
 ## What it does
 
-- **Stacks similar shots.** 23,512 photographs become 5,263 things to look at, 3,333 of them stacks. It knows a statue
-  again from its other side, and can stack by same subject, by what was taken in a row, or by day.
+- **Stacks similar shots.** 23,512 photographs become 5,263 things to look at when shots taken in a row are
+  stacked. It can also stack by subject, and then it knows a statue again from its other side, or by whole day.
 - **Chooses the cover.** Two models look at each stack. On 864 stacks they had not learned from, they picked one of
   Claude Opus's favourites 82% of the time. Chance is about 40%, and Opus agrees with itself 87 to 89% of the time.
 - **Sorts by how good a photograph is**, learned from what I have posted on Instagram, with sliders for styles such as
