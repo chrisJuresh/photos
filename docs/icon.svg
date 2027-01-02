@@ -3,8 +3,8 @@
      The PNGs in photolib/static are drawn from this: icon-192.png and icon-512.png are viewBox="0 5.5 192 192", and
      icon-maskable.png is viewBox="-42 -36.5 276 276", which keeps all of it inside the circle a launcher may cut.
      The Android app has icon-512.png, as a plain picture.
-     `Open Photo Vault.ico` is this from 64 pixels up. Below that the cards would blur into each other, so its smaller sizes and
-     the tab's icon, in index.html and login.html, are drawn on whole pixels, with the same cards and photographs.
+     icon.ico, for the shortcut on Windows, is this from 32 pixels up. Below that the cards would blur into each other, so its
+     smaller sizes are icon-small.svg drawn on whole pixels, which is also the tab's icon in index.html and login.html.
      A new drawing needs new addresses in manifest.webmanifest (the ?2 there): Chrome gives an installed app a new icon only
      when its address changes. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 5.5 192 192">
